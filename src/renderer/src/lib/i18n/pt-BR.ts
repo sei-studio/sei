@@ -2745,6 +2745,7 @@ export const PT_BR: Record<string, string> = {
   "The island's file was damaged, so it starts anew. The old file was kept.": "O arquivo da ilha estava danificado, então ela começa de novo. O arquivo antigo foi guardado.",
   "Flat or diagonal view": "Vista de frente ou na diagonal",
   "Guild": "Guilda",
+  "Arcade": "Fliperama",
   "Workshop": "Oficina",
   "When you plan something with a companion, it shows up here.": "Quando você planeja algo com um companion, aparece aqui.",
   "Building on the island comes later.": "Construir na ilha vem mais adiante.",

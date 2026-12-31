@@ -57,6 +57,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
   const t = useT();
   // The island (T845) opens this from the town, where nothing else says who was picked.
   const island = useIslandOn();
+  const games = gamesShown(shown);
   const companionName = character?.name ?? t('your companion');
 
   // china-compat W9: Draw! is an image surface, so a text-only local model
@@ -181,10 +182,10 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <div className={styles.modal} data-tutorial="games-modal">
+      <div className={styles.modal} data-tutorial="games-modal" data-few={games.length < 3 || undefined}>
         <div className={styles.header}>
           <h2 id="games-picker-title" className={styles.title}>
-            {t('Play together')}
+            {shown === 'arcade' ? t('Arcade') : t('Play together')}
           </h2>
           {island && character ? (
             <span className={styles.who}>
@@ -204,7 +205,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
           ) : null}
         </div>
         <div className={styles.grid}>
-          {gamesShown(shown).map((g) => {
+          {games.map((g) => {
             const visionLocked = isVisionLocked(g);
             return (
               <div

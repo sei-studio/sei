@@ -13,7 +13,7 @@ import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
 import type { Look } from '../../island/figure/look';
 import type { Place } from '../../island/panelRules';
-import type { BuildingId } from '../../island/sceneFactory';
+import type { TownBuilding } from '@shared/town';
 
 /** Actions that first need to know which companion. */
 export type WhoAction = 'chat' | 'call' | 'play' | 'share';
@@ -22,13 +22,13 @@ export type WhoAction = 'chat' | 'call' | 'play' | 'share';
 export type IslandBox =
   | { kind: 'quick-chat'; characterId: string }
   /** `at`: the building that asked; without one it opens over the buttons. */
-  | { kind: 'who'; action: WhoAction; at?: BuildingId }
+  | { kind: 'who'; action: WhoAction; at?: TownBuilding }
   | { kind: 'menu' }
   | { kind: 'guild' }
   | { kind: 'workshop' }
   /** The player's own house: their look, or the settings. */
   | { kind: 'your-house' }
-  | { kind: 'empty-house'; at: BuildingId };
+  | { kind: 'empty-house'; at: TownBuilding };
 
 export type FallbackReason = 'scene_failed' | 'load_failed' | 'crashed' | 'context_lost';
 

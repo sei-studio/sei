@@ -3,7 +3,7 @@
  * functions the classic home and the chat header use, so gates (cross-launch,
  * vision, permissions, voice install) hold here too.
  */
-import type { BuildingId } from './sceneFactory';
+import type { TownBuilding } from '@shared/town';
 import { sei } from '../lib/ipcClient';
 import { t } from '../lib/i18n';
 import { isGameSurfaceOpen, startOrOpenCall } from '../lib/callLaunch';
@@ -48,10 +48,10 @@ export function openCall(id: string): void {
   startOrOpenCall(id);
 }
 
-/** The Portal leads to the games of other makers, the Play button to all of them. */
-export function openPlay(id: string, at?: BuildingId): void {
+/** The Portal leads to the games of other makers, the Arcade to our own, the Play button to all of them. */
+export function openPlay(id: string, at?: TownBuilding): void {
   closeBox();
-  ui().openModal({ kind: 'games-picker', characterId: id, shown: at === 'portal' ? 'portal' : 'all' });
+  ui().openModal({ kind: 'games-picker', characterId: id, shown: at === 'portal' || at === 'arcade' ? at : 'all' });
 }
 
 /** Returns a line to show when the current model cannot look at a screen. */
@@ -81,7 +81,7 @@ export function openTerminal(partyFull: boolean): void {
   }
 }
 
-function act(action: WhoAction, id: string, at?: BuildingId): string | null {
+function act(action: WhoAction, id: string, at?: TownBuilding): string | null {
   if (action === 'chat') openChat(id);
   else if (action === 'call') openCall(id);
   else if (action === 'play') openPlay(id, at);
@@ -90,7 +90,7 @@ function act(action: WhoAction, id: string, at?: BuildingId): string | null {
 }
 
 /** An action that needs a companion: straight there with one, else ask who. */
-export function startAction(action: WhoAction, party: readonly PartyMember[], at?: BuildingId): string | null {
+export function startAction(action: WhoAction, party: readonly PartyMember[], at?: TownBuilding): string | null {
   if (action === 'call') {
     const { participants, status } = useVoiceStore.getState();
     if (participants.length > 0 && (status === 'live' || status === 'connecting')) {
@@ -108,15 +108,16 @@ export function startAction(action: WhoAction, party: readonly PartyMember[], at
   return null;
 }
 
-export function runWho(action: WhoAction, id: string, at?: BuildingId): string | null {
+export function runWho(action: WhoAction, id: string, at?: TownBuilding): string | null {
   return act(action, id, at);
 }
 
 /** A click on a building: every one opens something, at once. Returns a line to show, if any. */
-export function openBuilding(id: BuildingId, o: { party: readonly PartyMember[]; partyFull: boolean }): string | null {
+export function openBuilding(id: TownBuilding, o: { party: readonly PartyMember[]; partyFull: boolean }): string | null {
   const setBox = useIslandStore.getState().setBox;
   switch (id) {
     case 'portal':
+    case 'arcade':
       return startAction('play', o.party, id);
     case 'campfire':
       return startAction('call', o.party, id);

@@ -28,6 +28,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { sei } from '../lib/ipcClient';
 import { uiLanguage, useT } from '../lib/i18n';
+import { usePanelFrame } from '../lib/panelFrame';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { usePersonaModerationStore } from '../lib/stores/usePersonaModerationStore';
@@ -131,6 +132,17 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
     return off;
   }, []);
 
+  // The island (T845) has a Close of its own over this form. Once the companion is saved only the last steps can be lost.
+  const frame = usePanelFrame();
+  const written = created
+    ? description.trim() !== '' || voiceId !== null || Object.keys(voiceParams).length > 0
+    : name.trim() !== '' || personaSource.trim() !== '' || pendingKnowledge.length > 0;
+  const unsaved = written && !submitting;
+  useEffect(() => {
+    frame?.setUnsaved(unsaved);
+    return () => frame?.setUnsaved(false);
+  }, [frame, unsaved]);
+
   const back = (): void => {
     if (step === 0) {
       // Import entry: back from the first question returns to the upload
@@ -139,6 +151,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
         setImportPhase(true);
         return;
       }
+      if (frame) return frame.back();
       navigate({ kind: 'home' });
       return;
     }
@@ -429,7 +442,7 @@ export function AddCharacterScreen({ importFirst = false }: { importFirst?: bool
         hint={t("Upload your companion's memories and knowledge here. You can always edit this later. Please do not upload your AI prompt here.")}
         stepCount={totalSteps}
         currentStep={0}
-        onBack={() => navigate({ kind: 'awaken' })}
+        onBack={() => (frame ? frame.back() : navigate({ kind: 'awaken' }))}
         onNext={() => setImportPhase(false)}
         nextLabel="Next"
         nextDisabled={pendingKnowledge.length === 0}

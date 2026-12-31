@@ -176,8 +176,8 @@ describe('needs', () => {
     expect(cs.some(({ c, id }) => sayAct(c, id, roster) === 'You are looking at the oak.')).toBe(true);
     expect(cs.some(({ c, id }) => sayAct(c, id, roster) === 'You are looking at the new moon vane on your house.')).toBe(true);
   });
-  it('no snow, no new building and no other land is ever claimed', () => {
-    const bad = ['weather:snow', 'building:arcade', 'land', 'land:shore'];
+  it('no snow and no other land is ever claimed', () => {
+    const bad = ['weather:snow', 'land', 'land:shore'];
     for (const { c } of seen(facts)) expect(bad).not.toContain(actById(c.act)!.needs);
   });
   it('a new thing counts from then on, and one that is gone not any more', () => {

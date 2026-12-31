@@ -6,6 +6,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
 import type { HomeNextStep } from '@shared/homeNextStep';
+import type { TownBuilding } from '@shared/town';
 import {
   launchHomeNextStep,
   nameInSentence,
@@ -21,7 +22,7 @@ import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
-import type { BuildingId, BuildingRect } from './sceneFactory';
+import type { BuildingRect } from './sceneFactory';
 import { openLook, openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -35,7 +36,7 @@ const WHO_TITLE: Record<WhoAction, string> = {
 export interface WhoBoxProps {
   action: WhoAction;
   /** The building that asks, if one does. */
-  at?: BuildingId;
+  at?: TownBuilding;
   party: readonly Character[];
   say: (note: string | null) => void;
 }

@@ -15,7 +15,7 @@ export type { IdleOptions } from './idle/show';
 export type { GrowView } from './grow/plan';
 export type { HouseView, PartView } from './grow/dress';
 
-export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
+export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'arcade' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
 /** Spots people walk to that are no building. */
 export type SpotId = 'bridge' | 'jetty' | 'bigTree';
 export type PlaceId = BuildingId | SpotId;
@@ -70,6 +70,8 @@ export interface IslandScene {
   /** The camera moves by itself, slowly, round after round; null: back to the view the player had, which is there at once. Anything
    *  that needs the view (focus, a turn, a pause, a new size) ends it too. False: it does not move, as with reduced motion. */
   setIdle(o: IdleOptions | null): boolean;
+  /** Counts at once: what moves by itself or turns comes to its end. */
+  setReducedMotion(b: boolean): void;
   /** No frames while paused, but for one when the canvas would be empty or wrong (a new size, a figure that arrives late). Taps still count; turning by hand does not. */
   setPaused(b: boolean): void;
   /** Place for a name tag or bubble: just over the roof or head; 'foot': where it stands. May lie outside the canvas. null: not here. */

@@ -44,7 +44,7 @@ export function useIdleCamera(scene: IslandScene | null, off: boolean): boolean 
       after: seconds ? DEV_AFTER : undefined,
       busy: somethingOpen,
       start: () => {
-        sceneRef.current?.setIdle({ seconds, quiet: () => w.quiet() });
+        sceneRef.current?.setIdle({ seconds, quiet: () => w.quiet(), ended: () => w.ended() });
         setIdle(true);
       },
       stop: () => {

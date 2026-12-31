@@ -13,6 +13,8 @@ export interface IdleOptions {
   seed?: number;
   /** Asked for each picture. */
   quiet?(): Quiet;
+  /** The camera has ended, whoever ended it. */
+  ended?(): void;
 }
 export interface Stage {
   canvas: HTMLCanvasElement;

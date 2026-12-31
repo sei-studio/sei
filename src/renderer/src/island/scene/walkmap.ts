@@ -18,7 +18,7 @@ const STEP_UP = 0.3;
 export interface Spot { x: number; y: number }
 
 /** grounds people use; the river, pool and spring beds and the shelf with the hand are not among them */
-const GROUNDS = new Set(['top', 'middle', 'tree shelf', 'left ledge', 'right bank', 'low ledge', 'landing', 'cottage shelf', 'tower ledge', 'front ledge']);
+const GROUNDS = new Set(['top', 'middle', 'tree shelf', 'left ledge', 'right bank', 'low ledge', 'landing', 'cottage shelf', 'tower ledge', 'front ledge', 'arcade shelf', 'arcade foot']);
 
 /** Height along stairs (from the wall outwards), read from the pieces: the middle of each tread. */
 const TREADS: Record<string, [number, number][]> = {
@@ -48,6 +48,7 @@ function along(t: [number, number][], d: number): number {
 function distanceTo(i: Item, x: number, y: number): number {
   const info = MODELS[i.model], lx = x - i.at[0], ly = y - i.at[1];
   if (i.model === 'bigtree') return Math.min(Math.hypot(lx, ly) - 1.1, ...ROOTS.flatMap((r) => r.slice(1).map((p, k) => toSegment(lx, ly, r[k], p) - 0.2)));
+  if (i.model === 'table') return Math.min(Math.hypot(lx, ly) - 0.38, Math.hypot(Math.abs(lx) - 0.6, ly) - 0.18); // two stools beside it
   if (ROUND[i.model]) return Math.hypot(lx, ly) - ROUND[i.model];
   if (i.building || i.model === 'ruin' || i.model === 'face') {
     const [a, b] = info.box, n = info.tiles ? [0, 0, info.tiles, info.tiles] : [a[0], a[1], b[0], b[1]];

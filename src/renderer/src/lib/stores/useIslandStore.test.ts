@@ -188,6 +188,7 @@ describe('buildings', () => {
     }
     expect(opened).toEqual({
       portal: { kind: 'who', action: 'play', at: 'portal' },
+      arcade: { kind: 'who', action: 'play', at: 'arcade' },
       campfire: { kind: 'who', action: 'call', at: 'campfire' },
       tower: { kind: 'who', action: 'share', at: 'tower' },
       terminal: { kind: 'awaken' },

@@ -15,7 +15,7 @@ import { atWhere, sayAct, toWhere, type ActSpot, type TownChoice, type Where } f
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
-export const TOWN_BUILDINGS = ['portal', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', ...TOWN_HOUSES] as const;
+export const TOWN_BUILDINGS = ['portal', 'arcade', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', ...TOWN_HOUSES] as const;
 export type TownBuilding = (typeof TOWN_BUILDINGS)[number];
 /** Spots worth going to that are no building. */
 export const TOWN_SPOTS = ['bridge', 'jetty', 'bigTree'] as const;
@@ -111,6 +111,7 @@ const PLAIN: Record<Exclude<TownPlace, TownHouse | 'yourHouse'>, { name: string;
   campfire: { name: 'campfire', at: 'at the campfire', alias: ['fire', 'camp', 'bonfire', 'fireplace', 'fire pit', 'firepit'] },
   guild: { name: 'guild', at: 'by the guild', alias: ['guild hall', 'guildhall', 'quest board', 'quests'] },
   portal: { name: 'portal', at: 'at the portal', alias: ['gate', 'game portal', 'games portal'] },
+  arcade: { name: 'Arcade', at: 'at the Arcade', alias: ['arcade machine', 'arcade hall', 'game hall', 'game room'] },
   tower: { name: 'lookout tower', at: 'at the lookout tower', alias: ['tower', 'lookout', 'watchtower', 'watch tower'] },
   terminal: { name: 'Terminal', at: 'at the Terminal', alias: ['computer', 'machine', 'old machine', 'big screen', 'screen'] },
   workshop: { name: 'workshop', at: 'at the workshop', alias: ['work shop', 'crafting table', 'workbench'] },
@@ -244,6 +245,13 @@ export function townText(r: Roster, self: string): string {
 
 /** What keeps a companion from the town. `waiting`: at the portal, not in the world yet. */
 export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { kind: 'chess' } | { kind: 'draw' } | { kind: 'share' } | { kind: 'call' };
+
+/** Where she stands while the two of them do something together. */
+export function placeOfDoing(d: TownDoing): TownPlace {
+  if (d.kind === 'call') return 'campfire';
+  if (d.kind === 'share') return 'tower';
+  return d.kind === 'chess' || d.kind === 'draw' ? 'arcade' : 'portal';
+}
 
 export interface TownStand {
   /** Where she is, or is walking to. null: somewhere between the places. */

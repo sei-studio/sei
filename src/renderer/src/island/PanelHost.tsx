@@ -27,10 +27,11 @@ import { useEscape } from './escape';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { useInputKind } from './keys';
+import { LeaveModal } from './LeaveModal';
 import { YourLook } from './look/YourLook';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
-import { isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
+import { isForm, isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
 import styles from './Island.module.css';
 import './look.css';
 
@@ -104,7 +105,23 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   const [width, setWidth] = useState(() => window.innerWidth);
   const { title, who } = usePanelTitle(view);
   const [actions, setActions] = useState<HTMLElement | null>(null);
-  const frame = useMemo(() => ({ actions }), [actions]);
+  // What to do once the player agreed to lose what they wrote.
+  const [asking, setAsking] = useState<(() => void) | null>(null);
+  const unsaved = useRef(false);
+  const leave = useCallback((go: () => void): void => {
+    if (unsaved.current) setAsking(() => go);
+    else go();
+  }, []);
+  const frame = useMemo(
+    () => ({
+      actions,
+      back: () => leave(goBack),
+      setUnsaved: (b: boolean) => {
+        unsaved.current = b;
+      },
+    }),
+    [actions, leave],
+  );
   useEscape();
   useInputKind();
   useEffect(() => trackBack(), []);
@@ -187,7 +204,8 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
           ) : (
             <>
               <header className={styles.head}>
-                {back ? (
+                {/* A form goes back step by step with a button of its own. */}
+                {back && !isForm(view) ? (
                   <button type="button" className={styles.btn} onClick={goBack} aria-label={t('Back')} data-island-back>
                     <IslandIcon name="back" />
                   </button>
@@ -207,7 +225,7 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
                   )}
                 </h1>
                 <div ref={setActions} className={styles.headActions} />
-                <button type="button" className={styles.btn} onClick={closePanel} aria-label={t('Close')} data-island-close>
+                <button type="button" className={styles.btn} onClick={() => leave(closePanel)} aria-label={t('Close')} data-island-close>
                   <IslandIcon name="close" />
                 </button>
               </header>
@@ -217,6 +235,15 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
             </>
           )}
         </section>
+      ) : null}
+      {asking ? (
+        <LeaveModal
+          onStay={() => setAsking(null)}
+          onLeave={() => {
+            setAsking(null);
+            asking();
+          }}
+        />
       ) : null}
     </div>
   );

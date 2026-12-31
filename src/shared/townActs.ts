@@ -24,7 +24,7 @@ export type ActIcon = (typeof ACT_ICONS)[number];
 /** Spots of an activity that nobody can be sent to: part of a place, or open ground. */
 export const ACT_SPOTS = [
   'clearing', 'path', 'lantern', 'stairs', 'river', 'pool', 'stoneFace', 'stoneHand', 'garden',
-  'arcade', 'pelicanPost', 'greenhouse', 'snowGlobe', 'magicLantern', 'threadSpool', 'bellGondola', 'shellMuseum', 'owlLibrary', 'wishingUmbrella',
+  'pelicanPost', 'greenhouse', 'snowGlobe', 'magicLantern', 'threadSpool', 'bellGondola', 'shellMuseum', 'owlLibrary', 'wishingUmbrella',
   'newLand', 'shore', 'firs', 'ruins', 'cave', 'meadow',
 ] as const;
 export type ActSpot = (typeof ACT_SPOTS)[number];
@@ -37,9 +37,9 @@ export type ActPlace = Exclude<TownPlace, 'yourHouse' | `house${number}`> | ActS
 export const DRAWN_POSES: ReadonlySet<ActPose> = new Set(['stand', 'walk', 'sit', 'carry', 'hands', 'hold', 'sithold']);
 /** Not here: the lands, where nobody can walk yet. A new building only counts while it stands, whatever is said here. */
 export const DRAWN_PLACES: ReadonlySet<ActPlace> = new Set([
-  'campfire', 'jetty', 'bigTree', 'bridge', 'guild', 'portal', 'tower', 'terminal', 'workshop', 'house', 'friend',
+  'campfire', 'jetty', 'bigTree', 'bridge', 'guild', 'portal', 'arcade', 'tower', 'terminal', 'workshop', 'house', 'friend',
   'clearing', 'path', 'lantern', 'stairs', 'river', 'pool', 'stoneFace', 'stoneHand', 'garden',
-  'arcade', 'pelicanPost', 'greenhouse', 'snowGlobe', 'magicLantern', 'threadSpool', 'bellGondola', 'shellMuseum', 'owlLibrary', 'wishingUmbrella',
+  'pelicanPost', 'greenhouse', 'snowGlobe', 'magicLantern', 'threadSpool', 'bellGondola', 'shellMuseum', 'owlLibrary', 'wishingUmbrella',
 ]);
 
 // ── the list ────────────────────────────────────────────────────────────

@@ -34,6 +34,8 @@ import idleStyles from './Idle.module.css';
 import styles from './Island.module.css';
 
 const NOTE_MS = 5000;
+/** The newest notes that wait for a player who is away. */
+const WAITING = 3;
 /** Space between a side panel and the edge of the window (--edge). */
 const PANEL_EDGE = 24;
 /** How long the resting town still draws after something changed in it. */
@@ -104,10 +106,14 @@ function useScene(host: React.RefObject<HTMLDivElement | null>, onGone: (reason:
       setAttempt((n) => n + 1);
     };
     canvas.addEventListener('webglcontextlost', onLost);
-    createIslandScene(canvas, { reducedMotion: window.matchMedia('(prefers-reduced-motion: reduce)').matches })
+    const still = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const onStill = (): void => live?.setReducedMotion(still.matches);
+    still.addEventListener?.('change', onStill);
+    createIslandScene(canvas, { reducedMotion: still.matches })
       .then((s) => {
         if (gone) return s.dispose();
         live = s;
+        onStill(); // it may have changed while this one loaded
         since = performance.now();
         // For scripts/island-shots.mjs: where things are, and how many pictures were drawn.
         Object.assign(el, { islandScene: s });
@@ -121,6 +127,7 @@ function useScene(host: React.RefObject<HTMLDivElement | null>, onGone: (reason:
     return () => {
       gone = true;
       canvas.removeEventListener('webglcontextlost', onLost);
+      still.removeEventListener?.('change', onStill);
       live?.dispose();
       canvas.remove();
       setScene(null);
@@ -150,7 +157,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const box = useIslandStore((s) => s.box);
   const setBox = useIslandStore((s) => s.setBox);
   const panelWho = useUiStore((s) => (s.view.kind === 'chat' ? s.view.characterId : null));
-  const [note, setNote] = useState<string | null>(null);
+  const [notes, setNotes] = useState<readonly string[]>([]);
+  const note = notes[0] ?? null;
   const cloud = useCloudOnly(layout === null && shown, party.length);
   useFocusReturn(scene !== null && layout === null && box === null);
 
@@ -190,6 +198,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   }, [scene]);
 
   const idle = useIdleCamera(scene, layout !== null || box !== null || !shown || asleep);
+  const idleRef = useRef(idle);
+  idleRef.current = idle;
 
   // Keep whoever this is about in view: beside a side panel, or over the
   // quick-chat box.
@@ -229,13 +239,15 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   }, [scene, paused, inSight, peopleKey]);
 
   const say = useCallback((line: string | null) => {
-    if (line) setNote(line);
+    if (!line) return;
+    // Behind the idle camera nobody reads them: they wait, and come one after the other.
+    setNotes((had) => (idleRef.current ? [...had.filter((n) => n !== line), line].slice(-WAITING) : [line, ...had.slice(1)]));
   }, []);
   useEffect(() => {
-    if (!note) return;
-    const timer = window.setTimeout(() => setNote(null), NOTE_MS);
+    if (!note || idle) return;
+    const timer = window.setTimeout(() => setNotes((had) => had.slice(1)), NOTE_MS);
     return () => window.clearTimeout(timer);
-  }, [note]);
+  }, [note, idle]);
 
   useGrowth({ scene, ready, party, looks: companions, doing, shown, bare: layout === null, say });
 
@@ -274,6 +286,12 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const hitRef = useRef(onHit);
   hitRef.current = onHit;
   useEffect(() => scene?.on('hit', (h) => hitRef.current(h)), [scene]);
+
+  // Removed on another device or from her page: her box has nobody left, and the corner buttons wait behind it.
+  const quickGone = quickWho !== null && !party.some((c) => c.id === quickWho);
+  useEffect(() => {
+    if (quickGone) setBox(null);
+  }, [quickGone, setBox]);
 
   const quick = quickWho ? party.find((c) => c.id === quickWho) : undefined;
   // The building a small box belongs to.
@@ -321,7 +339,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
           {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
             <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} say={say} />
           ) : null}
-          {note ? (
+          {note && !idle ? (
             <p className={styles.toast} role="status">
               {note}
             </p>
