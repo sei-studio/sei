@@ -826,7 +826,12 @@ function eventsOfAnswer(text) {
   try { response = JSON.parse(text) } catch { return [] }
   const events = []
   for (const [i, item] of (Array.isArray(response?.output) ? response.output : []).entries()) {
-    if (item?.type === 'message') events.push({ type: 'response.output_text.delta', output_index: i, delta: textOfMessageItem(item) })
+    if (item?.type === 'message') {
+      events.push({ type: 'response.output_text.delta', output_index: i, delta: textOfMessageItem(item) })
+      for (const c of Array.isArray(item.content) ? item.content : []) {
+        if (c?.type === 'refusal') events.push({ type: 'response.refusal.delta', output_index: i, delta: c.refusal })
+      }
+    }
     events.push({ type: 'response.output_item.done', output_index: i, item })
   }
   events.push({ type: `response.${response?.status}`, response })

@@ -249,8 +249,11 @@ describe('an organisation OpenAI has not verified', () => {
       fake.respond = () => ({ status: 200, body })
       await expect(ask(p), JSON.stringify(body)).rejects.toThrow(/connection error/)
     }
+    // A refusal has a content part of its own; without it the turn would read as an empty line.
+    fake.respond = () => ({ status: 200, body: { status: 'completed', output: [{ type: 'message', role: 'assistant', content: [{ type: 'refusal', refusal: 'I cannot help with that.' }] }], usage: {} } })
+    expect(await ask(p)).toMatchObject({ text: '', stopReason: 'refusal' })
     fake.respond = () => ({ status: 200, body: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [], usage: {} } })
-    expect((await ask(p)).stop_reason ?? (await ask(p)).stopReason).toBe('max_tokens')
+    expect(await ask(p)).toMatchObject({ stopReason: 'max_tokens' })
   })
 })
 
