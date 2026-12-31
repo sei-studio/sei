@@ -37,7 +37,9 @@ together" tiles. **Mutually exclusive with a Minecraft summon** per character.
   `src/shared/chessIpc.ts`.
 - **Chat routing:** while a game is open, `chat:send` is handled by
   `handlePlayerChat` in the chess service (game-aware replies, queued at P1
-  on the session FSM), not the standalone chat brain.
+  on the session FSM), not the standalone chat brain. A line typed on a call
+  is stored with `typed`, so it stays in the chat, as in normal chat
+  (`chessTypedCall.test.ts` runs the whole path).
 - **Profile:** per-character strength/style at `character.metadata.chess`
   (`{elo 400-2000, styleNote, source auto|user}`) — auto-derived from the
   persona by a one-off LLM call on first game

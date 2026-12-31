@@ -736,6 +736,8 @@ export async function handlePlayerChat(args: {
   characterId: string;
   text: string;
   replyTo?: ChatMessage['replyTo'];
+  /** Typed in the composer: on a call the line stays in the chat (ChatMessage.typed). */
+  typed?: boolean;
   voiceCall?: boolean;
 }): Promise<ChatSendResult | null> {
   const s = sessions.get(characterId(args));
@@ -748,6 +750,7 @@ export async function handlePlayerChat(args: {
     ts: Date.now(),
     ...(args.replyTo ? { replyTo: args.replyTo } : {}),
     ...(args.voiceCall ? { voice: true } : {}),
+    ...(args.voiceCall && args.typed ? { typed: true } : {}),
   };
   await chatStore.appendMessage(s.characterId, userMsg);
   s.lastActivityAt = Date.now();
