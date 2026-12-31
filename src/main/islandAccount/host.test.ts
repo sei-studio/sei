@@ -1,5 +1,5 @@
 /** What the island's account does with the real files of the app. */
-import { mkdir, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -28,6 +28,18 @@ it('takes the growth out of a profile, and everything of the town with the accou
   expect((await readdir(dir)).sort()).toEqual(['growth.bak.broken.json', 'growth.broken.json', 'town.broken.json', 'town.json']);
   expect(await town.remove('all')).toBe(true);
   expect(await readdir(dir)).toEqual([]);
+});
+it('puts the growth aside, where nothing reads it', async () => {
+  const dir = path.join(root, 'town'), town = townOf(root);
+  expect(await town.aside()).toBe(true);
+  await mkdir(dir);
+  for (const n of ['growth', 'growth.bak', 'town']) await writeFile(path.join(dir, `${n}.json`), JSON.stringify(emptyGrowth(n, Date.now(), 0)));
+  expect(await town.aside()).toBe(true);
+  expect((await readdir(dir)).sort()).toEqual(['growth.bak.broken.json', 'growth.broken.json', 'town.json']);
+  expect(await town.read()).toBeNull();
+  // Not a second time over it, when there is nothing.
+  expect(await town.aside()).toBe(true);
+  expect(await readFile(path.join(dir, 'growth.broken.json'), 'utf8')).toContain('"growth"');
 });
 it('does not take a file for none that it cannot read, and says when one is still there', async () => {
   // A folder in its place: neither can be read nor deleted as a file, also not by root.

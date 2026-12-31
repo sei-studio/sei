@@ -15,11 +15,18 @@ import { CloudError, type IslandCloud, type Part, type SaveRow } from './cloud';
 
 // Real files, on a machine that may have other things to do.
 vi.setConfig({ testTimeout: 60_000 });
+/** A file that something else holds right now. */
+const disk = vi.hoisted(() => ({ held: '' }));
+vi.mock('node:fs/promises', async (real) => {
+  const fs = await real<typeof import('node:fs/promises')>();
+  const readFile = ((f: string, ...o: []) => (f === disk.held ? Promise.reject(Object.assign(new Error('EBUSY'), { code: 'EBUSY' })) : fs.readFile(f, ...o))) as typeof fs.readFile;
+  return { ...fs, readFile, default: { ...fs, readFile } };
+});
 vi.mock('../paths', () => ({ getActiveScope: () => 'local', paths: {} }));
 
 const T0 = Date.parse('2027-01-10T12:00:00Z');
 const DAY = '2027-01-10';
-const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b';
+const A = '00000000-0000-4000-8000-00000000000a', B = '00000000-0000-4000-8000-00000000000b', C = '00000000-0000-4000-8000-00000000000c';
 const id = (n: number): string => `00000000-0000-4000-8000-0000000000${String(n).padStart(2, '0')}`;
 
 class Server {
@@ -95,6 +102,8 @@ class Computer {
   held = false;
   growths = new Map<string, Growth>();
   cards = new Map<string, CardSettings>();
+  /** The growth that was put aside. */
+  aside: Growth | null = null;
   changed: unknown[] = [];
   reports: string[] = [];
   account: IslandAccount;
@@ -111,6 +120,7 @@ class Computer {
       town: (s) => ({
         read: async () => { if (this.held) throw new Error('EBUSY'); return this.growths.get(s) ?? null; },
         remove: async () => { if (this.held) return false; this.growths.delete(s); return true; },
+        aside: async () => { if (this.held) return false; this.aside = this.growths.get(s) ?? null; this.growths.delete(s); return true; },
       }),
       card: async () => this.card,
       setCard: async (_was, to) => { this.cards.set(this.scope, { ...this.card, ...to }); return true; },
@@ -179,6 +189,7 @@ beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'island-account-'));
   server = new Server();
   computers = [];
+  disk.held = '';
 });
 afterEach(async () => {
   for (const c of computers) c.account.show(false);
@@ -326,6 +337,79 @@ describe('the account after a copy from before was put back', () => {
     await finish(one, 'q4');
     await one.account.sync();
     expect(Object.keys((server.rows.get(`${A} book`)!.doc as { quests: object }).quests).sort()).toEqual(['q1', 'q2', 'q3', 'q4']);
+  });
+});
+
+describe('a picture both computers have already', () => {
+  const ROUNDS = 8;
+  /** Both look again and again: how often each round sends or gets a picture. */
+  const rounds = async (cs: Computer[]): Promise<{ sent: number[]; got: number[] }> => {
+    const out = { sent: [] as number[], got: [] as number[] };
+    for (let i = 0; i < ROUNDS; i++) {
+      server.calls = [];
+      for (const c of cs) await c.account.sync();
+      out.sent.push(server.calls.filter((x) => x === 'put picture').length);
+      out.got.push(server.calls.filter((x) => x === 'one picture').length);
+    }
+    return out;
+  };
+  const quiet = (most: number[]): unknown => [...most, ...Array<number>(ROUNDS - most.length).fill(0)];
+  const cat = (): Computer[] => ['1', '2'].map((name) => {
+    const c = computer(name);
+    c.card = { picture: Buffer.from('cat') };
+    return c;
+  });
+  it('is sent once when they had it before they first asked', async () => {
+    expect(await rounds(cat())).toEqual({ sent: quiet([1]), got: quiet([1]) });
+  });
+  it('is not sent again when it arrived and only the answer to that was lost', async () => {
+    const [one, two] = cat();
+    const { session } = one.world;
+    let lost = 0;
+    one.world.session = async () => {
+      const got = await session();
+      return got && { ...got, cloud: { ...got.cloud, put: async (part, ...o) => {
+        const rev = await got.cloud.put(part, ...o);
+        if (part === 'picture' && !lost++) throw new CloudError('timeout');
+        return rev;
+      } } };
+    };
+    expect(await rounds([one, two])).toEqual({ sent: quiet([1]), got: quiet([1, 1]) });
+    expect(lost).toBe(1);
+  });
+  it('is not sent again when the table was put back with other numbers', async () => {
+    const [one, two] = cat();
+    await rounds([one, two]);
+    for (const r of server.rows.values()) r.rev = server.revs += 7;
+    expect(await rounds([one, two])).toEqual({ sent: quiet([]), got: quiet([2]) });
+  });
+  it('is sent once when the table was made anew', async () => {
+    const [one, two] = cat();
+    await rounds([one, two]);
+    server.rows.clear();
+    expect(await rounds([one, two])).toEqual({ sent: quiet([1]), got: quiet([1]) });
+  });
+  it('is not sent as long as nobody can say which one the account has', async () => {
+    server.bad.set('one picture', 'timeout');
+    expect((await rounds(cat())).sent).toEqual(quiet([1]));
+  });
+  it('is sent once in the place of something that is no picture', async () => {
+    server.rows.set(`${A} picture`, { part: 'picture', v: 1, rev: 5, doc: { odd: true } });
+    expect(await rounds(cat())).toEqual({ sent: quiet([1]), got: quiet([2]) });
+  });
+  it('is sent when the account has another one than the book names, and that one is looked at once', async () => {
+    const [one, two] = cat();
+    await rounds([one, two]);
+    const old = structuredClone(server.rows.get(`${A} picture`)!);
+    vi.setSystemTime(T0 + 1000);
+    server.bad.set('put picture', 'http_413');
+    one.card = { picture: Buffer.from('dog') };
+    // The book names the dog, and the account still has the cat.
+    expect((await rounds([one, two])).got).toEqual(quiet([]));
+    server.bad.clear();
+    server.rows.set(`${A} picture`, { ...old, rev: (server.revs += 7) });
+    expect((await rounds([one, two])).sent).toEqual(quiet([1]));
+    expect(two.card.picture!.toString()).toBe('small dog');
   });
 });
 
@@ -543,8 +627,84 @@ describe('two accounts on one computer', () => {
     expect([(await one.account.look())!.finished, one.growths.get(A)?.seed, one.growths.has(LOCAL)]).toEqual([['q1'], 's', false]);
     expect(await all(path.join(root, '1', LOCAL))).toBe('');
   });
+  it('and half a way into an account that is deleted then, is nobody\'s again', async () => {
+    const one = computer('1', LOCAL);
+    one.growths.set(LOCAL, { ...emptyGrowth('s', T0, 0), welcomed: true });
+    await finish(one, 'q1');
+    one.to(A);
+    const { growth } = one.world;
+    one.world.growth = async () => null;
+    expect(await one.account.bringLocal(A)).toBe(false);
+    one.world.growth = growth;
+    // Another account that is deleted has nothing to do with it.
+    await one.account.forget(B);
+    one.to(LOCAL);
+    one.to(C);
+    expect(await one.account.bringLocal(C)).toBe(false);
+    one.to(A);
+    await one.account.forget(A);
+    await one.sign(LOCAL);
+    await settle();
+    expect((await one.account.look())!.finished).toEqual(['q1']);
+    one.to(C);
+    expect(await one.account.bringLocal(C)).toBe(true);
+    expect([(await one.account.look())!.finished, one.growths.get(C)?.seed]).toEqual([['q1'], 's']);
+  });
+  it('and what was all in an account that is deleted goes with it', async () => {
+    const one = computer('1', LOCAL);
+    await finish(one, 'q1');
+    one.to(A);
+    const file = path.join(root, '1', LOCAL, 'island', 'account.broken.json');
+    await mkdir(path.join(file, 'x'), { recursive: true });
+    expect(await one.account.bringLocal(A)).toBe(true);
+    // Still held: it stays A's, and does not come back as somebody else's.
+    await one.account.forget(A);
+    one.to(C);
+    expect(await one.account.bringLocal(C)).toBe(false);
+    expect((await one.account.look())!.finished).toEqual([]);
+    one.to(A);
+    await rm(file, { recursive: true });
+    await one.account.forget(A);
+    expect(await all(path.join(root, '1', LOCAL))).toBe('');
+  });
+  it.each([['half', false], ['all', true]])('and when nobody can say any more whose it is (%s of it was brought), it is put aside, and a new one starts', async (_what, done) => {
+    const one = computer('1', LOCAL);
+    one.growths.set(LOCAL, { ...emptyGrowth('s', T0, 0), welcomed: true });
+    await finish(one, 'q1');
+    const dir = path.join(root, '1', LOCAL, 'island');
+    await writeFile(path.join(dir, 'owner.json'), JSON.stringify({ to: A, done }).slice(0, -3));
+    one.to(B);
+    one.held = true;
+    expect(await one.account.bringLocal(B)).toBe(false);
+    one.to(LOCAL);
+    expect(await one.account.look()).toBeNull();
+    one.held = false;
+    expect((await one.account.look())!.finished).toEqual([]);
+    expect([one.growths.has(LOCAL), one.aside?.seed]).toEqual([false, 's']);
+    expect(await readFile(path.join(dir, 'account.broken.json'), 'utf8')).toContain('q1');
+    // Not B's either, and what is done from now on can be brought.
+    await finish(one, 'q2');
+    one.to(B);
+    expect(await one.account.bringLocal(B)).toBe(true);
+    expect([(await one.account.look())!.finished, one.growths.has(B)]).toEqual([['q2'], false]);
+  });
+  it('and while it only cannot be seen now whose it is, nothing is done with it', async () => {
+    const one = computer('1', LOCAL);
+    await finish(one, 'q1');
+    const owner = path.join(root, '1', LOCAL, 'island', 'owner.json');
+    await writeFile(owner, JSON.stringify({ to: A, done: false }));
+    disk.held = owner;
+    expect(await one.account.look()).toBeNull();
+    one.to(B);
+    expect(await one.account.bringLocal(B)).toBe(false);
+    one.to(A);
+    await one.account.sync();
+    expect((await one.account.look())!.finished).toEqual([]);
+    disk.held = '';
+    await one.account.sync();
+    expect((await one.account.look())!.finished).toEqual(['q1']);
+  });
 });
-
 describe('the inbox', () => {
   it('is read once, on every computer', async () => {
     server.letter(1, null);
@@ -667,6 +827,18 @@ describe('when something goes wrong', () => {
       if (why === 'network') await one.account.answer(id(1), 'wait for me');
       for (let i = 0; i < 6; i++) await one.account.sync();
     }
+    server.bad.clear();
+    await one.account.sync();
+    expect(server.replies.map((x) => x.body)).toEqual(['wait for me']);
+  });
+  it('nor is somebody between who refuses everything', async () => {
+    server.letter(1, A);
+    const one = computer('1');
+    await one.account.sync();
+    server.bad.set('all', 'http_403');
+    await one.account.answer(id(1), 'wait for me');
+    for (let i = 0; i < 12; i++) await one.account.sync();
+    expect((await one.account.look())!.unsent).toEqual([]);
     server.bad.clear();
     await one.account.sync();
     expect(server.replies.map((x) => x.body)).toEqual(['wait for me']);

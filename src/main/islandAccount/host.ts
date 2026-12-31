@@ -21,7 +21,7 @@ import { stable } from '../../shared/islandAccount';
 import { IslandAccount, type AccountWorld, type CardSettings } from './account';
 import { supabaseCloud } from './cloud';
 import { setIslandAccount } from './current';
-import { removeAll } from './files';
+import { copyAside, removeAll } from './files';
 
 /** The longest side of the picture in the account, and what it may weigh there. */
 const PICTURE_SIDE = 640;
@@ -63,6 +63,11 @@ export function townOf(root: string): ReturnType<AccountWorld['town']> {
       withFileLock(file, () =>
         removeAll(['growth', 'growth.bak', ...(what === 'all' ? ['growth.broken', 'growth.bak.broken', 'town', 'town.broken'] : [])].map((name) => path.join(dir, `${name}.json`))),
       ) as Promise<boolean>,
+    aside: () =>
+      withFileLock(file, async () => {
+        const files = ['growth', 'growth.bak'].map((name) => path.join(dir, `${name}.json`));
+        return (await copyAside(files)) && removeAll(files);
+      }) as Promise<boolean>,
   };
 }
 

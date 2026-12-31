@@ -19,9 +19,11 @@ import {
 } from '../../shared/islandAccount';
 import { isNewerGrowth, joinGrowth, savedGrowth } from '../../shared/islandAccount/growth';
 import { CloudError, isDown, type Head, type IslandCloud, type Part, type SaveRow, type SendOutcome } from './cloud';
-import { pictureOf, readInbox, readOwner, readPicture, readSaved, removeFiles, removeOwner, writeInbox, writeOwner, writePicture, writeSaved, type Inbox, type Saved } from './files';
+import { pictureOf, putAside, readInbox, readOwner, readPicture, readSaved, removeFiles, removeOwner, writeInbox, writeOwner, writePicture, writeSaved, type Inbox, type Saved } from './files';
 
 const MIN = 60_000;
+/** The mark of a row in the account that is no picture this Sei can read. */
+const NO_PICTURE = 'none';
 export const EVERY_MS = 60 * MIN;
 /** After the first change, and between two uploads. */
 export const PUSH_AFTER_MS = MIN;
@@ -58,8 +60,11 @@ export interface AccountWorld {
   session(): Promise<{ userId: string; since: number; cloud: IslandCloud } | null>;
   /** Reads the growth of the active profile, and keeps what `fn` makes of it. Null: not now, or a newer Sei wrote it. */
   growth(fn: (mine: Growth | null, now: number, tz: number) => Growth | null): Promise<{ growth: Growth | null } | null>;
-  /** The town folder of any profile. `read` throws when there is one and it cannot be read now. False: something is still there. */
-  town(scope: string): { read(): Promise<Growth | null>; remove(what: 'growth' | 'all'): Promise<boolean> };
+  /**
+   * The town folder of any profile. `read` throws when there is one and it cannot be read now. `aside`: the growth is kept as a copy that
+   * nothing reads. False: something is still there.
+   */
+  town(scope: string): { read(): Promise<Growth | null>; remove(what: 'growth' | 'all'): Promise<boolean>; aside(): Promise<boolean> };
   card(): Promise<CardSettings>;
   /** Writes what is given, unless the settings are no longer `was`. */
   setCard(was: CardSettings, to: Partial<CardSettings>): Promise<boolean>;
@@ -272,9 +277,9 @@ export class IslandAccount {
   }
   /**
    * What still waits goes out, oldest first. It is in the file until the server has it. One that does not get through does not keep the
-   * others back. `visit`: counts as a try.
+   * others back. `counts`: it is a try, and after some of them it is given up. Not when nothing gets through at all.
    */
-  private async sendAnswers(t: Turn, visit = false): Promise<{ out: Map<string, SendOutcome>; wrong?: unknown }> {
+  private async sendAnswers(t: Turn, counts = false): Promise<{ out: Map<string, SendOutcome>; wrong?: unknown }> {
     const out = new Map<string, SendOutcome>();
     let wrong: unknown;
     const waiting = (await this.inTurn(() => readInbox(t.dir))).answers.filter((a) => a.state === 'waiting').sort((a, b) => a.at - b.at);
@@ -291,7 +296,7 @@ export class IslandAccount {
         if (isDown(classOf(err))) return { out, wrong };
       }
       if (got === 'later') return { out, wrong };
-      const tries = (a.tries ?? 0) + (got === null && visit ? 1 : 0);
+      const tries = (a.tries ?? 0) + (got === null && counts ? 1 : 0);
       if (tries >= MOST_TRIES) got = 'refused';
       if (got) out.set(a.id, got);
       const state = got === null ? 'waiting' : got === 'sent' ? 'sent' : 'refused';
@@ -449,7 +454,7 @@ export class IslandAccount {
             await this.keepLetters(t, letters);
           });
           await step('answers', async () => {
-            const sent = await this.sendAnswers(t, true);
+            const sent = await this.sendAnswers(t, heads !== undefined);
             if (sent.wrong) throw sent.wrong;
           });
           await step('picture', () => this.fetchPicture(t, c.cloud));
@@ -538,7 +543,8 @@ export class IslandAccount {
         return g ? { doc: savedGrowth(g), mark: mark(savedGrowth(g)) } : null;
       });
     }
-    const named = await this.withBook(t, (s) => s.book.card.picture.is);
+    // Not before it is known which one the account has: that is asked with every visit.
+    const named = await this.withBook(t, (s) => (s.known.picture.rev && !s.known.picture.mark ? null : s.book.card.picture.is));
     const picture = named ? await this.inTurn(() => readPicture(t.dir)) : null;
     if (picture && picture.id === named) await this.put(t, cloud, 'picture', 1, () => Promise.resolve({ doc: picture, mark: picture.id }));
   }
@@ -559,7 +565,7 @@ export class IslandAccount {
       const row = await cloud.one(part);
       this.check(t);
       if (!row) await this.withBook(t, (s) => void (s.known[part] = { rev: 0, mark: '' }));
-      else if (part === 'picture') await this.withBook(t, (s) => void (s.known.picture = { rev: row.rev, mark: pictureOf(row.doc)?.id ?? '' }));
+      else if (part === 'picture') await this.withBook(t, (s) => void (s.known.picture = { rev: row.rev, mark: pictureOf(row.doc)?.id ?? NO_PICTURE }));
       else {
         const got = await this.takeIn(t, row);
         if (got === 'newer') throw new CloudError('newer');
@@ -661,18 +667,26 @@ export class IslandAccount {
     const small = picture && this.w.shrink(picture);
     return small ? `p${mark(small.data)}` : null;
   }
-  /** The picture the book names, when it is not here. */
+  /**
+   * The picture the book names, when it is not here. And which one the account has, when that is not known (`comparePicture`): a right one
+   * would be sent again otherwise, the next computer would see a new number and do the same, and so on.
+   */
   private async fetchPicture(t: Turn, cloud: IslandCloud): Promise<void> {
-    const want = await this.withBook(t, (s) => s.book.card.picture.is);
-    if (!want || (await this.inTurn(() => readPicture(t.dir)))?.id === want) return;
+    const s = await this.withBook(t, (x) => ({ want: x.book.card.picture.is, known: x.known.picture }));
+    if (!s?.want) return;
+    const here = (await this.inTurn(() => readPicture(t.dir)))?.id === s.want;
+    // Nothing to get: it is here and the account has one that is known or none at all, or the account still has another one.
+    if (here ? s.known.mark || !s.known.rev : s.known.mark && s.known.mark !== s.want) return;
     const row = await cloud.one('picture');
     this.check(t);
     const p = pictureOf(row?.doc);
-    if (!row || p?.id !== want) return;
-    await this.inTurn(async () => {
-      if (this.same(t)) await writePicture(t.dir, p);
-    });
-    await this.withBook(t, (s) => void (s.known.picture = { rev: row.rev, mark: p.id }));
+    if (!row) return;
+    if (!here && p?.id === s.want) {
+      await this.inTurn(async () => {
+        if (this.same(t)) await writePicture(t.dir, p);
+      });
+    }
+    await this.withBook(t, (x) => void (x.known.picture = { rev: row.rev, mark: p?.id ?? NO_PICTURE }));
   }
 
   // ── leaving, arriving ─────────────────────────────────────────────────
@@ -681,6 +695,9 @@ export class IslandAccount {
   private async cleared(): Promise<boolean> {
     const dir = this.w.dir(LOCAL);
     const owner = await readOwner(dir);
+    if (owner?.lost === 'now') return false;
+    // It may be somebody's, and nobody can say whose: nobody gets it. It is kept as a copy, the growth last, and a new island starts.
+    if (owner?.lost === 'forever') return (await putAside(dir)) && (await removeFiles(dir, false)) && (await this.w.town(LOCAL).aside()) && removeOwner(dir);
     if (!owner?.done) return true;
     // Only once: what grows there after that is nobody's yet.
     const town = owner.town || (await this.w.town(LOCAL).remove('growth'));
@@ -698,7 +715,7 @@ export class IslandAccount {
     if (target === LOCAL || t.scope !== target) return false;
     const from = this.w.dir(LOCAL);
     const owner = await this.inTurn(() => readOwner(from));
-    if (owner?.done) await this.inTurn(() => this.cleared());
+    if (owner?.done || owner?.lost) await this.inTurn(() => this.cleared());
     if (owner && (owner.done || owner.to !== target)) return false;
     const old = await this.w.town(LOCAL).read();
     const [local, picture] = await this.inTurn(async () => [await readSaved(from), await readPicture(from)] as const);
@@ -734,7 +751,11 @@ export class IslandAccount {
   private remove(scope: string): Promise<void> {
     return this.inTurn(async () => {
       const files = await removeFiles(this.w.dir(scope));
-      if (!(await this.w.town(scope).remove('all')) || !files) this.fault('forget', 'held');
+      const town = await this.w.town(scope).remove('all');
+      // Taken over half: the local island is nobody's again. All of it: what is left of it goes too.
+      const local = this.w.dir(LOCAL), owner = await readOwner(local);
+      const free = owner?.to !== scope || (await (owner.done ? this.cleared() : removeOwner(local)));
+      if (!files || !town || !free) this.fault('forget', 'held');
     });
   }
 }

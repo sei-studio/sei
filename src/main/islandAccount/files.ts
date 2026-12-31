@@ -108,9 +108,18 @@ export async function removeAll(files: readonly string[]): Promise<boolean> {
   for (const f of files) await unlink(f).catch((err: NodeJS.ErrnoException) => void (gone &&= err.code === 'ENOENT'));
   return gone;
 }
-/** Everything of one account's island in this folder. */
-export const removeFiles = (dir: string): Promise<boolean> =>
-  removeAll(Object.values(FILES).flatMap((name) => [name, name.replace(/\.json$/, '.broken.json')]).map((f) => path.join(dir, f)));
+const asideName = (name: string): string => name.replace(/\.json$/, '.broken.json');
+/** Everything of one account's island in this folder. `aside`: what was put aside too. */
+export const removeFiles = (dir: string, aside = true): Promise<boolean> =>
+  removeAll(Object.values(FILES).flatMap((name) => (aside ? [name, asideName(name)] : [name])).map((f) => path.join(dir, f)));
+/** A copy of each file under another name. False: one cannot be copied now. */
+export async function copyAside(files: readonly string[]): Promise<boolean> {
+  let all = true;
+  for (const f of files) await copyFile(f, asideName(f)).catch((err: NodeJS.ErrnoException) => void (all &&= err.code === 'ENOENT'));
+  return all;
+}
+/** The book is kept as a copy that nothing reads. The picture is in the settings as well. */
+export const putAside = (dir: string): Promise<boolean> => copyAside([path.join(dir, FILES.saved)]);
 
 /**
  * In the local profile only: whose its island is, from the moment it is taken over. `done`: all of it is in that account, and what is
@@ -121,16 +130,24 @@ export interface Owner {
   done: boolean;
   /** The growth is deleted already. */
   town?: boolean;
+  /** Not known whose it is: the file cannot be read `now`, or is broken and says it to nobody any more. */
+  lost?: 'now' | 'forever';
 }
 const OWNER = 'owner.json';
 export async function readOwner(dir: string): Promise<Owner | null> {
+  let text: string;
   try {
-    const o = JSON.parse(await readFile(path.join(dir, OWNER), 'utf8')) as Partial<Owner> | null;
-    return { to: typeof o?.to === 'string' ? o.to : '', done: o?.done === true, ...(o?.town === true ? { town: true } : {}) };
+    text = await readFile(path.join(dir, OWNER), 'utf8');
   } catch (err) {
-    // Not readable: somebody's, only not known whose.
-    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { to: '', done: false };
+    return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { to: '', done: false, lost: 'now' };
   }
+  try {
+    const o = JSON.parse(text) as Partial<Owner> | null;
+    if (typeof o?.to === 'string' && o.to) return { to: o.to, done: o.done === true, ...(o.town === true ? { town: true } : {}) };
+  } catch {
+    /* below */
+  }
+  return { to: '', done: false, lost: 'forever' };
 }
 export async function writeOwner(dir: string, o: Owner): Promise<void> {
   await mkdir(dir, { recursive: true });
