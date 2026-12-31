@@ -53,12 +53,22 @@ describe('chatStore with damaged rows (T855)', () => {
     expect(page.map((m) => m.id)).toEqual(all.slice(1, 4).map((m) => m.id));
   });
 
+  it('keeps a line whose role is missing or unknown', async () => {
+    await store(
+      { id: 'none', text: 'who said this', ts: T },
+      { id: 'other', role: 'npc', text: 'hm', ts: T + 1 },
+      { id: 'hers', role: 'assistant', text: 'oh. it is you.', ts: T + 2 },
+    );
+    const all = await chatStore.readAll(CHAR);
+    expect(all.map((m) => m.text)).toEqual(['who said this', 'hm', 'oh. it is you.']);
+    expect(all[2].role).toBe('companion');
+  });
+
   it('skips only what has nothing to show', async () => {
     const raw = await store(
       good('a', 0), 'null', '42', '"text"', '[1,2]', '{"id":"torn","role":"us', {},
       { id: 'no-text', role: 'user', ts: T },
       { id: 'text-number', role: 'companion', text: 5, ts: T },
-      { id: 'no-role', text: 'who said this', ts: T },
       { id: 'file', role: 'user', ts: T, attachments: [null, { id: 'f', kind: 'text', name: 'notes.txt', mime: 'text/plain', size: 3 }] },
       good('b', 1),
     );

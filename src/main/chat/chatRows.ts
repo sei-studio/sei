@@ -37,10 +37,11 @@ export function readRow(line: string): ChatMessage | null {
     return null;
   }
   if (!isObject(raw)) return null;
-  const { role } = raw;
-  if (role !== 'user' && role !== 'companion' && role !== 'system') return null;
 
+  // Any other role, or none, is no reason to hide a line: the chat screen has
+  // always shown it under her name. 'assistant' can only mean her.
   const row: Loose = { ...raw, id: typeof raw.id === 'string' ? raw.id : '', ts: timeOf(raw.ts) };
+  if (raw.role === 'assistant') row.role = 'companion';
   if ('event' in raw) row.event = eventOf(raw.event);
   if ('replyTo' in raw && !(isObject(raw.replyTo) && typeof raw.replyTo.text === 'string')) delete row.replyTo;
   if ('clip' in raw && !(isObject(raw.clip) && typeof raw.clip.path === 'string')) delete row.clip;
