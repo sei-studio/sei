@@ -42,6 +42,9 @@ interface VoiceHooks {
    * turn) keeps the chat surface's normal failure copy.
    */
   onTurnFailed(characterId: string): boolean;
+  /** T885: her newest send() is through, whatever came of it: no more lines of
+   * that turn follow (except from a game, whose replies carry no turn). */
+  onTurnOver?(characterId: string): void;
   /**
    * The player sent a message to an on-call companion through a surface the
    * voice director doesn't own (typed into the chat composer mid-call). On a
@@ -106,6 +109,14 @@ export function notifyTurnFailed(characterId: string): boolean {
     return hooks?.onTurnFailed(characterId) ?? false;
   } catch {
     return false;
+  }
+}
+
+export function notifyTurnOver(characterId: string): void {
+  try {
+    hooks?.onTurnOver?.(characterId);
+  } catch {
+    /* voice layer must never break chat */
   }
 }
 

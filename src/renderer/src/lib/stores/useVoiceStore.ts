@@ -924,17 +924,20 @@ function clearTurnCapture(): void {
   turnCapture = null;
 }
 
-/** ORIGIN sequence of each speaker's latest renderer-dispatched generation: the
- * directorSeq current when it was kicked off (recorded by armTurnCapture and
- * the voiceGreet dispatches). Spoken lines land ASYNC through onCompanionText,
- * so this is how a line is dated to its turn: origin !== directorSeq means a
- * barge-in superseded the turn while it generated — the line is still spoken
- * and mirrored, but may never arm or feed a capture (arming at the LIVE seq
- * would pass the seq guard trivially and revive the chain the player just
- * killed). No entry = a generation the renderer never dispatched (an in-world
- * say() routed up): treated as current. The record is released when the turn's
- * capture finalizes, so a later spontaneous line opens a fresh turn again;
- * entries left stale by a barge are overwritten by the speaker's next dispatch. */
+/** The turn each companion is still working on, as the directorSeq current when it
+ * was handed out: a player's line (runCompanionTurnInner, a screen tick, a typed
+ * message) or a greeting. Spoken lines land ASYNC through onCompanionText, so
+ * this is how a line is dated to its turn: another number than directorSeq means
+ * the player cut in or moved on while the turn generated. Such a line is still
+ * spoken and mirrored, but may never arm or feed a capture (arming at the LIVE
+ * seq would pass the seq guard trivially and revive the chain the player just
+ * killed).
+ * T885: the entry lives exactly as long as the turn can still bring lines. A
+ * chat turn is over when its send() is (onTurnOver), the others with their last
+ * line. It used to be the capture that dropped it, so a cut, which clears the
+ * capture, left it behind and every later line of hers looked overtaken. No
+ * entry = nothing of hers was under way: a line she says on her own, or one from
+ * a game (its replies carry no turn), is current. */
 const speakerOriginSeq = new Map<string, number>();
 /** 261231: the turns that hand their lines over at the end (a reaction, an idle
  * nudge), and whether a line before a lookup (SpokenLineContext.lead) was heard
@@ -1290,7 +1293,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   function requestRemoteEnd(characterId: string, turnSince?: number): void {
     const s = get();
     if (!s.participants.includes(characterId) || leaving.has(characterId)) return;
-    if (turnSince !== undefined && turnSince < (leftAt.get(characterId) ?? 0)) return;
+    // (A time still to come is from before the computer's clock was set back.)
+    const left = leftAt.get(characterId) ?? 0;
+    if (turnSince !== undefined && turnSince < left && left <= Date.now()) return;
     if (s.participants.length > 1) {
       leaveAfterGoodbye(characterId, Date.now());
       return;
@@ -1886,9 +1891,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
    * turn can never wedge the director. */
   function armTurnCapture(seq: number, speakerId: string, depth: number): void {
     clearTurnCapture();
-    // Date the dispatch: lines from this turn arrive later through
-    // onCompanionText and resolve their origin here (see speakerOriginSeq).
-    speakerOriginSeq.set(speakerId, seq);
     // Wait for the turn to START producing lines (generation latency). Once the
     // first line lands, onCompanionText switches this to the short quiet window.
     const timer = window.setTimeout(() => finalizeTurnCapture(), CAPTURE_FIRST_LINE_MS);
@@ -1906,9 +1908,6 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     }
     turnCapture = null;
     if (!cap) return;
-    // The turn is complete: release the speaker's dispatch-origin record so a
-    // later spontaneous line (an in-world say()) opens a fresh turn again.
-    if (speakerOriginSeq.get(cap.speakerId) === cap.seq) speakerOriginSeq.delete(cap.speakerId);
     void chainFromLines(cap.seq, cap.speakerId, cap.lines, cap.depth);
   }
 
@@ -1981,6 +1980,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           for (let attempt = 0; ; attempt += 1) {
             directorSendFailed.delete(speakerId);
             directorSendSeq.set(speakerId, mySeq);
+            speakerOriginSeq.set(speakerId, mySeq); // each try is a turn of its own
             try {
               await useChatStore
                 .getState()
@@ -2351,11 +2351,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     const directTurns: Promise<void>[] = [];
     for (const id of parts) {
       if (capture && id === sharingFor) {
-        // Date the dispatch the way armTurnCapture would, so the reply arriving
-        // later through onCompanionText resolves to THIS turn rather than being
-        // read as a spontaneous line from an older one.
+        // Date the dispatch, so the reply arriving later through onCompanionText
+        // resolves to THIS turn rather than being read as a spontaneous line.
+        speakerOriginSeq.set(id, mySeq);
         if (parts.length === 1) armTurnCapture(mySeq, id, 0);
-        else speakerOriginSeq.set(id, mySeq);
         // 260925 act: how close companion audio was, so main can refuse a
         // "yes" to a control offer that may have been a companion's voice.
         const now = Date.now();
@@ -2434,10 +2433,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
       clearSpokenNotice();
       // Date the line to its turn: the seq current when this speaker's
-      // generation was dispatched (armTurnCapture / voiceGreet recorded it). No
-      // record = a generation the renderer never dispatched (an in-world say()
-      // routed up), which is current by definition.
+      // generation was dispatched (see speakerOriginSeq). No record = no turn of
+      // hers is under way, so the line is current by definition.
       const originSeq = speakerOriginSeq.get(characterId) ?? directorSeq;
+      // A greeting or an answer about the screen has no send() that ends: it is
+      // over with its last line. A look of her own, or a line before a lookup, is not it.
+      if (!ctx.more && lineOpensChain(ctx) && !chatTurnRunning(characterId)) speakerOriginSeq.delete(characterId);
       // 261127 (T563): the dialed companion's first line is the greeting.
       connectClock.greetLine(characterId, ctx.replyTiming?.llmStartAt);
       // Lines can arrive before the (first) line opens, or while a call scene
@@ -2481,8 +2482,10 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       for (const id of others) {
         void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
       }
+      speakerOriginSeq.set(characterId, mySeq);
       armTurnCapture(mySeq, characterId, 0);
     },
+    onTurnOver: (characterId) => void speakerOriginSeq.delete(characterId),
     voicePeersFor: (characterId) => {
       const s = get();
       if (!s.participants.includes(characterId)) return [];
@@ -3376,6 +3379,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (!leaving.has(characterId)) {
         directorSeq++;
         clearTurnCapture();
+        // The player did not overtake what the others are answering right now.
+        for (const [id, seq] of speakerOriginSeq) if (seq === directorSeq - 1) speakerOriginSeq.set(id, directorSeq);
       } else if (turnCapture?.speakerId === characterId) {
         window.clearTimeout(turnCapture.timer);
         finalizeTurnCapture();

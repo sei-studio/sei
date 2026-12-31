@@ -34,6 +34,7 @@ import {
   notifyCompanionText,
   notifyPlayerText,
   notifyTurnFailed,
+  notifyTurnOver,
   isVoiceCallActive,
   requestRemoteEndCall,
   voiceCallPeers,
@@ -1023,6 +1024,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         awaiting: { ...s.awaiting, [characterId]: false },
       }));
       return null;
+    } finally {
+      if (isCurrent()) notifyTurnOver(characterId);
     }
   },
 
