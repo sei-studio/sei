@@ -36,7 +36,9 @@ import {
 import { applyBootScope } from './bootScope';
 import { getActiveScope, setActiveScope } from '../paths';
 import { resetStartupMarksForTest, startupMarkProps } from '../startupMarks';
-import { _resetForTests, getClient, setStorageAdapter } from './supabaseClient';
+import { getSupabaseUrl } from '../env';
+import { supabaseSdk } from './supabaseSdk';
+import { _resetForTests, setStorageAdapter } from './supabaseClient';
 
 let tmp: string;
 
@@ -150,6 +152,7 @@ describe('boot scope from session.bin', () => {
   const session = (id: string, expiresAt: number): string =>
     JSON.stringify({ access_token: 'a.b.c', refresh_token: 'rt', expires_at: expiresAt, user: { id } });
   const now = (): number => Math.floor(Date.now() / 1000);
+  let client: ReturnType<ReturnType<typeof supabaseSdk>['createClient']>;
   let key: string;
   let fetchSpy: ReturnType<typeof vi.spyOn>;
 
@@ -160,7 +163,6 @@ describe('boot scope from session.bin', () => {
     launch();
   });
   afterEach(() => {
-    void getClient().auth.stopAutoRefresh();
     _resetForTests();
     setActiveScope(null);
     vi.restoreAllMocks();
@@ -171,16 +173,21 @@ describe('boot scope from session.bin', () => {
     _resetForTests();
     resetStartupMarksForTest();
     setActiveScope(null);
-    setStorageAdapter(createSessionStorageAdapter());
-    key = (getClient().auth as unknown as { storageKey: string }).storageKey;
-    resetStartupMarksForTest(); // drop the client's own first storage read
+    const storage = createSessionStorageAdapter();
+    setStorageAdapter(storage);
+    // The real client on main's URL (the storage key comes from it), but doing
+    // nothing on its own: main's keeps refreshing after a test has ended.
+    client = supabaseSdk().createClient(getSupabaseUrl(), 'k', {
+      auth: { storage, persistSession: true, autoRefreshToken: false, detectSessionInUrl: false, skipAutoInitialize: true },
+    });
+    key = (client.auth as unknown as { storageKey: string }).storageKey;
   }
   const sessionMarks = (): string[] => Object.keys(startupMarkProps()).filter((k) => k.startsWith('session_'));
 
   it('a valid and an expired session both open on the account, without waiting on the network', async () => {
     for (const exp of [now() + 3600, now() - 86_400]) {
       await saveJson(key, session(A, exp));
-      expect(await applyBootScope()).toBe(A);
+      expect(await applyBootScope({ client })).toBe(A);
       expect(getActiveScope()).toBe(A);
     }
     expect(sessionMarks()).toEqual(['session_file_read_ms', 'session_decrypted_ms']);
@@ -188,32 +195,32 @@ describe('boot scope from session.bin', () => {
   });
 
   it('no session file opens on local, with no decrypt mark', async () => {
-    expect(await applyBootScope()).toBeNull();
+    expect(await applyBootScope({ client })).toBeNull();
     expect(getActiveScope()).toBe('local');
     expect(sessionMarks()).toEqual(['session_file_read_ms']);
   });
 
   it('a broken session file, or one holding only a sign-in verifier, opens on local', async () => {
     await writeFile(paths.sessionPath(), Buffer.from('not-encrypted-bytes'));
-    expect(await applyBootScope()).toBeNull();
+    expect(await applyBootScope({ client })).toBeNull();
     expect(sessionMarks()).toEqual(['session_file_read_ms']);
     await saveJson(`${key}-code-verifier`, 'v');
-    expect(await applyBootScope()).toBeNull();
+    expect(await applyBootScope({ client })).toBeNull();
     expect(getActiveScope()).toBe('local');
   });
 
   it('two accounts on one computer: each launch opens on the one signed in last', async () => {
     await saveJson(key, session(A, now() + 3600));
-    expect(await applyBootScope()).toBe(A);
+    expect(await applyBootScope({ client })).toBe(A);
     await saveJson(key, session(B, now() + 3600));
     launch();
-    expect(await applyBootScope()).toBe(B);
+    expect(await applyBootScope({ client })).toBe(B);
     expect(getActiveScope()).toBe(B);
   });
 
   it('the marks carry times only, nothing of the session', async () => {
     await saveJson(key, session(A, now() + 3600));
-    await applyBootScope();
+    await applyBootScope({ client });
     for (const v of Object.values(startupMarkProps())) expect(Number.isInteger(v)).toBe(true);
   });
 });
