@@ -14,7 +14,7 @@
   height: 72px;
 }
 
-.heart svg {
+.heart.heart svg {
   position: absolute;
   inset: 0;
   width: 100%;
