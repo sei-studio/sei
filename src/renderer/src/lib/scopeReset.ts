@@ -49,8 +49,6 @@ const ACCOUNT_SURFACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'unique-reveal',
   // T845: the player's own figure and name.
   'look',
-  // T845: whom to call.
-  'call',
   // T904: whom to play with.
   'arcade',
   'portal',

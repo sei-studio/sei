@@ -85,7 +85,7 @@ export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactEleme
               }}
             />
           </div>
-          <div className={styles.row}>
+          <div className={styles.row} data-tour-again>
             <span className={styles.label}>{t('Tour of the island')}</span>
             <Button
               kind="quiet"
