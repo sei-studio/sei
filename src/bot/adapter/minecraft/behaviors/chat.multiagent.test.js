@@ -112,3 +112,44 @@ describe('chat.js multi-agent addressing', () => {
     expect(ev[2].addressed).toBe(false)
   })
 })
+
+// 261231: another person's "bye everyone" carried the player's name, so she
+// read it as the player leaving and left with the player still there.
+describe('chat.js: another person in the world', () => {
+  function join(config, players) {
+    const bot = makeBot('Sui')
+    bot.players = Object.fromEntries(players.map((n) => [n, { username: n }]))
+    const events = capture(bot)
+    startChat(bot, config, null)
+    return { bot, events }
+  }
+
+  it('keeps their own name, and the player keeps theirs', () => {
+    const { bot, events } = join({ player_username: 'Alex', player_display_name: 'Alex' }, ['Sui', 'Alex', 'Jonas'])
+    bot.emit('chat', 'Jonas', 'bye everyone i gotta go')
+    bot.emit('chat', 'Alex', 'bye jonas')
+    expect(events.map((e) => [e.username, e.fromOwner])).toEqual([['Jonas', false], ['Alex', true]])
+  })
+
+  it('knows the player by the login she met first when that is not their name', () => {
+    const { bot, events } = join({ player_username: 'Alex', player_display_name: 'Alex' }, ['Sui', 'blockfan9'])
+    bot.emit('chat', 'blockfan9', 'hey')
+    bot.players.Jonas = { username: 'Jonas' }
+    bot.emit('chat', 'Jonas', 'bye everyone i gotta go')
+    bot.emit('chat', 'blockfan9', 'bye jonas')
+    expect(events.map((e) => [e.username, e.fromOwner])).toEqual([['Alex', true], ['Jonas', false], ['Alex', true]])
+  })
+
+  it('leaves it as it was when nobody can be told to be the player', () => {
+    const { bot, events } = join({ player_username: 'Alex', player_display_name: 'Alex' }, ['Sui', 'blockfan9', 'Jonas'])
+    bot.emit('chat', 'Jonas', 'hi')
+    expect(events[0].username).toBe('Alex')
+    expect(events[0].fromOwner).toBeUndefined()
+  })
+
+  it('a name the server decorated is not another person', () => {
+    const { bot, events } = join({ player_username: 'Alex', player_display_name: 'Alex' }, ['Sui', 'blockfan9'])
+    bot.emit('chat', '~blockfan9', 'hi')
+    expect(events[0].username).toBe('Alex')
+  })
+})
