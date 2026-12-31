@@ -49,7 +49,7 @@ describe('matchWatchGame', () => {
     '', 'game', 'drawing', 'rust', 'trust', 'rusty', 'unlimited usage', 'free play', 'more voices please',
     'apex', 'valorant', 'fortnite', 'league of legends', 'hollow knight', 'the backrooms', 'flight simulator',
     // Inside a longer word, or a short name with a slip.
-    'report', 'repos', 'depot', 'cs3', 'css', 'dbz', 'drag', 'dota3', 'unsatisfactory',
+    'report', 'repos', 'depot', 'cs3', 'css', 'dota underlords', 'dota auto chess', 'dbz', 'drag', 'dota3', 'unsatisfactory',
     'factory', 'factorial', 'terrarium', 'terraform', 'valhalla', 'silkroad', 'palace', 'world',
     // Another game with one of the names in it.
     'Counter-Strike 1.6', 'counter strike 16', 'Counter-Strike: Source', 'counterstrke source', 'Counter Strike Condition Zero',

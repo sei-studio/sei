@@ -23,7 +23,7 @@ export const WATCH_GAMES: readonly WatchGame[] = [
   { id: 'counter-strike-2', name: 'Counter-Strike 2', aliases: ['Counter-Strike', 'CS2'], otherGameAfter: ['source', 'condition', 'online', 'nexon'] },
   { id: 'dead-by-daylight', name: 'Dead by Daylight', aliases: ['DBD'] },
   { id: 'deep-rock-galactic', name: 'Deep Rock Galactic', aliases: ['DRG'], otherGameAfter: ['survivor', 'survivors', 'rogue'] },
-  { id: 'dota-2', name: 'Dota 2', aliases: ['Dota'] },
+  { id: 'dota-2', name: 'Dota 2', aliases: ['Dota'], otherGameAfter: ['underlords', 'auto'] },
   { id: 'elden-ring', name: 'Elden Ring', otherGameAfter: ['nightreign'] },
   { id: 'escape-the-backrooms', name: 'Escape the Backrooms' },
   { id: 'factorio', name: 'Factorio' },
