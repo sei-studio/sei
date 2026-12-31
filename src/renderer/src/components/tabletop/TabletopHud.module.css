@@ -125,6 +125,8 @@
   inset: 0;
   z-index: 2;
   pointer-events: none;
+  /* The result card asks for the panel's height (see .hudResultRow). */
+  container-type: size;
 }
 
 /* ── Turn line, top-center ─────────────────────────────────────────────── */
@@ -423,6 +425,14 @@
   text-shadow: var(--scene-text-shadow);
 }
 
+/* A player's name under their stack: centred there, so a long one would run off
+   the panel and across the board's feet. */
+.sceneLabelName {
+  max-width: 168px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* Area names over the open sea: a touch larger and darker so they stay
    readable over the moving water at narrow widths. */
 .sceneLabelArea {
@@ -441,17 +451,21 @@
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.95), 0 0 5px rgba(0, 0, 0, 0.8);
 }
 
-/* Under a board, as wide as its near edge: the name of the waters at the left,
-   the turn's button at the right, clear of the call row that shows up in the
-   middle of the bottom edge (GameSurface). The name first gives up its one line
-   (its basis is its longest word), then the button wraps below it. The spacer
-   above shrinks where the panel ends too soon, so the button is never cut off. */
+/* Under a board: the name of the waters at the left, the turn's button at the
+   right, on one line. At least as wide as the board's near edge; where that is
+   too narrow for both (a small panel) the row runs on to the right a little
+   (FOOT_MAX_PX in FleetBoard3D), never as far as the corner button there. A
+   name that is still too long is cut with "...". The scene keeps the height
+   free under the rope (FOOT_PX in FleetScene). */
 .boardFoot {
   position: absolute;
   top: 0;
   bottom: 0;
   z-index: 2;
+  width: max-content;
   --row-h: 32px;
+  /* The end button in the panel's corner (GameSurface) and a gap. */
+  --foot-clear: 44px;
   display: flex;
   flex-direction: column;
   pointer-events: none;
@@ -464,32 +478,40 @@
   /* Clear of the rope's corner buoy. */
   padding-left: 6px;
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
-  gap: 2px var(--space-sm);
+  gap: var(--space-sm);
 }
 
 .boardRowName {
-  flex: 1 1 min-content;
-  max-width: 100%;
-  display: flex;
-  align-items: center;
-  min-height: var(--row-h);
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   font-family: var(--mono);
   font-weight: 600;
   letter-spacing: 0.12em;
-  line-height: 1.2;
+  line-height: var(--row-h);
   text-transform: uppercase;
   text-shadow: var(--scene-text-shadow);
 }
 
 .boardAction {
+  flex: none;
+  white-space: nowrap;
   display: flex;
   align-items: center;
   flex-direction: row-reverse;
   gap: var(--space-sm);
   margin-left: auto;
   pointer-events: auto;
+}
+
+/* The row's own height in every font (the CJK fallbacks are taller). */
+.boardAction button {
+  height: var(--row-h);
+  padding-top: 0;
+  padding-bottom: 0;
 }
 
 .hudTopLeft {
@@ -724,14 +746,81 @@
 .hudResultRow {
   flex-direction: row;
   gap: var(--space-lg);
-  max-width: min(520px, 92%);
+  /* Room for a long companion name on one line: a second line would push the
+     card up over the board (END_CARD_PX in TabletopStage counts on one). */
+  max-width: min(680px, 92%);
   padding: 12px 14px 12px 22px;
 }
 .hudResultRow .result {
   text-align: left;
+  min-width: 0;
+}
+.hudResultRow .resultTitle,
+.hudResultRow .resultDetail {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .hudResultRow .resultTitle {
   font-size: 22px;
+}
+.hudResultRow .resultActions {
+  flex: none;
+}
+
+/* A low panel (LOW_PANEL_PX in TabletopStage) has no room for the card under the
+   board: one slim line at the top edge, in the strip the turn line had. The
+   detail gives way first, then the title; both are cut with "...". */
+@container (max-height: 339.9px) {
+  .hudResultRow {
+    top: var(--space-xs);
+    bottom: auto;
+    gap: var(--space-md);
+    /* Clear of the sound button at the left, and centred. */
+    max-width: calc(100% - 88px);
+    padding: 3px 3px 3px var(--space-md);
+  }
+
+  .hudResultRow .result {
+    display: flex;
+    align-items: baseline;
+    gap: var(--space-sm);
+  }
+
+  .hudResultRow .resultTitle,
+  .hudResultRow .resultDetail {
+    margin: 0;
+    min-width: 0;
+  }
+
+  .hudResultRow .resultTitle {
+    flex: none;
+    max-width: 100%;
+    font-size: 17px;
+  }
+
+  .hudResultRow .resultDetail {
+    flex: 0 1 auto;
+    font-size: 13px;
+  }
+
+  /* Why the rematch did not start takes the result's place on the line. */
+  .hudResultRow:has(.resultError) .result {
+    display: none;
+  }
+
+  .hudResultRow:has(.resultError) .resultActions {
+    flex: 0 1 auto;
+  }
+
+  .hudResultRow .resultError {
+    max-width: none;
+  }
+
+  .hudResultRow .resultActions button {
+    padding-top: 4px;
+    padding-bottom: 4px;
+  }
 }
 
 .launchScrim {

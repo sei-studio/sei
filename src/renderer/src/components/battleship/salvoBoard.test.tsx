@@ -25,7 +25,7 @@ vi.mock('./three/FleetScene', () => ({
     set onLayout(cb: () => void) {
       cb();
     }
-    anchors = (): object => { const at = { x: 0, y: 0 }; return { player: at, enemy: { x: 300, y: 0 }, enemyEdge: { left: 200, right: 400 }, top: 200, dock: [] }; };
+    anchors = (): object => { const at = { x: 0, y: 0 }; return { player: at, enemy: { x: 300, y: 0 }, enemyEdge: { left: 200, right: 400, bottom: -15 }, top: 200, dock: [] }; };
     timing = (): null => null;
     wake(): void {}
     dispose(): void {}
@@ -355,12 +355,12 @@ describe('the Fire button', () => {
     expect(b.hint()).toBe('2 of 3');
   });
 
-  it('shares one row under the board with the name of the waters, as wide as the board', async () => {
+  it('shares one row under the board with the name of the waters, at least as wide as the board and never past the panel', async () => {
     const b = board(battle());
     await b.r.settle();
     const row = b.withClass('boardRow')!;
     const foot = b.withClass('boardFoot')!;
-    expect(foot.style).toMatchObject({ left: 200, width: 200 });
+    expect(foot.style).toMatchObject({ left: 200, minWidth: 200, maxWidth: 'min(280px, 100% - 200px - var(--foot-clear))' });
     expect(b.textOf(row.children)).toBe("Mira's waters | Fire | 0 of 3");
     b.live.game = battle({ turn: 'ai', aiThinking: true });
     await b.r.settle();

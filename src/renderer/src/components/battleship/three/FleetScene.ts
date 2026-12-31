@@ -37,7 +37,7 @@ import {
 } from '@shared/battleshipIpc';
 import { makeWoodTexture } from '../../chess/three/woodTexture';
 import { textureContext } from '../../tabletop/textureCanvas';
-import { TabletopStage, easeOut, easeOutBack, endFraming, smooth } from '../../tabletop/TabletopStage';
+import { LOW_PANEL_PX, TabletopStage, easeOut, easeOutBack, endFraming, smooth } from '../../tabletop/TabletopStage';
 import { roundedRect } from '../../connect4/three/Connect4Scene';
 import { OpenSea, SEA_LEVEL, openSeaEnvironment } from './openSea';
 import { FoamRings } from './foamRing';
@@ -76,6 +76,10 @@ const TRAY_HALF = N / 2 + RIM;
 const WATER_Y = SEA_LEVEL;
 /** Rope ring around an area, and the marker line just outside it. */
 const ROPE = N / 2 + 0.2;
+/** Where the picture ends in the panel height at rest. */
+const PICTURE_BOTTOM = 0.975;
+/** Pixels under the near rope for the row with the waters' name and the Fire button (32 px and its gaps). Less than the label point leaves from the normal window size on. */
+const FOOT_PX = 37;
 const MARK = N / 2 + 0.68;
 /** Pier deck height; harbor ships float in its berths at the waterline. */
 const PIER_TOP = WATER_Y + 0.3;
@@ -500,7 +504,7 @@ export class FleetScene {
     player: { x: number; y: number };
     enemy: { x: number; y: number };
     /** The near edge of the enemy waters: the row under it (their name, the Fire button) keeps to its width. */
-    enemyEdge: { left: number; right: number };
+    enemyEdge: { left: number; right: number; bottom: number };
     /** Where the boards begin (their column numbers): the room above is for the turn line and its hints. */
     top: number;
     dock: Array<{ name: BATTLESHIPShipName; x: number; y: number }>;
@@ -509,7 +513,7 @@ export class FleetScene {
     return {
       player: rim(-TRAY_X - 2),
       enemy: rim(TRAY_X + 2),
-      enemyEdge: { left: rim(TRAY_X - N / 2).x, right: rim(TRAY_X + N / 2).x },
+      enemyEdge: { left: rim(TRAY_X - N / 2).x, right: rim(TRAY_X + N / 2).x, bottom: this.stage.project(new THREE.Vector3(TRAY_X, WATER_Y, ROPE)).y },
       top: this.stage.project(new THREE.Vector3(TRAY_X, WATER_Y, -ROPE - 0.9)).y,
       dock: BATTLESHIP_SHIP_NAMES.map((name, i) => ({
         name,
@@ -898,6 +902,10 @@ export class FleetScene {
       bottom = Math.max(bottom, fy);
       side = Math.max(side, Math.abs(v.x));
     }
+    // The row under the boards has a fixed height in pixels, so in a low panel
+    // it needs more of the picture than the label point does.
+    const rope = (1 - v.set(buoys, WATER_Y, ROPE).project(cam).y) / 2;
+    bottom = Math.max(bottom, rope + FOOT_PX / Math.max(1, this.viewH) - (1 - PICTURE_BOTTOM));
     return { top, bottom, side };
   }
 
@@ -909,8 +917,7 @@ export class FleetScene {
     // Both areas edge to edge, then pull back until they fit the room below
     // a strip at the top for the turn line and its hint (about 50 px).
     const top0 = Math.min(0.2, Math.max(0.085, 52 / Math.max(1, this.viewH)));
-    const bottom0 = 0.975;
-    const room = bottom0 - top0;
+    const room = PICTURE_BOTTOM - top0;
     let d = (TRAY_X + TRAY_HALF + 0.3) / (tanHalf * this.aspect);
     // The near corners are the widest part of the view at this angle, and
     // perspective makes the fit non-linear in d: bisect for the closest
@@ -932,9 +939,10 @@ export class FleetScene {
     const span = ext.bottom - ext.top;
     const skyPx = (top0 + Math.max(0, room - span) * 0.5 - ext.top) * this.viewH;
     // Game over: pull back and slide up so row J clears the result card. The
-    // centring shift hands over to the lift as the tween runs.
-    const shift = this.endShiftAt(now);
-    this.shiftShown = shift;
+    // centring shift hands over to the lift as the tween runs. A low panel
+    // keeps the picture as it is: its card is a slim line above the boards.
+    this.shiftShown = this.endShiftAt(now);
+    const shift = this.viewH < LOW_PANEL_PX ? 0 : this.shiftShown;
     const end = endFraming(this.viewH, ext.top, ext.bottom, shift);
     this.stage.placeCamera(look, elev, d * end.k);
     const offY = end.liftPx - skyPx * (1 - shift);

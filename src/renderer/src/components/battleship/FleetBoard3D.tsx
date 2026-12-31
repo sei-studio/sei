@@ -108,6 +108,12 @@ interface TurnShots {
   done: boolean;
 }
 
+/** From the near rope down to the middle of the name in the row under the boards. */
+const FOOT_HALF_PX = 15;
+
+/** How wide that row may get under a board that is narrower: a longer name is cut, so the Fire button stays by the board. */
+const FOOT_MAX_PX = 280;
+
 /** How long a whole turn stays readable after its last shot. */
 const TURN_SHOTS_MS = 3600;
 
@@ -653,6 +659,9 @@ export function FleetBoard3D({
         ? t('Fleet Battle board. Arrow keys aim at the enemy waters. Enter picks a square and fires once all are picked. Space picks a square or takes it back.')
         : t('Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.');
 
+  // Middle of the row under the boards: on the label's anchor, but in a low panel never closer than its half height to the rope.
+  const footY = anchors ? (salvo ? Math.max(anchors.enemy.y, anchors.enemyEdge.bottom + FOOT_HALF_PX) : anchors.enemy.y) : 0;
+  const footW = anchors ? anchors.enemyEdge.right - anchors.enemyEdge.left : 0;
   const showTurn = !!game && (placing || waiting || active);
   const shimmer = (active && !!game?.aiThinking && !aiFailed) || aiPlacing;
   const pointerCursor = (placing && (held || drag.current)) || (active && canFire && cursor && (!allPicked || picked(cursor)));
@@ -767,7 +776,7 @@ export function FleetBoard3D({
 
       {game && anchors ? (
         <>
-          <div className={`${hud.sceneLabel} ${hud.sceneLabelArea}`} style={{ left: anchors.player.x, top: anchors.player.y }}>
+          <div className={`${hud.sceneLabel} ${hud.sceneLabelArea}`} style={{ left: anchors.player.x, top: Math.max(anchors.player.y, footY) }}>
             {t('Your fleet')}
           </div>
           {placing ? (
@@ -786,9 +795,13 @@ export function FleetBoard3D({
             // One row for the name and the turn's button, laid out so that they cannot meet.
             <div
               className={hud.boardFoot}
-              style={{ left: anchors.enemyEdge.left, width: anchors.enemyEdge.right - anchors.enemyEdge.left }}
+              style={{
+                left: anchors.enemyEdge.left,
+                minWidth: footW,
+                maxWidth: `min(${Math.max(footW, FOOT_MAX_PX)}px, 100% - ${anchors.enemyEdge.left}px - var(--foot-clear))`,
+              }}
             >
-              <div style={{ flex: `0 1 ${anchors.enemy.y}px` }} />
+              <div style={{ flex: `0 1 ${footY}px` }} />
               <div className={hud.boardRow}>
                 <div className={`${hud.sceneLabelArea} ${hud.boardRowName}`}>{t("{name}'s waters", { name: companionName })}</div>
                 {canFire && !aiFailed ? (

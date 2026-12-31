@@ -261,10 +261,10 @@ export function Connect4Board3D({
 
       {game && anchors ? (
         <>
-          <div className={hud.sceneLabel} style={{ left: anchors.player.x, top: anchors.player.y }}>
+          <div className={`${hud.sceneLabel} ${hud.sceneLabelName}`} style={{ left: anchors.player.x, top: anchors.player.y }}>
             {t('You')}
           </div>
-          <div className={hud.sceneLabel} style={{ left: anchors.ai.x, top: anchors.ai.y }}>
+          <div className={`${hud.sceneLabel} ${hud.sceneLabelName}`} style={{ left: anchors.ai.x, top: anchors.ai.y }}>
             {companionName}
           </div>
         </>

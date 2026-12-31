@@ -443,6 +443,14 @@ export class TabletopStage {
 export const END_CARD_PX = 154;
 
 /**
+ * Below this panel height that strip would take more than the 42 % it may have
+ * and the card would lie on the board. There the card is one slim line at the
+ * top edge instead, where the turn line was (the same height is in
+ * TabletopHud.module.css), and the board stays where it was.
+ */
+export const LOW_PANEL_PX = 340;
+
+/**
  * Game-over framing: the result card takes a fixed strip of pixels at the
  * bottom of the panel, so a world-space nudge clears it at one panel height
  * and not another. Given where the board sits at rest (fractions of the panel
@@ -458,6 +466,7 @@ export function endFraming(
   amount: number,
 ): { k: number; liftPx: number } {
   const h = Math.max(1, heightPx);
+  if (h < LOW_PANEL_PX) return { k: 1, liftPx: 0 };
   const r = Math.min(END_CARD_PX, h * 0.42) / h;
   const room = 0.94 - r;
   const span = boardBottom - boardTop;
