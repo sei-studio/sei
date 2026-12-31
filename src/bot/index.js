@@ -67,6 +67,27 @@ const proxyReady = (async () => {
   }
 })()
 
+// 261231 (T906): the second way to the Sei cloud, for lines on which the
+// normal address stalls (net/directRoute.js). Starts from what main knows
+// (SEI_CLOUD_ROUTE) and tells main what this bot finds out. Requests to any
+// other host are untouched, so an own-key bot behaves as before.
+let _directRoute = null
+const routeReady = proxyReady.then(async () => {
+  try {
+    const { installDirectRoute } = await import('./net/directRouteDispatcher.js')
+    let state = null
+    try { state = JSON.parse(process.env.SEI_CLOUD_ROUTE ?? 'null') } catch {}
+    _directRoute = await installDirectRoute({
+      state,
+      log: (m) => logger.info(m),
+      onChange: (s) => { try { initPort?.postMessage({ type: 'cloud-route', state: s }) } catch {} },
+      onEvent: (name, props) => { try { initPort?.postMessage({ type: 'cloud-route-event', name, props }) } catch {} },
+    })
+  } catch (err) {
+    logger.warn(`second cloud route not installed: ${err?.message ?? err}`)
+  }
+})
+
 /**
  * Load a game runtime module by kind. Validated against GAME_KINDS so the
  * specifier can never be steered outside ./adapter/. Exported for tests.
@@ -106,7 +127,7 @@ export async function start(config, hooks = {}) {
     postPortMessage = null,
     runtime: runtimeModule = null,
   } = hooks
-  await proxyReady
+  await routeReady
   const kind = config?.adapter?.kind ?? 'minecraft'
   const mod = runtimeModule ?? await loadRuntimeModule(kind)
   if (typeof mod?.createRuntime !== 'function') {
@@ -1148,6 +1169,9 @@ if (process.parentPort) {
             // world changed (a sibling bot was summoned or stopped). Apply it so
             // the bot's snapshot, seed block, and chat filter stay current.
             try { _running?.setCompanions?.(Array.isArray(data.companions) ? data.companions : []) } catch {}
+          } else if (data && data.type === 'cloud-route') {
+            // 261231 (T906): main or another bot found the address that works.
+            try { _directRoute?.adopt(data.state) } catch {}
           } else if (data && data.type === 'jwt') {
             // Phase 13-15 (PROXY-07): forward the refreshed Supabase JWT into
             // the live Anthropic SDK. No-op if cloudMode is not active or the

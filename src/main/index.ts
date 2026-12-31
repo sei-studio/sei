@@ -52,6 +52,7 @@ import { reportOnboardingAbandoned } from './onboardingFunnel';
 import { noteCallStage } from './callTrail';
 import { initCrashReporting, appOpenedCrashProps, markStartFailed } from './crashReporting';
 import { installMainSystemProxy } from './systemProxy';
+import { installMainDirectRoute } from './directRoute';
 import { notePreGateFailure, clearSummonBlock, clearSummonBlocksOfClass } from './summonGuard';
 import { WORLD_NOT_OPEN_CLASSES, worldWaitBucket } from './worldWait';
 import { createBotSupervisor, SUMMON_CANCELLED } from './botSupervisor';
@@ -2324,7 +2325,10 @@ async function bootstrap(): Promise<void> {
         () => markStartup('system_proxy'),
         (err: unknown) =>
           console.warn(`[sei] system proxy not installed, going direct: ${(err as Error)?.message ?? err}`),
-      );
+      )
+        // 261231 (T906): the second way to the Sei cloud, for lines on which
+        // the normal address stalls. Goes in front of the system proxy.
+        .then(installMainDirectRoute);
     } catch (err) {
       console.warn(`[sei] system proxy not installed, going direct: ${(err as Error)?.message ?? err}`);
     }

@@ -46,6 +46,7 @@ import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
 import { handOverOllamaModel, ollamaRunKey } from './ollamaLiveModel';
 import { OLLAMA_ANSWERED, type OllamaPickProblem } from '../shared/ollamaGame';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
+import { CLOUD_ROUTE_ENV, cloudRouteForBot, cloudRouteFromBot, onCloudRouteChange, reportCloudRoute } from './directRoute';
 import type { ChatgptSession } from './chatgptPlan';
 import {
   answerChatgptTokenRequest,
@@ -749,6 +750,17 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
   // fresh summon adds an entry; it no longer stops the others. The common case
   // (one bot) is just a one-entry map, so single-summon behavior is unchanged.
   const sessions = new Map<string, ActiveSession>();
+  // 261231 (T906): which address of the Sei cloud works. A bot that already
+  // runs moves with main and with the other bots.
+  onCloudRouteChange((state) => {
+    for (const s of sessions.values()) {
+      try {
+        s.port1.postMessage({ type: 'cloud-route', state });
+      } catch {
+        /* port closed during teardown */
+      }
+    }
+  });
   // 260705 (issue #6): synchronous summon reservations. `_summon`'s
   // sessions.has() guard alone spans ~10 awaits (including the network credit
   // gate) between check and sessions.set, so two interleaved summons could
@@ -1438,6 +1450,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // proxy, so main resolves the bot's LLM origins now. Undefined (all
     // DIRECT, or the lookups failed) leaves the bot on plain Node fetch.
     const proxySnapshot = await botProxySnapshot([llmInit?.base_url]).catch(() => undefined);
+    const cloudRoute = cloudRouteForBot();
     const forkAtMs = Date.now();
     const child = utilityProcess.fork(botEntryPath(), [], {
       stdio: 'pipe', // Pitfall 2 — required for stdout/stderr access
@@ -1452,6 +1465,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         SEI_BACKEND: seiBackend,
         SEI_HAS_API_KEY: seiHasApiKey,
         ...(proxySnapshot ? { [SYSTEM_PROXY_ENV]: proxySnapshot } : {}),
+        ...(cloudRoute ? { [CLOUD_ROUTE_ENV]: cloudRoute } : {}),
       },
     });
     const { port1, port2 } = new MessageChannelMain();
@@ -1598,6 +1612,17 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // a BotLifecycle event, so the lifecycleToStatus path below must not run.
       if (data.type === 'vision-capability') {
         opts.sendVisionCapability?.({ visionCapable: data.visionCapable === true });
+        return;
+      }
+      // 261231 (T906): the bot found out which cloud address works, or has a
+      // number about it.
+      if ((data as { type?: string }).type === 'cloud-route') {
+        cloudRouteFromBot((data as { state?: unknown }).state);
+        return;
+      }
+      if ((data as { type?: string }).type === 'cloud-route-event') {
+        const d = data as { name?: unknown; props?: unknown };
+        reportCloudRoute(d.name, d.props, 'bot');
         return;
       }
       // 260618 (freeze fix): the bot hit a 401 expired_jwt and is asking for a
