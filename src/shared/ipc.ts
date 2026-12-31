@@ -103,6 +103,7 @@ import type { McDashboardSnapshot, McDashboardSnapshotPush } from './mcDashboard
 import type { GameId, WorldState, WorldStates, GameDashboardSnapshot } from './gameIpc';
 import type { HomeNextStep } from './homeNextStep';
 import type { Action as GrowAction, Code as GrowCode, Growth, News as GrowNews, Reaction as GrowReaction } from './grow';
+import type { IslandAccountApi } from './islandAccount';
 import type { TownArrival, TownGestureEvent, TownOrder, TownSnapshot, TownViewReport } from './town';
 import type { ChatAttachmentRef, ChatAttachmentUpload } from './chatAttachments';
 import { StardewIpcChannel, type StardewChooseFolderResult, type StardewGameRunning, type StardewInstallState, type StardewInstallProgressEvent, type StardewLaunchResult } from './stardewIpc';
@@ -2992,6 +2993,8 @@ export interface RendererApi {
     /** Growth: one thing the player does. */
     growAct(a: GrowAction): Promise<GrowDone | null>;
   };
+  /** T845: what the account remembers of the island, and the inbox. docs/agents/island-account.md. */
+  islandAccount: IslandAccountApi;
   /** Push (T746): a background retry gave the character its portrait (and placeholder skin). */
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void): Unsubscribe;
 
@@ -4652,6 +4655,18 @@ export const IpcChannel = {
     growLook: 'town:grow-look',
     /** Invoke: Action of shared/grow -> GrowDone, or null likewise. */
     growAct: 'town:grow-act',
+  },
+  // T845: the island and the account (src/main/islandAccount/). All null while the island is not the home.
+  islandAccount: {
+    look: 'island-account:look',
+    /** Invoke: PlayerAction. What the game finds out (quests, points) never comes from the window. */
+    act: 'island-account:act',
+    letters: 'island-account:letters',
+    read: 'island-account:read',
+    take: 'island-account:take',
+    answer: 'island-account:answer',
+    /** Push: IslandAccountChanged, something came from the account. */
+    changed: 'island-account:changed',
   },
   // Chess minigame (260710) — request/response pairs are character-scoped;
   // `state` and `download` are pushes (main → renderer). Protocol details in

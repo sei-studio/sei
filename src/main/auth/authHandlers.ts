@@ -40,6 +40,7 @@ import { buildExport } from './exportBuilder';
 import { getSupabaseUrl, getSupabaseAnonKey } from '../env';
 import { REGION_BLOCKED, REGION_BLOCKED_COPY } from '../../shared/regionGate';
 import type { BotSupervisor } from '../botSupervisor';
+import { islandAccount } from '../islandAccount/current';
 
 // Inline logger (matches main/* convention — each module owns its own logger).
 // T-10-06-08: only error.message strings are logged here, never JWT or
@@ -714,6 +715,8 @@ export async function signOut(): Promise<void> {
   // switch itself ends every other surface (profile/accountSessions.ts).
   const { withAccountTeardown } = await import('../profile/scopeBarrier');
   await withAccountTeardown(() => stopBotIfActive('signOut'));
+  // T845: what the island has not sent yet, while the session still works. Bounded; what does not get through stays in this account's folder.
+  await islandAccount()?.flush().catch(() => {});
   noteUserSignOut();
   let failure: string | null = null;
   try {
@@ -776,6 +779,8 @@ export async function deleteAccount(): Promise<DeleteAccountResult> {
     method: 'POST',
   });
   if (res.ok) {
+    // T845: the island's letters, answers, book and picture of this account on this computer.
+    await islandAccount()?.forget(session.user.id).catch(() => {});
     // Deletion succeeded server-side; clear local session so the renderer
     // drops to the sign-in card via the SIGNED_OUT event (D-12 success state).
     noteUserSignOut();

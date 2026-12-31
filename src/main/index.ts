@@ -45,6 +45,7 @@ import { initStageFlow, openDesktopEditor } from './seilink/stageFlow';
 import { closeDecorateOffer, initDecorateOffer, onDecorateOfferAnswer } from './seilink/decorateOffer';
 import { registerSeilinkProtocol, seilinkDevEnabled, SEILINK_SCHEME_PRIVILEGES } from './seilink/packs';
 import { townRefresh, townWindowGone } from './town/town';
+import { islandAccountShown } from './islandAccount/current';
 import { devRoomSource, setGameSurfaceProbe, setRoomSource } from './seilink/roomContext';
 import { seilinkAvailability } from './seilink/gate';
 import { roomSource } from './seilink/roomStore';
@@ -524,6 +525,7 @@ function wireMainWindowEvents(win: BrowserWindow): void {
   win.on('closed', () => {
     if (mainWindow === win) mainWindow = null;
     townWindowGone();
+    islandAccountShown(false);
     // Boot safety: judge an unjudged start now, not at a quit that may come
     // hours later (macOS stays running with no window).
     noteMainWindowClosed();
@@ -1933,6 +1935,15 @@ async function bootstrap(): Promise<void> {
         }),
       )
       .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`));
+    void import('./islandAccount/host')
+      .then((m) =>
+        m.wireIslandAccount({
+          send: (channel, payload) => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+          },
+        }),
+      )
+      .catch((err) => console.warn(`[island-account] not wired: ${(err as Error).message}`));
   }
   {
     // Dev only: unpackaged + SEI_SEILINK_ROOM=<room.json> ({packDir, state, characters}).
