@@ -43,6 +43,7 @@ import { getGameModule, type GameModule, type GameJoinContext } from './games';
 import { handleDstPortMessage, type DstOfferModule } from './games/dontstarve/listenGlue';
 import { companionLanguageFor } from './companionLanguage';
 import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
+import { handOverOllamaModel, ollamaRunKey } from './ollamaLiveModel';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
 import type { ChatgptSession } from './chatgptPlan';
 import {
@@ -624,6 +625,8 @@ export interface BotSupervisor {
    * sources of truth agree.
    */
   switchBackend(kind: AiBackendKind): Promise<void>;
+  /** 261231 (T891): the settings were saved; games on Ollama take the model picked now (ollamaLiveModel.ts). Never throws. */
+  ollamaModelPicked(): Promise<void>;
   /**
    * Voice calls (260705): forward the call open/hang-up toggle into a live
    * game session ({type:'voice-call', active} on port1). While active the
@@ -708,6 +711,8 @@ interface ActiveSession {
   teardownChatgptTokens?: () => void;
   /** 261017: the local LLM provider kind this session runs (llmInit.provider). */
   llmProvider?: string;
+  /** 261231 (T891): the Ollama model it runs (ollamaLiveModel.ts). */
+  ollamaRuns?: string;
   /**
    * 260618: timestamp of the last reactive JWT-refresh request from this bot
    * (it posts {type:'request-jwt'} on a 401 expired_jwt). Debounced so a burst
@@ -1460,6 +1465,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       username,
       backendKind: aiBackendKind,
       llmProvider: llmInit?.provider,
+      ollamaRuns: ollamaRunKey(llmInit),
       startedAtMs,
       child,
       port1,
@@ -2722,6 +2728,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         session.teardownJwtRotation = undefined;
         // 261017: (re)wire the ChatGPT-plan token push to match the provider.
         session.llmProvider = llm.provider;
+        session.ollamaRuns = ollamaRunKey(llm);
         try { session.teardownChatgptTokens?.(); } catch { /* best-effort */ }
         session.teardownChatgptTokens = undefined;
         if (llm.provider === 'chatgpt') {
@@ -2842,6 +2849,14 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     stop: (characterId?: string, reason: StopReason = 'user_stop') =>
       characterId ? _stop(characterId, STOP_TIMEOUT_MS, reason) : _stopAll(STOP_TIMEOUT_MS, reason),
     switchBackend: _switchBackend,
+    ollamaModelPicked: async () => {
+      try {
+        if (![...sessions.values()].some((s) => s.backendKind === 'local' && s.llmProvider === 'ollama')) return;
+        handOverOllamaModel(sessions.values(), await loadUserConfig());
+      } catch (err) {
+        logger.warn(`ollamaModelPicked: ${(err as Error).message}`);
+      }
+    },
     getActiveId: () => {
       const first = sessions.keys().next();
       return first.done ? null : first.value;

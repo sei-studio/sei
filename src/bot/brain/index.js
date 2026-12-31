@@ -445,6 +445,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       })
     },
     onSpawn: () => {
+      try { orchestrator.startLocalModel?.() } catch {}
       // D-57: deferred player-presence check after spawn settles.
       sessionState.onSpawn().catch(err =>
         logger.warn?.(`[sei/brain] sessionState.onSpawn failed: ${err.message}`))

@@ -32,9 +32,19 @@ describe('OLLAMA_GAME notice', { timeout: 30_000 }, () => {
     push({ characterId: 'c1', message: notice(2, 'slow', 41) });
     const rows = useChatStore.getState().messages.c1;
     expect(rows.map((m) => m.text)).toEqual([
-      "Your Ollama model is slow in games: one answer takes about 40 seconds. Pick a smaller model in Playtime, or switch to Sei's free AI.",
+      "Your Ollama model is slow in games: one answer takes about 40 seconds. Pick a smaller model in Playtime, or switch to Sei.",
     ]);
     expect(ownKeyRowReason(rows[0].id)).toBe('ollama_slow');
+  });
+
+  it('still loading: said without the button, and gone when there is more to say', async () => {
+    const { useChatStore, ownKeyRowReason } = await import('./useChatStore');
+    push({ characterId: 'c1', message: notice(1, 'loading') });
+    const [row] = useChatStore.getState().messages.c1;
+    expect(row.text).toBe('Your Ollama model is still loading. The first answer can take a minute.');
+    expect(ownKeyRowReason(row.id)).toBeNull();
+    push({ characterId: 'c1', message: notice(2, 'unfinished') });
+    expect(useChatStore.getState().messages.c1).toHaveLength(1);
   });
 
   it('is the status line of a live call until she speaks', async () => {

@@ -210,7 +210,7 @@ export function isChatgptPlanError(err: unknown): boolean {
  */
 export const OWN_KEY_ROW_PREFIX = 'local-err-ownkey-';
 /** Other standing reasons that are shown one at a time, without the button. */
-const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', GREETING_ROW_PREFIX];
+const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', 'local-err-ollamaload-', GREETING_ROW_PREFIX];
 
 /** The reason in an own-key row's id, or null for any other row. */
 export function ownKeyRowReason(id: string): string | null {
@@ -375,7 +375,8 @@ function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice'
   if (notice.code === 'OLLAMA_GAME') {
     const line = ollamaGameLine(t, notice.reason, notice.seconds);
     notifyCallNotice(characterId, line, { untilSpoken: true });
-    return failureRow(`ownkey-ollama_${notice.reason}`, line);
+    // Still loading is no failure of theirs: no "Switch to Sei" under it.
+    return failureRow(notice.reason === 'loading' ? 'ollamaload' : `ownkey-ollama_${notice.reason}`, line);
   }
   if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
   const line = t(BACKSEAT_FAIL_COPY[notice.reason]);

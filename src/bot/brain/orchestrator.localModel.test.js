@@ -8,6 +8,7 @@ import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
 import { ConfigSchema } from '../config.js'
 import { applyLlmInit } from '../llmInit.js'
 import { clearOllamaSessions, setOllamaNoticeSink } from './llm/ollamaSession.js'
+import { STEPS_LEFT_OUT } from './llm/ollamaTrim.js'
 import { fakeOllama } from './llm/__fixtures__/fakeOllama.js'
 import { sessionActionStats } from './actionStats.js'
 
@@ -21,7 +22,7 @@ let samples
 const say = (text) => ({ content: '', tool_calls: [{ function: { name: 'say', arguments: { text } } }] })
 const facts = () => sessionActionStats.snapshot().ollama ?? {}
 
-function setup(provider = 'ollama') {
+function setup(provider = 'ollama', { inWorld = true, result = 'done' } = {}) {
   _setTickIntervalForTests(10_000_000)
   const raw = {
     player_username: 'Steve', realistic_typing: false,
@@ -39,12 +40,13 @@ function setup(provider = 'ollama') {
       lookupActions: [], listActions: () => ACTIONS, getActionSchema: () => z.object({}).passthrough(), getActionDescription: (n) => `do ${n}`,
       capabilityParagraph: () => 'caps', worldPrimer: () => 'world', actionRules: () => 'rules', eventAddendum: () => '',
       createSnapshotComposer: () => ({ next: () => 'WORLD' }),
-      chat, closeAnySessions: async () => {}, executeAction: async () => 'done',
+      chat, closeAnySessions: async () => {}, executeAction: async () => result,
     },
     config,
     reenqueue: (ev, d) => { queued.push([ev, d]) },
     onTerminalError: () => {},
   })
+  if (inWorld) orch.startLocalModel()
   let busy = false
   const pump = async () => {
     if (busy) return
@@ -159,6 +161,91 @@ describe('a model on the player\'s computer joins a game', () => {
     expect(ollama.cancelled).toBe(1)
     expect(ollama.chats).toHaveLength(1)
     expect(notices).toEqual([])
+  })
+
+  it('nothing is loaded before she is in the world: the join comes first', async () => {
+    const t = setup('ollama', { inWorld: false })
+    // Another model picked while she is still joining does not start it either.
+    t.orch.setBackend({ api_key: '', llm: { provider: 'ollama', model: MODEL, base_url: 'http://localhost:11434' } })
+    await t.run(20_000)
+    expect(ollama.chats).toEqual([])
+    t.orch.startLocalModel()
+    t.orch.startLocalModel() // every respawn
+    await t.run(10_000)
+    expect(ollama.chats).toHaveLength(1)
+    expect(facts().warmup).toBe('ok')
+  })
+
+  it('a slow disk: she says the model is still loading, not that it did not answer', async () => {
+    ollama = fakeOllama({ [MODEL]: { loadMs: 75_000 } })
+    ollama.reply = say('hey you')
+    vi.stubGlobal('fetch', ollama.fetch)
+    const t = setup()
+    await t.run(1000)
+    await t.line('hi rin', { asked: false })
+    await t.run(60_000)
+    expect(notices.map((n) => n.reason)).toEqual(['loading'])
+    await t.run(30_000)
+    expect(t.said()[0]).toBe('hey you')
+    expect(notices.map((n) => n.reason)).toEqual(['loading'])
+    expect(facts().unfinished).toBeUndefined()
+  })
+
+  it('a line that waits for the warm-up when the player switches to Sei never goes to Ollama', async () => {
+    ollama = fakeOllama({ [MODEL]: { loadMs: 50_000 } })
+    vi.stubGlobal('fetch', ollama.fetch)
+    const t = setup()
+    await t.run(1000)
+    await t.line('hi rin', { asked: false })
+    await t.run(1000)
+    t.orch.setBackend({ cloudMode: { baseURL: 'http://localhost:9', authToken: 'jwt' } })
+    await t.run(60_000)
+    expect(ollama.chats).toHaveLength(1)
+  })
+
+  it('a long job: after 60 actions she still answers, knows her orders and what she was asked for', async () => {
+    ollama = fakeOllama({ [MODEL]: { max: 32_768 } })
+    let acts = 0
+    ollama.reply = (body) => {
+      if (body.options.num_predict < 100) return { content: 'hi' }
+      if (JSON.stringify(body.messages).includes('how far are you now')) return say('nearly done')
+      acts += 1
+      return { content: '', tool_calls: [{ function: { name: 'gather', arguments: { block: `log_${acts % 7}`, count: acts } } }] }
+    }
+    vi.stubGlobal('fetch', ollama.fetch)
+    // About 700 tokens an action: 60 of them are more than the model can hold.
+    const t = setup('ollama', { result: `got some. ${'She stands between two trees at the river. '.repeat(70)}` })
+    await t.run(10_000)
+    await t.line('get me sixty logs please')
+    for (let i = 0; i < 400 && acts < 60; i++) await t.run(1000)
+    expect(acts).toBeGreaterThanOrEqual(60)
+    expect(t.said()).toEqual([])
+    await t.line('how far are you now')
+    await t.run(10_000)
+    expect(t.said()).toEqual(['nearly done'])
+    const last = ollama.chats.at(-1)
+    expect(last.messages[0]).toEqual(ollama.chats[0].messages[0])
+    expect(last.tools).toEqual(ollama.chats[0].tools)
+    const sent = JSON.stringify(last.messages)
+    expect(sent).toContain('get me sixty logs please')
+    expect(sent).toContain('how far are you now')
+    expect(sent).toContain(STEPS_LEFT_OUT)
+    expect(ollama.cut).toBe(0)
+    expect(ollama.loads.length).toBeLessThanOrEqual(2)
+    expect(notices).toEqual([])
+  }, 60_000)
+
+  it('a model too small for the game: the line gets one notice and is not tried again', async () => {
+    ollama = fakeOllama({ [MODEL]: { max: 4096 } })
+    vi.stubGlobal('fetch', ollama.fetch)
+    const t = setup()
+    await t.run(5000)
+    const before = ollama.chats.length
+    await t.line('hi rin', { asked: false })
+    await t.run(120_000)
+    expect(ollama.chats.length).toBe(before)
+    expect(notices.map((n) => n.reason)).toEqual(['too_small'])
+    expect(facts().ctx_over).toBe(1)
   })
 
   it('switching to Ollama in the middle warms that model up', async () => {

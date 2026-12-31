@@ -8,16 +8,18 @@
  *   slow        measured twice: an answer takes SLOW_TURN_MS or longer
  *   unfinished  a line in the game has had no answer yet, the model is still at it
  *   too_small   the model cannot hold the game's prompt at all
+ *   loading     a line waits while the model is still being loaded: nothing is wrong
  */
-export const OLLAMA_GAME_REASONS = ['slow', 'unfinished', 'too_small'] as const;
+export const OLLAMA_GAME_REASONS = ['slow', 'unfinished', 'too_small', 'loading'] as const;
 export type OllamaGameReason = (typeof OLLAMA_GAME_REASONS)[number];
 
 /** i18n keys. */
 export const OLLAMA_GAME_COPY = {
-  slow: "Your Ollama model is slow in games: one answer takes about {seconds} seconds. Pick a smaller model in Playtime, or switch to Sei's free AI.",
-  slow_no_number: "Your Ollama model is too slow for games. Pick a smaller model in Playtime, or switch to Sei's free AI.",
+  slow: "Your Ollama model is slow in games: one answer takes about {seconds} seconds. Pick a smaller model in Playtime, or switch to Sei.",
+  slow_no_number: "Your Ollama model is too slow for games. Pick a smaller model in Playtime, or switch to Sei.",
   unfinished: "Your Ollama model hasn't finished answering you in the game. Pick a smaller model in Playtime, or switch to Sei.",
   too_small: "This Ollama model can't read enough text at once for a game. Pick another one in Playtime, or switch to Sei.",
+  loading: 'Your Ollama model is still loading. The first answer can take a minute.',
 } as const;
 
 /** Above this the number says no more than "too slow". */

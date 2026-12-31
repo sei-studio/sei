@@ -171,7 +171,7 @@ timings in each answer), and one it did not report is absent, never 0.
   `ollama_cached_tokens` (not read again; needs an Ollama of 2026-09 or
   newer), `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms`, all
   of the one call that carried the reply. Silent lines have none.
-- `ollama_game_notice` `{character_id, reason: slow|unfinished|too_small,
+- `ollama_game_notice` `{character_id, reason: slow|unfinished|too_small|loading,
   seconds}`: the player was told. Then `no_key_back_to_sei` with reason
   `ollama_<reason>` = they switched.
 - Did it help: `unanswered / player_msgs` and `ollama_late_replies` on ollama

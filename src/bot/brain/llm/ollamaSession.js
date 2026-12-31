@@ -6,11 +6,12 @@
 // game has waited too long.
 //
 //   - Context: ONE num_ctx for the session, with room for a whole turn. Another
-//     size makes Ollama reload the model, so it never shrinks here (the app
-//     chat still does, ollamaContext.js), and it grows only when a request
-//     would not fit. Such a request is never cut by Ollama: it is measured
-//     before it goes, and Ollama is told not to cut (`truncate: false`).
-//   - Warm-up: the fixed start of the prompt goes out when the brain starts,
+//     size makes Ollama reload the model. It grows once, to CTX_CAP, when a
+//     long job no longer fits, and is back at its own size the next time the
+//     model has to be loaded anyway. What does not fit then is left out by us,
+//     oldest steps first (ollamaTrim.js), never cut by Ollama: a request is
+//     measured before it goes, and Ollama is told not to cut (`truncate: false`).
+//   - Warm-up: the fixed start of the prompt goes out once she is in the world,
 //     before anyone has said a word, so the model is loaded and has read it.
 //   - Speed: from Ollama's own timings of that, see turnEstimateMs.
 
@@ -33,7 +34,7 @@ const TURN_MIN_TOKENS = 3000
  * What an answer to a new line costs: the part of the prompt that changed, and
  * what she writes. Measured on this prompt: system and tools never change, and
  * about 2,300 of 16,500 tokens are new from one line to the next. A real turn
- * that had to read more than this counts with what it read (turnEstimateMs).
+ * counts with the time its reading took (turnEstimateMs).
  */
 export const TURN_NEW_TOKENS = 3000
 export const TURN_ANSWER_TOKENS = 80
@@ -48,17 +49,20 @@ export const SLOW_TURN_MS = 30_000
 /** Fewer tokens than this say nothing about speed. */
 const MIN_READ_TOKENS = 500
 const MIN_WRITE_TOKENS = 8
+const MIN_READ_MS = 200
 /**
  * The model was loaded for this very call (one in memory reports far less), so
  * its prompt was gone: how much it read says nothing about the next line.
  */
 export const justLoaded = (n) => (n?.load_ms ?? 0) > 1_000
 
-/** The warm-up is given up after this. */
-export const WARMUP_LIMIT_MS = 300_000
+/** The warm-up is given up after this. Under the 300 s after which Node's fetch gives up by itself. */
+export const WARMUP_LIMIT_MS = 290_000
 /** A real call waits for the warm-up until it is this old, then goes out anyway. */
 export const WARMUP_WAIT_MS = 60_000
 export const WARMUP_MAX_TOKENS = 16
+/** A warm-up older than this is no longer "still loading" for a waiting player. */
+export const WARMUP_LOADING_MS = 120_000
 
 const roundUp = (n) => Math.ceil(n / CTX_STEP) * CTX_STEP
 
@@ -70,14 +74,22 @@ const roundUp = (n) => Math.ceil(n / CTX_STEP) * CTX_STEP
 const CTX_LIMIT = 65_536
 const ctxLimit = (session) => (session.modelMax ? Math.min(CTX_LIMIT, session.modelMax) : OLLAMA_CTX_MAX)
 
+const extraTokens = (maxTokens) => maxTokens + CTX_MARGIN
+/** The context a whole normal turn fits in. */
+const turnCtx = (session, { fixedTokens, maxTokens }) =>
+  Math.min(ctxLimit(session), Math.max(OLLAMA_CTX_MIN, roundUp(fixedTokens * session.scale + TURN_ROOM_TOKENS + extraTokens(maxTokens))))
+/** As far as it grows for a long job: OLLAMA_CTX_MAX, more only when the fixed start needs it. */
+const ctxCap = (session, req) => (req.most ? ctxLimit(session) : Math.max(Math.min(ctxLimit(session), OLLAMA_CTX_MAX), turnCtx(session, req)))
+
 /**
  * The state of one model for this process (a rejoin rebuilds the brain, not this):
- *   size     the context this game session asks for, `last` the one sent last
- *   scale    how far Ollama counts above our estimate (learnScale)
+ *   own      the context a whole turn needs, size = the one asked for now (own, or grown), last = the one sent last
+ *   scale    Ollama's count of a prompt over our estimate (learnScale)
+ *   counted  scale comes from a count of Ollama's that can be trusted
  *   modelMax the longest context the model has (/api/show), null = unknown
  *   warmed   the warm-up got through
  *   slow     null = not measured, 'no', 'once' (measured once), 'yes'; estimateMs = the last measurement
- *   settled  the verdict is final: told, or a real turn was fast
+ *   settled  the verdict is final: told, or two real turns were fast (one may have had little to read)
  */
 const sessions = new Map()
 
@@ -85,7 +97,7 @@ export function ollamaSession(baseURL, model) {
   const key = `${baseURL}|${model}`
   let s = sessions.get(key)
   if (!s) {
-    s = { size: null, last: null, scale: 1, modelMax: null, warmed: false, slow: null, estimateMs: null, settled: false }
+    s = { own: null, size: null, last: null, scale: 1, counted: false, modelMax: null, warmed: false, slow: null, estimateMs: null, fastTurns: 0, settled: false }
     sessions.set(key, s)
   }
   return s
@@ -105,26 +117,31 @@ export function clearOllamaSessions() {
  * @param {number} r.maxTokens
  * @param {{kind: 'loaded', n: number}|{kind: 'absent'}|{kind: 'unknown'}} r.probe  probeLoadedContext
  * @param {boolean} [r.warmUp]     size it for a whole turn, whatever this request holds
+ * @param {boolean} [r.turn]       a turn of the game (or its warm-up): what decides the session's own size
+ * @param {boolean} [r.most]       as far as the model can go, not only to what a long job may take
  * @param {boolean} [r.spilled]    what is loaded is partly outside graphics memory: not kept when it is bigger than this session's size
  */
-export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, probe, warmUp = false, spilled = false }) {
+export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, probe, warmUp = false, turn = warmUp, spilled = false, most = false }) {
   const limit = ctxLimit(session)
-  const extra = maxTokens + CTX_MARGIN
+  const own = turnCtx(session, { fixedTokens, maxTokens })
+  const cap = ctxCap(session, { fixedTokens, maxTokens, most })
   const need = warmUp
-    ? Math.min(limit, Math.ceil(fixedTokens * session.scale) + TURN_ROOM_TOKENS + extra)
-    : Math.ceil(promptTokens * session.scale) + extra
+    ? Math.min(limit, Math.ceil(fixedTokens * session.scale) + TURN_ROOM_TOKENS + extraTokens(maxTokens))
+    : Math.ceil(promptTokens * session.scale) + extraTokens(maxTokens)
   const loaded = probe?.kind === 'loaded' ? probe.n : null
   let grew = false
-  session.size ??= Math.min(limit, Math.max(OLLAMA_CTX_MIN, roundUp(fixedTokens * session.scale + TURN_ROOM_TOKENS + extra)))
+  if (turn || session.own === null) session.own = own
+  // Not loaded, or a new game: back to its own size, a reload is due anyway.
+  if (session.size === null || warmUp || probe?.kind === 'absent') session.size = session.own
   // Already loaded and big enough, whoever loaded it: any other size reloads it.
   if (loaded !== null && loaded >= need && !(spilled && loaded > session.size)) {
     session.last = loaded
     return { numCtx: loaded, need, loaded, reason: loaded === session.size ? 'fit' : 'reuse-loaded', grew }
   }
-  if (need > limit) return { numCtx: null, need, loaded, reason: 'too-long', grew }
+  if (need > cap) return { numCtx: null, need, loaded, reason: 'too-long', grew }
   if (need > session.size) {
-    // One step to spare, so the next few actions do not reload it again.
-    session.size = Math.min(limit, roundUp(need + CTX_STEP))
+    // All the way at once: the next actions of a long job would reload it again.
+    session.size = need <= own ? own : most ? Math.min(cap, roundUp(need + 2 * CTX_STEP)) : cap
     grew = true
   }
   // /api/ps did not answer: what we sent last is what is loaded.
@@ -134,16 +151,38 @@ export function sessionNumCtx(session, { fixedTokens, promptTokens, maxTokens, p
   return { numCtx, need, loaded, reason, grew }
 }
 
-/** Ollama's own count of a prompt, against ours. Only ever raises the estimate. */
-export function learnScale(session, estimated, actual) {
-  if (!(estimated > 0) || !Number.isFinite(actual)) return
-  session.scale = Math.min(3, Math.max(session.scale, actual / estimated))
+/** The most tokens (our count) a request can have, before some of it has to be left out. */
+export function promptLimit(session, { fixedTokens, maxTokens, probe, most = false }) {
+  const ctx = Math.max(ctxCap(session, { fixedTokens, maxTokens, most }), probe?.kind === 'loaded' ? probe.n : 0)
+  return Math.floor((ctx - extraTokens(maxTokens)) / session.scale)
+}
+
+/** How far below our estimate a real count can be believed. */
+const SCALE_MIN = 0.3
+/** Kept on top of a real count: the next request has another mix of text. */
+const SCALE_SPARE = 1.03
+/**
+ * Ollama's own count of a prompt, against ours. Ours is made to be a little
+ * high, for Russian or Japanese about double. A higher count always counts; a
+ * lower one only when it is sure to be the whole prompt (`trusted`): an older
+ * Ollama can report only what it had to read again, or what was left of a cut
+ * prompt.
+ */
+export function learnScale(session, estimated, actual, { trusted = false } = {}) {
+  if (!(estimated > 0) || !(actual > 0)) return
+  const ratio = actual / estimated
+  if (ratio > session.scale) session.scale = Math.min(3, ratio)
+  else if (trusted) session.scale = Math.min(session.scale, Math.max(SCALE_MIN, ratio * SCALE_SPARE))
+  if (trusted) session.counted = true
 }
 
 /** Can a normal turn fit this model at all? */
 export function gameFits(session, { fixedTokens, maxTokens }) {
-  return fixedTokens * session.scale + TURN_MIN_TOKENS + maxTokens + CTX_MARGIN <= ctxLimit(session)
+  return fixedTokens * session.scale + TURN_MIN_TOKENS + extraTokens(maxTokens) <= ctxLimit(session)
 }
+
+/** The biggest context this model can have here. */
+export const biggestCtx = (session) => ctxLimit(session)
 
 const ms = (ns) => (typeof ns === 'number' && Number.isFinite(ns) && ns >= 0 ? Math.round(ns / 1e6) : undefined)
 const int = (v) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : undefined)
@@ -176,19 +215,25 @@ export function speeds(n) {
   }
 }
 
-/** How long an answer in the game takes at these speeds, or null when nothing was measured. */
-export function turnEstimateMs({ readTps, writeTps }, newTokens = TURN_NEW_TOKENS) {
-  if (readTps === null && writeTps === null) return null
-  return Math.round(1000 * ((readTps ? newTokens / readTps : 0) + (writeTps ? TURN_ANSWER_TOKENS / writeTps : 0)))
-}
-
 /**
- * What a real turn had to read. Some models (Qwen3.5 and others that are not
- * plain transformers) only go back to a few saved points of an earlier prompt,
- * so they read far more than what changed, on every line.
+ * How long an answer in the game takes, or null when nothing was measured. The
+ * same for every version of Ollama, so nothing here needs the cached count,
+ * which older ones leave out.
+ *   - `first` (the warm-up, or a call the model was loaded for): it read
+ *     everything, which gives its reading speed; the next line adds
+ *     TURN_NEW_TOKENS.
+ *   - a real turn: the time reading really took. Some models (Qwen3.5 and
+ *     others that are not plain transformers) only go back to a few saved
+ *     points of an earlier prompt, so they read far more than what is new.
+ * Writing counts for an answer of TURN_ANSWER_TOKENS, however long this one was.
  */
-export function turnReadTokens(n) {
-  return Math.max(TURN_NEW_TOKENS, (n.prompt_tokens ?? 0) - (n.cached_tokens ?? 0))
+export function turnEstimateMs(n, { first = false } = {}) {
+  const { readTps, writeTps } = speeds(n)
+  const write = writeTps ? (1000 * TURN_ANSWER_TOKENS) / writeTps : null
+  // Next to nothing read: the same prompt twice, which says nothing about a new line.
+  const read = first ? (readTps ? (1000 * TURN_NEW_TOKENS) / readTps : null) : n.prompt_ms >= MIN_READ_MS ? n.prompt_ms : null
+  if (read === null && !(write >= SLOW_TURN_MS)) return null
+  return Math.round((read ?? 0) + (write ?? 0))
 }
 
 /** `751.63M`, `8.0B`: millions of parameters. */
@@ -238,6 +283,9 @@ export async function loadedModel(baseURL, model, fetchImpl, signal) {
   return out
 }
 
+/** Runs on Ollama's own servers (`gpt-oss:120b-cloud`): nothing to load here, and every call uses up the player's allowance. */
+export const isOllamaCloudModel = (model) => /[:-]cloud$/i.test(String(model ?? '').trim())
+
 /** Ollama's version, plain digits and dots only. */
 export async function ollamaVersion(baseURL, fetchImpl, signal) {
   const v = (await getJson(fetchImpl, `${baseURL}/api/version`, signal))?.version
@@ -253,7 +301,7 @@ export function setOllamaNoticeSink(fn) {
   sink = typeof fn === 'function' ? fn : null
 }
 
-/** @param {{ reason: 'slow'|'unfinished'|'too_small', model: string, baseURL: string, seconds?: number }} n */
+/** @param {{ reason: 'slow'|'unfinished'|'too_small'|'loading', model: string, baseURL: string, seconds?: number }} n */
 export function sendOllamaNotice({ reason, model, baseURL, seconds }) {
   try {
     sink?.({ type: 'ollama-notice', reason, model, base_url: baseURL, ...(seconds ? { seconds } : {}) })

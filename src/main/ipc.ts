@@ -3857,6 +3857,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         const { pushLlmCapability } = await import('./llm/capability');
         await pushLlmCapability();
       })();
+      // 261231 (T891): a game running on Ollama takes the model picked now.
+      void deps.supervisor.ollamaModelPicked();
     }
     // Content protection is a main-owned window flag, so a saved change has to
     // be pushed onto the live overlay windows or it only takes effect the next

@@ -82,8 +82,11 @@ stays in Settings > Account because it is an account setting).
   standing row and button, with lines of its own (`shared/ollamaGame.ts`):
   `slow` (measured twice; told once per model and Ollama address, kept in
   `ollama-notice.json`), `unfinished` (a line in the game still being worked on
-  after 45 s, at most every ten minutes) and `too_small` (once a session). How
-  it is measured: bot-llm-internals.md, "Ollama in a game".
+  after 45 s, at most every ten minutes), `too_small` (a line she cannot
+  answer because the model holds too little, at most every ten minutes) and
+  `loading` (a line waits while the model still loads; no button). A model
+  picked here reaches a running Ollama game (`main/ollamaLiveModel.ts`). How it
+  is measured: bot-llm-internals.md, "Ollama in a game".
   In a game, a key refused three times over at least a minute, with no answer
   in between, stops the session with `INVALID_API_KEY`
   (`bot/brain/llm/keyRefusal.js`).

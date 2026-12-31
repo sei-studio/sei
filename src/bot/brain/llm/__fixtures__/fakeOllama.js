@@ -19,6 +19,7 @@
  * @param {boolean} [o.old]   no cached count, no `truncate`, no context_length, no /api/version
  * @param {boolean} [o.down]  nothing answers
  * @param {boolean} [o.hang]  /api/chat never answers (the model stays loaded)
+ * `reply` (on what comes back) is what it answers, or a function of the request.
  * @param {number} [o.slowMs]  each answer takes this long, whatever its timings say
  */
 import { estimateOllamaPromptTokens } from '../ollamaContext.js'
@@ -76,7 +77,7 @@ export function fakeOllama(models, o = {}) {
     const writeMs = (out / m.writeTps) * 1000
     await wait(state.slowMs ?? readMs + writeMs, signal)
     return json({
-      message: { role: 'assistant', content: '', ...state.reply },
+      message: { role: 'assistant', content: '', ...(typeof state.reply === 'function' ? state.reply(body) : state.reply) },
       done_reason: 'stop',
       load_duration: loadMs * 1e6,
       prompt_eval_count: tokens,

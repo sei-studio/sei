@@ -1,6 +1,6 @@
 // 261231 (T891): when the player is told that the model is still at their line.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { createUnfinishedLine, UNFINISHED_MS, TELL_AGAIN_MS } from './unfinishedLine.js'
+import { createUnfinishedLine, UNFINISHED_MS, LOADING_TELL_MS, TELL_AGAIN_MS } from './unfinishedLine.js'
 
 let told, counts, u
 beforeEach(() => {
@@ -22,6 +22,28 @@ describe('unfinished line', () => {
     for (let i = 0; i < 5; i++) { u.callStarted(); later(9000); u.callEnded('cut'); u.line() }
     u.callStarted(); later(100)
     expect(told).toBe(1)
+  })
+  it('still loading: said once, and the 45 s start when it is over', () => {
+    let loading = true
+    let saidLoading = 0
+    u = createUnfinishedLine({ onUnfinished: () => { told += 1 }, loading: () => loading, onLoading: () => { saidLoading += 1 } })
+    u.line(); u.callStarted()
+    later(LOADING_TELL_MS - 1000)
+    expect(saidLoading).toBe(0)
+    later(80_000 - LOADING_TELL_MS)
+    expect([saidLoading, told]).toEqual([1, 0])
+    loading = false
+    later(UNFINISHED_MS - 2000)
+    expect(told).toBe(0)
+    later(4000)
+    expect([saidLoading, told]).toEqual([1, 1])
+  })
+  it('a short loading is not mentioned', () => {
+    let loading = true
+    const said = vi.fn()
+    u = createUnfinishedLine({ onUnfinished: said, loading: () => loading, onLoading: said })
+    u.line(); u.callStarted(); later(5000); loading = false; later(10_000); u.callEnded('ok'); later(100_000)
+    expect(said).not.toHaveBeenCalled()
   })
   it('an answer after 24 s is counted as late, nothing is told', () => {
     u.line(); u.callStarted(); later(24_000); u.callEnded('ok'); u.said(); later(60_000)

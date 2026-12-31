@@ -2,7 +2,7 @@
 // the warm-up before the first line, and telling a slow model from a fast one.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createOllamaProvider, OLLAMA_PROMPT_TOO_LONG } from './ollamaProvider.js'
-import { clearOllamaSessions, setOllamaNoticeSink, sessionNumCtx, ollamaSession, turnEstimateMs, speeds, SLOW_TURN_MS, TURN_ROOM_TOKENS, WARMUP_LIMIT_MS, WARMUP_WAIT_MS } from './ollamaSession.js'
+import { clearOllamaSessions, setOllamaNoticeSink, sessionNumCtx, ollamaSession, isOllamaCloudModel, turnEstimateMs, speeds, SLOW_TURN_MS, TURN_ROOM_TOKENS, WARMUP_LIMIT_MS, WARMUP_WAIT_MS } from './ollamaSession.js'
 import { fakeOllama } from './__fixtures__/fakeOllama.js'
 import { sessionActionStats } from '../actionStats.js'
 
@@ -12,7 +12,9 @@ const words = (tokens) => 'word '.repeat(Math.round((tokens * 4.1) / 5))
 const SYSTEM = [{ type: 'text', text: `You are Rin.\n${words(6000)}` }]
 const TOOLS = [{ name: 'say', description: words(7000), input_schema: { type: 'object', properties: {} } }]
 const prompt = () => ({ systemBlocks: SYSTEM, tools: TOOLS })
-const turn = (tokens, extra = {}) => ({ systemBlocks: SYSTEM, tools: TOOLS, messages: [{ role: 'user', content: words(tokens) }], maxTokens: 1024, ...extra })
+const turn = (tokens, extra = {}) => ({ systemBlocks: SYSTEM, tools: TOOLS, messages: [{ role: 'user', content: words(tokens) }], maxTokens: 1024, localTurn: { state: { cut: 0, lines: [0] }, judge: true }, ...extra })
+/** Every line brings other text, so all of it is new. */
+const line = (n, tokens = 2300) => turn(1, { messages: [{ role: 'user', content: `${n} ${words(tokens)}` }] })
 
 let notices
 const provider = (ollama, model = 'qwen3:8b') =>
@@ -76,14 +78,16 @@ describe('one context size for the session', () => {
     expect(ollama.loads).toEqual([])
   })
 
-  it('grows once with room to spare when a turn needs more, and never shrinks', async () => {
+  it('grows once when a turn needs more, not past 32,768, and is back at its own size at the next load', async () => {
     const ollama = fakeOllama({ 'qwen3:8b': {} })
     const p = provider(ollama)
     for (const n of [3000, 11_000, 11_500, 12_500, 1000]) await done(p.call(turn(n)))
-    expect(ollama.loads).toHaveLength(2)
-    expect(ollama.loads[1].ctx).toBeGreaterThan(ollama.loads[0].ctx)
+    expect(ollama.loads.map((l) => l.ctx)).toEqual([24_576, 32_768])
     expect(ollama.cut).toBe(0)
     expect(facts().ctx_grows).toBe(1)
+    ollama.loaded.clear()
+    await done(p.call(turn(3000)))
+    expect(ollama.loads.at(-1).ctx).toBe(24_576)
   })
 
   it('uses a bigger one that is already loaded instead of loading again', async () => {
@@ -111,10 +115,13 @@ describe('one context size for the session', () => {
     const p = provider(ollama, 'llama3:8b')
     await p.visionReady
     await expect(done(p.call(turn(12_000)))).rejects.toMatchObject({ code: OLLAMA_PROMPT_TOO_LONG })
-    expect(ollama.chats).toEqual([])
+    // Only the fixed part, for Ollama's own count of it.
+    expect(ollama.chats.map((c) => c.options.num_predict)).toEqual([1])
     expect(facts().ctx_over).toBe(1)
-    // A normal turn still works, so nothing is said about the model.
-    expect(notices).toEqual([])
+    // Her answer to a line ended there: said once.
+    expect(notices.map((n) => n.reason)).toEqual(['too_small'])
+    await expect(done(p.call(turn(12_000)))).rejects.toMatchObject({ code: OLLAMA_PROMPT_TOO_LONG })
+    expect(notices).toHaveLength(1)
     expect((await done(p.call(turn(3000)))).text).toBe('hi')
   })
 
@@ -124,14 +131,56 @@ describe('one context size for the session', () => {
     p.warmUp(prompt)
     await vi.advanceTimersByTimeAsync(1000)
     await expect(done(p.call(turn(3000)))).rejects.toMatchObject({ code: OLLAMA_PROMPT_TOO_LONG })
-    expect(ollama.chats).toEqual([])
+    // Ollama was asked for its own count first, and only that.
+    expect(ollama.chats).toHaveLength(1)
     expect(notices.map((n) => n.reason)).toEqual(['too_small'])
     expect(facts().warmup).toBe('too_small')
   })
 
+  it.each([['with', true], ['without', false]])('a prompt we count double (Russian, Japanese) is not called too long, %s a warm-up', async (_name, warm) => {
+    const ollama = fakeOllama({ 'llama3:8b': { max: 16_384, scale: 0.5 } })
+    const p = provider(ollama, 'llama3:8b')
+    if (warm) p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect((await done(p.call(turn(3000)))).text).toBe('hi')
+    expect((await done(p.call(turn(6000)))).text).toBe('hi')
+    expect(notices).toEqual([])
+    expect(new Set(ollama.loads.map((l) => l.ctx))).toEqual(new Set([16_384]))
+  })
+
+  it('an old Ollama, whose count may be of a cut prompt, does not lower ours', async () => {
+    const ollama = fakeOllama({ 'llama3:8b': { max: 8192 } }, { old: true })
+    const p = provider(ollama, 'llama3:8b')
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(notices.map((n) => n.reason)).toEqual(['too_small'])
+    await expect(done(p.call(turn(3000)))).rejects.toMatchObject({ code: OLLAMA_PROMPT_TOO_LONG })
+  })
+
+  it('a long job: the oldest steps are left out, in a few big pieces, and every request goes through', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { max: 32_768 } })
+    const p = provider(ollama)
+    const state = { cut: 0, lines: [0] }
+    const messages = [{ role: 'user', content: [{ type: 'text', text: `Alex: get 60 logs. ${words(3500)}` }] }]
+    const cuts = new Set()
+    for (let i = 0; i < 60; i++) {
+      messages.push({ role: 'assistant', content: [{ type: 'tool_use', id: `t${i}`, name: 'gather', input: { n: i } }] })
+      messages.push({ role: 'user', content: [{ type: 'tool_result', tool_use_id: `t${i}`, content: `step ${i} ${words(500)}` }] })
+      await done(p.call({ ...turn(1), messages, localTurn: { state, judge: true } }))
+      cuts.add(state.cut)
+      const sent = JSON.stringify(ollama.chats.at(-1).messages)
+      expect(sent).toContain('get 60 logs')
+      expect(sent).toContain(`step ${i} `)
+    }
+    expect(ollama.cut).toBe(0)
+    expect(cuts.size).toBeLessThan(7)
+    expect(ollama.loads.length).toBeLessThanOrEqual(2)
+    expect(notices).toEqual([])
+  })
+
   it('an Ollama that does not report the loaded context keeps the size we sent', () => {
     const s = ollamaSession(URL, 'm')
-    const ask = (promptTokens) => sessionNumCtx(s, { fixedTokens: 13_000, promptTokens, maxTokens: 1024, probe: { kind: 'unknown' } }).numCtx
+    const ask = (promptTokens) => sessionNumCtx(s, { fixedTokens: 13_000, promptTokens, maxTokens: 1024, turn: true, probe: { kind: 'unknown' } }).numCtx
     const first = ask(16_000)
     expect(first).toBeGreaterThanOrEqual(13_000 + TURN_ROOM_TOKENS + 1024)
     expect([ask(14_000), ask(19_000), ask(14_000)]).toEqual([first, first, first])
@@ -194,6 +243,51 @@ describe('warm-up', () => {
     expect(ollama.chats).toHaveLength(1)
   })
 
+  it('a rejoin after Ollama unloaded the model warms it up again', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': {} })
+    provider(ollama).warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(20_000)
+    ollama.loaded.clear()
+    provider(ollama).warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(ollama.loads).toHaveLength(2)
+  })
+
+  it('a call that was already cut does not wait for it', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { loadMs: 50_000 } })
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(1000)
+    const c = new AbortController()
+    c.abort()
+    const how = vi.fn()
+    p.call(turn(3000, { signal: c.signal })).catch((e) => how(e.name))
+    await vi.advanceTimersByTimeAsync(10)
+    expect(how).toHaveBeenCalledWith('AbortError')
+  })
+
+  it('switched away during it: a line that was waiting is not sent to Ollama', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { loadMs: 50_000 } })
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(1000)
+    const how = vi.fn()
+    p.call(turn(3000)).then(() => how('answered'), (e) => how(e.name))
+    await vi.advanceTimersByTimeAsync(1000)
+    p.dispose()
+    await vi.advanceTimersByTimeAsync(100_000)
+    expect(how).toHaveBeenCalledWith('AbortError')
+    expect(ollama.chats).toHaveLength(1)
+  })
+
+  it('a model on Ollama\'s own servers is not warmed up: every call uses up the player\'s allowance', async () => {
+    const ollama = fakeOllama({ 'gpt-oss:120b-cloud': {} })
+    provider(ollama, 'gpt-oss:120b-cloud').warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(ollama.chats).toEqual([])
+    expect(['gpt-oss:120b-cloud', 'glm-4.6:cloud', 'qwen3:8b', 'cloudy:7b'].map(isOllamaCloudModel)).toEqual([true, true, false, false])
+  })
+
   it('leaving the game cancels it, and nothing is told', async () => {
     const ollama = fakeOllama({ 'qwen3:8b': { readTps: 40 } })
     const p = provider(ollama)
@@ -236,7 +330,7 @@ describe('warm-up', () => {
     b.warmUp(prompt)
     await vi.advanceTimersByTimeAsync(290_000)
     await done(a.call(turn(3000)))
-    await done(b.call(turn(1000)))
+    await done(b.call(line(1)))
     expect(ollama.loads.map((l) => l.model).sort()).toEqual(['big:70b', 'qwen3:8b'])
     expect(notices.map((n) => [n.reason, n.model])).toEqual([['slow', 'big:70b']])
   })
@@ -249,7 +343,7 @@ describe('too slow for a game', () => {
     p.warmUp(prompt)
     await vi.advanceTimersByTimeAsync(299_000)
     const before = notices.length
-    for (let i = 0; i < calls; i++) await done(p.call(turn(1000 + 700 * i)))
+    for (let i = 0; i < calls; i++) await done(p.call(line(i)))
     return { before, ollama, p }
   }
 
@@ -261,7 +355,7 @@ describe('too slow for a game', () => {
 
   it('a model partly on the graphics card (about 20 s an answer) gets no warning', async () => {
     await run({ readTps: 200, writeTps: 15, vram: 0.6 }, 3)
-    expect(facts().turn_est_ms).toBeGreaterThan(18_000)
+    expect(facts().turn_est_ms).toBeGreaterThan(14_000)
     expect(facts().turn_est_ms).toBeLessThan(SLOW_TURN_MS)
     expect(facts().vram_pct).toBe(60)
     expect(notices).toEqual([])
@@ -272,7 +366,7 @@ describe('too slow for a game', () => {
     expect(before).toBe(0)
     expect(notices).toHaveLength(1)
     expect(notices[0]).toMatchObject({ type: 'ollama-notice', reason: 'slow', model: 'qwen3:8b', base_url: URL })
-    expect(notices[0].seconds).toBeGreaterThan(50)
+    expect(notices[0].seconds).toBeGreaterThan(45)
     expect(facts().slow).toBe('yes')
   })
 
@@ -283,6 +377,28 @@ describe('too slow for a game', () => {
     await vi.advanceTimersByTimeAsync(299_000)
     await done(p.call(turn(3000)))
     expect(notices.map((n) => n.reason)).toEqual(told)
+  })
+
+  it.each([[60, 7], [200, 15], [90, 8], [2500, 60]])('old and new versions of Ollama come to the same verdict: %i read, %i written', async (readTps, writeTps) => {
+    const verdict = async (old) => {
+      clearOllamaSessions()
+      notices.length = 0
+      const p = provider(fakeOllama({ 'qwen3:8b': { readTps, writeTps } }, { old }))
+      p.warmUp(prompt)
+      await vi.advanceTimersByTimeAsync(299_000)
+      for (let i = 0; i < 3; i++) await done(p.call(line(i)))
+      return [notices.map((n) => n.reason), notices[0]?.seconds]
+    }
+    expect(await verdict(true)).toEqual(await verdict(false))
+  })
+
+  it('a memory summary is another prompt: its time says nothing', async () => {
+    const ollama = fakeOllama({ 'qwen3:8b': { readTps: 250, writeTps: 30 } })
+    const p = provider(ollama)
+    p.warmUp(prompt)
+    await vi.advanceTimersByTimeAsync(299_000)
+    for (let i = 0; i < 3; i++) await done(p.call({ systemBlocks: [{ type: 'text', text: 'Shorten these.' }], tools: [], messages: [{ role: 'user', content: `${i} ${words(12_000)}` }], maxTokens: 1024 }))
+    expect(notices).toEqual([])
   })
 
   it('reads fast, but reads the whole prompt again for every line: told, from real turns', async () => {
@@ -370,6 +486,6 @@ describe('too slow for a game', () => {
 
   it('too few new tokens give no reading speed', () => {
     expect(speeds({ prompt_tokens: 13_000, cached_tokens: 12_990, prompt_ms: 174, output_tokens: 2, output_ms: 900 })).toEqual({ readTps: null, writeTps: null })
-    expect(turnEstimateMs({ readTps: null, writeTps: null })).toBeNull()
+    expect(turnEstimateMs({ prompt_tokens: 13_000, cached_tokens: 12_990, prompt_ms: 174, output_tokens: 2, output_ms: 900 })).toBeNull()
   })
 })

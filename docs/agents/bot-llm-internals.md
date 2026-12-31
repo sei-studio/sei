@@ -1152,25 +1152,51 @@ built for the loop itself.
   chat keeps `ollamaContext.ts`:
   - One `num_ctx` per session: system prompt + tools + `TURN_ROOM_TOKENS`, up
     to the model's own maximum. Any other size makes Ollama reload the model,
-    so it never shrinks, and grows only when a request does not fit. A bigger
+    so it grows only when a request does not fit: once, to 32,768 (more only
+    when the fixed part, or the first turn with the newest step, needs it), and
+    is back at its own size the next time the model has to be loaded. A bigger
     context somebody else loaded is used as it is, except at the warm-up when
     it is partly outside graphics memory (sei#64): then the session loads its
     own size. `truncate: false` makes
     Ollama refuse a prompt that is too long instead of cutting its front; a
-    refusal corrects our estimate and is asked again once, bigger. What cannot
-    fit is `OLLAMA_PROMPT_TOO_LONG`.
-  - Warm-up: `warmUp()` when the brain is built (and on a switch to Ollama)
+    refusal corrects our estimate and is asked again. Our estimate is double
+    for Russian or Japanese, so Ollama's own count corrects it downwards too
+    (only when it is sure to be of the whole prompt: `learnScale`), and before
+    a model is called too small Ollama is asked for that count.
+  - A long job (`ollamaTrim.js`): when the history no longer fits, whole steps
+    (a call with its results) are left out, oldest first, never the first turn,
+    the player's newest line or the newest step. Older lines of theirs stay
+    while they fit (`noteLineTurn`). About half of the room is freed at once,
+    so the start of the prompt stays the same for many turns. Only when the
+    first turn and the newest step alone do not fit is it
+    `OLLAMA_PROMPT_TOO_LONG`: the player is told (`too_small`, at most every ten
+    minutes) and the line is not tried again (`owedLine.js canRecover`). Only
+    turns are treated like this (`localTurn` in the call); a memory summary that
+    is too long fails, and the notes stay as they are.
+  - Warm-up: `warmUp()` once she is in the world (`startLocalModel`, from
+    brain/index.js `onSpawn`; loading takes the whole processor on a computer
+    without a graphics card, and the join has 30 s) and on a switch to Ollama
     sends the fixed prompt, so the first line finds the model loaded and only
-    the new part unread. The join never waits; a model call does, until the
-    warm-up is `WARMUP_WAIT_MS` old. Leaving or switching cancels it.
-  - Too slow: `turnEstimateMs` = `TURN_NEW_TOKENS` / reading speed +
-    `TURN_ANSWER_TOKENS` / writing speed, load time not counted. A real turn
-    counts with what it really read, if that is more. The share in graphics
+    the new part unread. A model call waits for it until it is
+    `WARMUP_WAIT_MS` old. Leaving or switching cancels it, and a call that was
+    waiting ends as cut. Not for a model on Ollama's own servers (`...-cloud`):
+    each call there uses up the player's allowance.
+  - Another Ollama model picked in Playtime goes to the running game
+    (`main/ollamaLiveModel.ts`, the same message as a switch to the own key).
+    Any other change of the player's own AI waits for the next game.
+  - Too slow (`turnEstimateMs`): the warm-up gives the reading speed, counted
+    for `TURN_NEW_TOKENS`; a real turn counts with the time its reading took;
+    both plus `TURN_ANSWER_TOKENS` at the writing speed, load time not counted.
+    The same rule for every version of Ollama, with or without the cached
+    count. Only turns are judged, not memory summaries or the closing line of a
+    loop. Two fast turns end the measuring. The share in graphics
     memory is recorded, not judged: a model can be all in it and still read too
     slowly. At `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
     port message, `main/ollamaGameNotice.ts`, the standing own-key row in chat
     with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
-    model is still working on after 45 s. A late answer is still said: nothing
+    model is still working on after 45 s. While the warm-up runs (up to
+    `WARMUP_LOADING_MS`) it says once that the model is still loading, and the
+    45 s start after it. A late answer is still said: nothing
     in the say() path looks at the age of the line.
   - What Ollama can reuse: system prompt and tools never change in a session,
     and from one line to the next about 14,100 of 16,500 tokens are the same.

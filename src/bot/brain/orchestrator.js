@@ -2548,10 +2548,25 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // that has a warm-up): a line it has not finished in time is told in the app.
   const unfinished = createUnfinishedLine({
     onUnfinished: () => anthropic.notice?.('unfinished'),
+    loading: () => anthropic.warming?.() === true,
+    onLoading: () => anthropic.notice?.('loading'),
     count: (key) => sessionActionStats.bumpOllama(key),
   })
   /** Is the open record a line this loop was handed? */
   const loopOwes = (loop) => !!loop?._owes && loop._owes === owed.current
+
+  /**
+   * 261231 (T891): which messages hold a line of the player's, for a model on
+   * their computer. When a long job no longer fits its context the oldest steps
+   * are left out of the request, but not what the player said (ollamaTrim.js).
+   */
+  const localTurn = (loop) => (loop._localTurn ??= { cut: 0, lines: [] })
+  function noteLineTurn(loop, line) {
+    const messages = loop._internal.messages
+    const has = (m) => m.role === 'user' && m.content.some((b) => b?.type === 'text' && b.text.includes(line.tagged))
+    const at = messages.findLastIndex(has)
+    localTurn(loop).lines.push(at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'))
+  }
 
   // Called before every model call. A player line the loop has not been
   // handed before opens the record; a line that owes no reply (a group call,
@@ -2563,6 +2578,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     const line = loop._lastPlayerLine
     if (!line?.text?.trim() || line.owedNoted) return
     line.owedNoted = true
+    if (anthropic.warmUp) noteLineTurn(loop, line)
     let text = line.tagged
     for (const p of ownPrompts) text = text.replace(p, '')
     text = trimmed(text)
@@ -2934,13 +2950,21 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
 
   /**
    * 261231 (T891): a model on the player's computer loads and reads the fixed
-   * start of the prompt now, while she is still joining. Nothing waits for it
-   * but the first model call. Only the Ollama provider has it.
+   * start of the prompt before the first line needs it. Nothing waits for it
+   * but the first model call. Only the Ollama provider has it. Not before she
+   * is in the world (startLocalModel): loading takes the whole processor on a
+   * computer without a graphics card, and the join has 30 s.
    */
+  let inWorld = false
   function warmUpLocalModel() {
+    if (!inWorld) return
     anthropic.warmUp?.(() => ({ systemBlocks: cachedSystemBlocks, tools: combinedToolsFor() }))
   }
-  warmUpLocalModel()
+  function startLocalModel() {
+    if (inWorld) return
+    inWorld = true
+    warmUpLocalModel()
+  }
   function leaveLocalModel() {
     if (anthropic.warmUp) anthropic.dispose()
     unfinished.stop()
@@ -7817,6 +7841,7 @@ function maybeWarnByteCap(loop, warned) {
         namedUserBlocks: namedTurns(loop),
         signal: loop.abortController.signal,
         timeoutMs: Math.max(config.anthropic.timeout_ms, 8000),
+        ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop) } } : {}),
       })
       if (isRefusedStop(resp.stopReason)) throw refusedError(resp)
       loop.appendAssistant(buildAssistantContent(resp))
@@ -7991,6 +8016,7 @@ function maybeWarnByteCap(loop, warned) {
       // max_tokens must exceed budget_tokens; bump headroom accordingly.
       ...(budget > 0 ? { thinking: { type: 'enabled', budget_tokens: budget } } : {}),
       maxTokens: 1024 + (budget > 0 ? budget : 0),
+      ...(anthropic.warmUp ? { localTurn: { state: localTurn(loop), judge: true } } : {}),
       // /vision/v1/messages for the one post-visualize cloud turn; undefined
       // (the default) keeps the SDK on /v1/messages for every other turn.
       ...(visionPath ? { path: visionPath } : {}),
@@ -8484,6 +8510,8 @@ function maybeWarnByteCap(loop, warned) {
     },
     /** 261231 (T891): the brain stops: a warm-up still running is cancelled, and nothing more is told. */
     leaveLocalModel,
+    /** She is in the world (every spawn; the first one counts). */
+    startLocalModel,
     _internal: {
       personalityBucket,
       callPersonality,
