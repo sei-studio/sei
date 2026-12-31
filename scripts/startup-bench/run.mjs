@@ -98,6 +98,10 @@ const spans = [
   ['bootstrap_start', 'window_create_start'],
   ['window_create_start', 'window_created'],
   ['window_created', 'scope'],
+  // 261231: what the boot-scope step consists of.
+  ['window_created', 'scope_yield_done'],
+  ['supabase_load_start', 'supabase_loaded'],
+  ['session_file_read', 'scope'],
   ['scope', 'migrations'],
   ['migrations', 'ipc_ready'],
   ['scope', 'ipc_ready'],
