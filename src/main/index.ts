@@ -1662,6 +1662,9 @@ async function bootstrap(): Promise<void> {
     // Voice calls (260705): the in-game bot called end_call() — hang up the
     // player's call (the renderer finishes speaking the goodbye first).
     onCallEndRequested: endVoiceCallFromCompanion,
+    onPlayerHere: (characterId) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.voice.playerHere, { characterId });
+    },
     // P0 failed-summon diagnostics (260720): ship a REDACTED diagnostic to
     // PostHog at each terminal summon failure. Replaces the old thin
     // summon_failed capture in broadcastStatus — same event name for dashboard

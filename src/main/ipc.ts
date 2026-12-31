@@ -2022,7 +2022,6 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // 261216 (T698): the renderer wants this tick's outcome pushed back.
         tickId: z.string().uuid().optional(),
         micSilent: z.boolean().optional(),
-        noMic: z.boolean().optional(),
       })
       .parse(tickRaw);
     const backseat = await import('./backseat/backseatService');

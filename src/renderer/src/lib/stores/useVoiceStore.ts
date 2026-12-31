@@ -614,6 +614,9 @@ function inOwnLoop(characterId: string): boolean {
 function interruptsFor(characterId: string): { interrupts: CallInterruptCounts } {
   return { interrupts: interruptStats.take(characterId) };
 }
+/** 270101 (T912): cut when the call is over or another one starts: a mic that
+ * is still being set up for it is closed in that moment. */
+let micSetup = new AbortController();
 /** The mic is still there (callMic.ts `opened`). */
 function micOpen(): boolean {
   return dictation !== null && !dictation.micTrack().ended;
@@ -2841,7 +2844,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // room hears it and the banter chain runs (see speakAndCapture).
       speakAndCapture(characterId, text, originSeq, ctx);
     },
-    onPlayerText: (characterId, text) => {
+    onPlayerText: (characterId, text, typed) => {
       // A message TYPED to an on-call companion (the chat composer mid-call)
       // bypasses dispatchUserTurn, so the director does its bookkeeping here:
       // the player took the floor addressing `characterId`, the others should
@@ -2853,7 +2856,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // group-only.
       if (s.status === 'live' && s.participants.includes(characterId)) {
         noteCallActivity();
-        callMicNote.typed();
+        callMicNote.typed(typed === true);
         // 270101 (T912): as for a spoken line: the question is answered, the
         // quiet starts over, and what is heard next answers this.
         connectClock.closeOpener();
@@ -2987,6 +2990,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     /* preload without onVoiceCallEnded — companion hang-ups just won't land */
   }
 
+  // 270101 (T912): a line in the game's own chat: they are there, whatever
+  // window they are in ("Are you still there?").
+  try {
+    sei.onVoicePlayerHere?.(() => {
+      if (get().status === 'live') noteCallActivity();
+    });
+  } catch {
+    /* preload without it */
+  }
+
   // Usage limit (260730): every companion line on a call is a cloud LLM + TTS
   // call, so once the ledger 402s the call is a dead line anyway. Hang up so
   // the player is not left talking to silence; the HardStopModal (raised by
@@ -3069,6 +3082,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // after the mic is up (see ringNow), and callTones waits for the output
       // to be genuinely rendering before it schedules anything.
       const mySession = ++session;
+      micSetup.abort();
+      const setup = (micSetup = new AbortController());
       directorSeq++; // fresh call: invalidate any stale chain token
       playerLines += 1;
       endNamedLine(named);
@@ -3470,6 +3485,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       beginCallMic({
         dictation: () => dictation,
         start: (deviceId) => listenLate(deviceId),
+        onMissing: (missing) => {
+          if (session === mySession) tellNoMic(missing);
+        },
         shareActive: () => useBackseatStore.getState().sharingFor !== null,
         onFallback: onMicFallback,
         deviceId: micDeviceIdOf(callCfg?.mic_device_id),
@@ -3628,8 +3646,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // calls this). Opened first and on its own, so the speech recognition is
       // only loaded for a mic that is really there.
       let lateSeq = 0;
+      let lateCut: AbortController | null = null;
       const listenLate = async (deviceId: string | undefined): Promise<{ fellBack: boolean }> => {
         const mine = ++lateSeq;
+        lateCut?.abort(); // this one takes its place
+        const cut = (lateCut = new AbortController());
+        const over = (): void => cut.abort();
+        setup.signal.addEventListener('abort', over, { once: true });
         const opened = await openMicStream(deviceId).catch((err) => {
           throw tagCallSetupStage(err, 'mic_capture');
         });
@@ -3639,12 +3662,15 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           close();
           return { fellBack: false };
         }
+        cut.signal.addEventListener('abort', close, { once: true });
         const cfg = await sei.getConfig().catch(() => null);
+        if (stale()) return { fellBack: false }; // closed by the cut
         let late: Dictation;
         try {
           late = await createDictation({
             ...dictationOpts,
             mic: opened,
+            signal: cut.signal,
             gateScale: micGateScale((cfg ?? callCfg)?.mic_sensitivity),
             onMicReady: readOutput, // no ring, no connect marks: those are over
             onMicFallback: undefined, // callMic says so itself
@@ -3676,7 +3702,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
 
       let opened: Dictation | null;
       try {
-        opened = await createDictation(dictationOpts).catch((err) => {
+        opened = await createDictation({ ...dictationOpts, signal: setup.signal }).catch((err) => {
           const why = session === mySession ? micMissing(err) : null;
           if (!why) throw err;
           // 270101 (T912): no microphone is no reason not to talk. She greets
@@ -3929,6 +3955,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     endCall: (reason = 'user_hangup') => {
       const { participants } = get();
       session += 1;
+      micSetup.abort(); // a mic still being set up is let go now, whatever loads
       stopDeviceVoiceWait();
       // A share waiting for its game's window (261004) belongs to this call:
       // the window opening after the call is over must not start one.

@@ -1350,6 +1350,8 @@ export type BotLifecycle =
       fabricSync?: FabricSyncOutcome;
     }
   | { type: 'chat'; from: string; text: string }
+  /** 270101 (T912): the player wrote in the game's own chat. No text. */
+  | { type: 'player-here' }
   /**
    * Current world action (Party redesign §2/§5): emitted when the brain
    * dispatches a world-acting tool; `name: null` clears it (loop ended). The
@@ -3408,6 +3410,9 @@ export interface RendererApi {
    * finishes speaking whatever is queued (the goodbye), then ends the call.
    */
   onVoiceCallEnded(cb: (push: { characterId: string }) => void): Unsubscribe;
+  /** 270101 (T912): the player wrote in the chat of the game this companion is
+   *  in. On a call that is presence, like typing or talking in the app. */
+  onVoicePlayerHere(cb: (push: { characterId: string }) => void): Unsubscribe;
   /** The curated voice pool (labels + vibe blurbs) for the creation picker. */
   voiceListVoices(): Promise<VoiceInfo[]>;
   /**
@@ -4761,6 +4766,8 @@ export const IpcChannel = {
     overlayGet: 'voice:overlay-get',
     /** Push (main → renderer): companion hung up via end_call() ({characterId}). */
     callEnded: 'voice:call-ended',
+    /** Push (main → renderer): the player wrote in the game's chat ({characterId}). */
+    playerHere: 'voice:player-here',
     /** Invoke: curated voice pool for the creation picker → VoiceInfo[]. */
     list: 'voice:list',
     /** Invoke: the user's own ElevenLabs voices → OwnVoiceList (261019). */

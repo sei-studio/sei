@@ -39,6 +39,12 @@ let gum: ReturnType<typeof vi.fn>;
 let gate: Promise<void> | null;
 let openTracks: number;
 let graphFails: boolean;
+/** The device's own end (unplugged): no stop() of ours. */
+let unplug: () => void;
+let cfg: Record<string, unknown>;
+/** Local Whisper workers booted; one is ready when the test says so. */
+let workers: Array<{ onmessage: ((e: { data: unknown }) => void) | null; terminated: boolean }>;
+let playerHere: ((push: { characterId: string }) => void) | null;
 const changed = new Set<() => void>();
 let setActive: ReturnType<typeof vi.fn>;
 let greet: ReturnType<typeof vi.fn>;
@@ -54,6 +60,10 @@ beforeEach(() => {
   gate = null;
   openTracks = 0;
   graphFails = false;
+  unplug = () => {};
+  cfg = { ai_backend_kind: 'cloud-proxy' };
+  workers = [];
+  playerHere = null;
   changed.clear();
   vi.spyOn(console, 'log').mockImplementation(() => {});
   vi.spyOn(Math, 'random').mockReturnValue(0);
@@ -70,7 +80,7 @@ beforeEach(() => {
   const sei = new Proxy(
     {
       platform: 'win32',
-      getConfig: vi.fn(async () => ({ ai_backend_kind: 'cloud-proxy' })),
+      getConfig: vi.fn(async () => cfg),
       permissionsStatus: vi.fn(async () => 'granted'),
       voiceElevenKeyStatus: vi.fn(async () => ({ present: false })),
       speechPackStatus: vi.fn(async () => ({ packs: {} })),
@@ -82,6 +92,7 @@ beforeEach(() => {
       chatSend,
       onChatMessage: () => () => {},
       onVoiceTtsChunk: () => () => {},
+      onVoicePlayerHere: (cb: typeof playerHere) => ((playerHere = cb), () => {}),
       onPersonaBlocked: () => () => {},
     } as Record<string | symbol, unknown>,
     { get: (t, k) => (k in t ? t[k] : vi.fn(async () => undefined)) },
@@ -107,11 +118,19 @@ beforeEach(() => {
     async close() {}
   });
   vi.stubGlobal('AudioWorkletNode', class { port = { onmessage: null }; connect(): void {} disconnect(): void {} });
+  vi.stubGlobal('Worker', class {
+    onmessage: ((e: { data: unknown }) => void) | null = null;
+    terminated = false;
+    constructor() { workers.push(this); }
+    postMessage(): void {}
+    terminate(): void { this.terminated = true; }
+  });
   gum = vi.fn(async () => {
     if (gate) await gate;
     if (fails) throw err(fails);
     openTracks += 1;
     let on = true;
+    unplug = () => { if (on) openTracks -= 1; on = false; };
     const t = {
       stop: () => { if (on) openTracks -= 1; on = false; },
       get readyState() { return on ? 'live' : 'ended'; },
@@ -143,7 +162,7 @@ async function dial() {
   const started = useVoiceStore.getState().startCall('x');
   await vi.advanceTimersByTimeAsync(8000);
   await started;
-  return { voice: useVoiceStore, mic, ui: useUiStore, typed: (text: string) => notifyPlayerText('x', text) };
+  return { voice: useVoiceStore, mic, ui: useUiStore, typed: (text: string) => notifyPlayerText('x', text, true) };
 }
 const events = (name: string) => track.mock.calls.filter((c) => c[0] === name).map((c) => c[1]);
 /** A device appears or leaves; Windows announces it more than once. */
@@ -335,6 +354,190 @@ describe('the call ends while a microphone opens', () => {
     expect(useVoiceStore.getState()).toMatchObject({ status: 'idle', participants: [], error: null });
     expect(useCallMicStore.getState()).toMatchObject({ missing: null, typing: false });
     expect(events('call_without_mic')).toEqual([]);
+  });
+});
+
+describe('the call ends while the speech model loads', () => {
+  const slowModel = () => { cfg = { ai_backend_kind: 'cloud-proxy', stt_local_fallback: true }; };
+  const ready = () => workers.at(-1)!.onmessage?.({ data: { type: 'ready' } });
+
+  it('hung up on the first dial: the microphone is let go at once', async () => {
+    slowModel();
+    fails = null;
+    inputs = ['dev-a'];
+    const { useVoiceStore } = await import('./useVoiceStore');
+    void useVoiceStore.getState().startCall('x');
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(workers).toHaveLength(1);
+    expect(openTracks).toBe(1);
+    useVoiceStore.getState().endCall();
+    expect(openTracks).toBe(0);
+    // The model may finish: a next call finds it in the cache.
+    expect(workers[0].terminated).toBe(false);
+    ready();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(workers[0].terminated).toBe(true);
+    expect(useVoiceStore.getState()).toMatchObject({ status: 'idle', error: null });
+    expect(events('surface_error')).toEqual([]);
+  });
+
+  it('hung up while a late microphone waits for it: let go at once', async () => {
+    slowModel();
+    const { voice, mic } = await dial();
+    fails = null;
+    await plug('dev-a');
+    expect(openTracks).toBe(1);
+    // Meanwhile the button says that something is happening.
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: 'not_found', opening: true });
+    voice.getState().endCall();
+    expect(openTracks).toBe(0);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, opening: false });
+    ready();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(workers.every((w) => w.terminated)).toBe(true);
+    expect(events('surface_error')).toEqual([]);
+    expect(voice.getState().status).toBe('idle');
+  });
+
+  it('another microphone picked meanwhile: the first one is let go at once', async () => {
+    slowModel();
+    const { mic } = await dial();
+    fails = null;
+    await plug('dev-a');
+    void mic.applyMicDeviceToCall('dev-b');
+    await vi.advanceTimersByTimeAsync(100);
+    expect(gum.mock.calls.length).toBeGreaterThanOrEqual(3);
+    expect(openTracks).toBe(1);
+    ready();
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(openTracks).toBe(1);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, opening: false });
+  });
+
+  it('a call that goes on is listened to once the model is there', async () => {
+    slowModel();
+    const { mic } = await dial();
+    fails = null;
+    await plug('dev-a');
+    ready();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, opening: false });
+    expect(openTracks).toBe(1);
+  });
+});
+
+describe('a microphone unplugged in the middle of a call', () => {
+  const heardCall = async () => {
+    fails = null;
+    inputs = ['dev-a'];
+    const d = await dial();
+    d.mic.callMicNote.line(); // she has heard them
+    return d;
+  };
+
+  it('for good: the call goes over to typing, and listens again when one returns', async () => {
+    const { voice, mic } = await heardCall();
+    const calls = gum.mock.calls.length;
+    fails = 'NotFoundError';
+    unplug();
+    await plug();
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, typing: false });
+    await vi.advanceTimersByTimeAsync(6_000);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: 'not_found', typing: true, notice: true });
+    expect(voice.getState()).toMatchObject({ status: 'live', participants: ['x'] });
+    expect(told()).toBe(true);
+    // No input in the list: nothing was asked for, and nothing is from here.
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gum.mock.calls.length).toBe(calls);
+    fails = null;
+    await plug('dev-b');
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, notice: false });
+    expect(told()).toBe(false);
+    expect(openTracks).toBe(1);
+    voice.getState().endCall();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(openTracks).toBe(0);
+    expect(report()).toMatchObject({ missing: true, lost: true, missing_reason: 'not_found', found_later: true, typed: false });
+    expect(events('call_without_mic')).toEqual([]);
+  });
+
+  it('with another one there: the call moves to it and says nothing', async () => {
+    const { mic } = await heardCall();
+    const seen = new Set<unknown>();
+    mic.useCallMicStore.subscribe((s) => seen.add(s.missing).add(s.typing).add(s.notice));
+    unplug();
+    await plug('dev-b');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(openTracks).toBe(1);
+    expect([...seen].filter(Boolean)).toEqual([]);
+    expect(told()).not.toBe(true);
+  });
+
+  it('back within seconds: nothing is shown', async () => {
+    const { mic } = await heardCall();
+    unplug();
+    fails = 'NotFoundError';
+    await plug();
+    fails = null;
+    await plug('dev-a');
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(openTracks).toBe(1);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, typing: false });
+  });
+
+  it('ended with no word from the device list: opened again once', async () => {
+    const { mic } = await heardCall();
+    const calls = gum.mock.calls.length;
+    unplug();
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(gum.mock.calls.length).toBe(calls + 1);
+    expect(openTracks).toBe(1);
+    expect(mic.useCallMicStore.getState().missing).toBeNull();
+  });
+
+  it('a mic that works is never reopened by a device change', async () => {
+    const { mic } = await heardCall();
+    const calls = gum.mock.calls.length;
+    for (let i = 0; i < 4; i++) await plug('dev-a', `dev-${i}`);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(gum.mock.calls.length).toBe(calls);
+    expect(mic.useCallMicStore.getState()).toMatchObject({ missing: null, typing: false });
+  });
+});
+
+describe('who typed', () => {
+  it('a spoken line is not a typed one; a line sent as typed is', async () => {
+    fails = null;
+    inputs = ['dev-a'];
+    const { voice } = await dial();
+    const { useChatStore } = await import('./useChatStore');
+    // The way the director sends what they said.
+    await useChatStore.getState().send('x', 'hello there', undefined, []);
+    voice.getState().endCall();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(report()).toMatchObject({ typed: false });
+
+    setActive.mockClear();
+    const again = await dial();
+    await useChatStore.getState().send('x', 'hello there', undefined, undefined, { typed: true });
+    again.voice.getState().endCall();
+    await vi.advanceTimersByTimeAsync(500);
+    expect(report()).toMatchObject({ typed: true });
+  });
+});
+
+describe('a line in the game chat', () => {
+  it('counts as being there, on any call', async () => {
+    fails = null;
+    inputs = ['dev-a'];
+    const { voice } = await dial();
+    for (let m = 0; m < 14; m++) {
+      await vi.advanceTimersByTimeAsync(60_000);
+      playerHere?.({ characterId: 'x' });
+    }
+    expect(voice.getState()).toMatchObject({ status: 'live', inactivityPrompt: false });
+    await vi.advanceTimersByTimeAsync(11 * 60_000);
+    expect(voice.getState().status).toBe('idle');
   });
 });
 

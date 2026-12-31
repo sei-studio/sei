@@ -588,6 +588,11 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.voice.callEnded, handler);
     return () => ipcRenderer.off(IpcChannel.voice.callEnded, handler);
   },
+  onVoicePlayerHere(cb: (push: { characterId: string }) => void) {
+    const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
+    ipcRenderer.on(IpcChannel.voice.playerHere, handler);
+    return () => ipcRenderer.off(IpcChannel.voice.playerHere, handler);
+  },
 
   // User profile (Phase 19)
   userGetProfile: () => ipcRenderer.invoke(IpcChannel.user.getProfile),

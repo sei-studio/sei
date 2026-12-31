@@ -116,7 +116,7 @@ async function run(ms: number, rms: number | null): Promise<void> {
   }
 }
 function call(deviceId?: string): void {
-  m.beginCallMic({ dictation: () => dictation as never, start: async () => ({ fellBack: false }), shareActive: () => false, onFallback, deviceId, muted: false });
+  m.beginCallMic({ dictation: () => dictation as never, start: async () => ({ fellBack: false }), onMissing: () => {}, shareActive: () => false, onFallback, deviceId, muted: false });
   m.callMicLive();
   m.callMicNote.join('x');
 }
@@ -241,9 +241,12 @@ describe('another input', () => {
     await m.pickCallMic('dev-b');
     expect(switched).toEqual([]);
     expect(saved).toMatchObject({ mic_device_id: 'dev-b' });
-    ended = true;
     await plug();
     expect(switched).toEqual([]);
+    // Until it is over by itself (270101, T912): then there is nothing to keep.
+    ended = true;
+    await plug();
+    expect(switched).toEqual([undefined]);
   });
 
   it('a device that will not open says so and changes nothing', async () => {

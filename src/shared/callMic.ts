@@ -20,7 +20,7 @@ export const MIC_PROBES = ['none', 'silent', 'signal', 'failed'] as const;
 export const MIC_HINTS = ['none', 'no_signal'] as const;
 export const MIC_HINT_ACTIONS = ['none', 'checked', 'just_listening', 'device_picked'] as const;
 
-/** 270101 (T912): why the call started without a microphone: none connected,
+/** 270101 (T912): why the call had no microphone: none connected,
  *  or one that would not open (another app holds it). */
 export const MIC_MISSING_REASONS = ['none', 'not_found', 'busy'] as const;
 
@@ -64,6 +64,8 @@ export interface CallMicReport {
   found_later: boolean;
   /** The player typed a line on the call, with or without a microphone. */
   typed: boolean;
+  /** The call had a microphone and it went away for good. */
+  lost: boolean;
 }
 
 const ENUMS = {
@@ -83,7 +85,7 @@ const NUMBERS = {
   in_app_mute: 10_000,
   reopened: 1_000,
 } as const;
-const FLAGS = ['opened', 'heard_after_hint', 'quiet', 'told', 'missing', 'found_later', 'typed'] as const;
+const FLAGS = ['opened', 'heard_after_hint', 'quiet', 'told', 'missing', 'found_later', 'typed', 'lost'] as const;
 
 /** Main's read of the renderer's report, and the props: prefixed `mic_`,
  *  rebuilt from the closed lists, a bad or missing field left out alone. */

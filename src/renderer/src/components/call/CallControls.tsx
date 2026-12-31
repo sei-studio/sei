@@ -151,7 +151,8 @@ export function CallControls({
   const tipUp = onArt ? undefined : true;
 
   const noMic = useCallMicStore((s) => s.missing !== null);
-  const muteLabel = noMic ? t('No microphone, press to try again') : muted ? t('Unmute') : t('Mute');
+  const micOpening = useCallMicStore((s) => s.opening);
+  const muteLabel = micOpening ? t('Connecting…') : noMic ? t('No microphone, press to try again') : muted ? t('Unmute') : t('Mute');
   const deafenLabel = deafened ? t('Undeafen') : t('Deafen');
   const backdropLabel = backdrop ? t('Show the call view') : t('Show the scene');
   const shareLabel = sharing ? t('Stop sharing') : (shareReason ?? t('Share screen'));
@@ -164,9 +165,10 @@ export function CallControls({
     <div className={row}>
       <button
         type="button"
-        className={noMic ? `${btn} ${styles.pillBtnNoMic}` : muted ? `${btn} ${styles.pillBtnToggled}` : btn}
+        className={noMic ? `${btn} ${styles.pillBtnNoMic} ${micOpening ? styles.pillBtnOpening : ''}` : muted ? `${btn} ${styles.pillBtnToggled}` : btn}
         onClick={() => (noMic ? void pickUpCallMic() : setMuted(!muted))}
         aria-pressed={noMic ? undefined : muted}
+        aria-busy={micOpening || undefined}
         aria-label={muteLabel}
         data-tip={muteLabel}
         data-tip-up={tipUp}

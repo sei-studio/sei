@@ -66,6 +66,25 @@ beforeEach(() => {
   orch.recordIncomingChat.mockClear()
 })
 
+// 270101 (T912): what a voice call takes as "still there".
+describe('brain/index.js says that the player wrote in the game', () => {
+  it.each([
+    ['to her', { playerSpoke: true, fromOwner: true }, 1],
+    ['with no way to tell who plays with her', { playerSpoke: true }, 1],
+    ['to another companion', { playerSpoke: true, fromOwner: true, suppressInterrupt: true }, 1],
+    ['someone else in the world', { playerSpoke: true, fromOwner: false }, 0],
+    ['another companion', { playerSpoke: false, fromCompanion: true, suppressInterrupt: true }, 0],
+    ['the game itself', { playerSpoke: false, gameEvent: true, eventFact: 'a new day' }, 0],
+  ])('%s', async (_who, evt, times) => {
+    const { adapter, handlers } = makeAdapter()
+    const onPlayerHere = vi.fn()
+    const brain = await start({ config: makeConfig(), adapter, logger: quiet, onPlayerHere })
+    handlers().onChat({ username: 'Alex', text: 'hi', addressed: false, nearby: true, ...evt })
+    expect(onPlayerHere).toHaveBeenCalledTimes(times)
+    await brain.stop?.()
+  })
+})
+
 describe('brain/index.js records game events', () => {
   it('a death is recorded with the hit that caused it', async () => {
     const { adapter, handlers } = makeAdapter()

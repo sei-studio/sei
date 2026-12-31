@@ -937,6 +937,8 @@ there is mostly refused access. They send `call_without_mic`
 `voice_call_ended` has `mic_missing`, `mic_missing_reason`
 (`none|not_found|busy`, the first one), `mic_found_later` (one opened before
 the end) and `mic_typed` (a typed line on the call, with or without a mic).
+`mic_lost` is a call that had a mic which was unplugged and stayed away: also
+`mic_missing`, but without a `call_without_mic`.
 Success signal: of the calls with `mic_missing`, the share with `mic_typed` or
 `mic_found_later`, and their length against other calls. Alarm: `surface_error`
 with `error_class = late_mic_failed` (a mic opened late but the speech

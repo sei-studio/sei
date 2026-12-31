@@ -134,7 +134,7 @@ export function deathEventFacts(evt, deathText = null) {
   }
 }
 
-export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeStarted = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null }) {
+export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeStarted = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null, onPlayerHere = null }) {
   assertAdapter(adapter)
 
   // ── Memory layer ────────────────────────────────────────────────────
@@ -350,6 +350,11 @@ export async function start({ config, adapter, logger = console, onTerminalError
         // 261014: it still happened, so it is a "game:" line in the transcript.
         // The notice is written as an instruction; only its fact is recorded.
         try { orchestrator.recordGameEvent?.('game', { text: evt.text, fact: evt.eventFact }) } catch {}
+      }
+      // 270101 (T912): the player wrote, to her or to another companion.
+      // Someone else in the world did not (`fromOwner` false).
+      if (evt.playerSpoke === true && !evt.gameEvent && evt.fromOwner !== false) {
+        try { onPlayerHere?.() } catch {}
       }
       // 260618 (M1): a message aimed only at another companion, or a sibling
       // bot's own chatter, is recorded above but must NOT interrupt this bot.

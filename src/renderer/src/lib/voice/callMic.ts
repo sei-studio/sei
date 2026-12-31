@@ -6,13 +6,14 @@
  *
  * A call that has heard the player keeps its mic until it ends, as before:
  * opening another one resets the echo canceller mid-conversation. A call that
- * has heard nothing has nothing to lose.
+ * has heard nothing has nothing to lose, and one whose mic is gone neither.
  *
- * NO MICROPHONE (270101, T912). A call whose mic is not there, or is held by
- * another app, goes on and the player types. It gets a mic later from three
+ * NO MICROPHONE (270101, T912). A call whose mic is not there, is held by
+ * another app, or was unplugged and stays away, goes on and the player types. It gets a mic later from three
  * things only: the devices changed, the player pressed the mic button, or they
  * picked another input. Nothing polls. `start` (the store's) opens it and boots
- * the speech recognition, which the call never needed until then.
+ * the speech recognition, which the call never needed until then; a call that
+ * lost its mic still has that and only gets the new input.
  */
 import { create } from 'zustand';
 import type { CallMicReport, MicDeviceKind, MicMissing } from '@shared/callMic';
@@ -30,7 +31,12 @@ const DEVICE_SETTLE_MS = 800;
 /** A headset that keeps dropping out must not reopen the mic for ever. */
 const AUTO_REOPEN_MAX = 5;
 
-const QUIET = { noSignal: false, checking: false, failed: false, moveFocus: false, missing: null, notice: false, typing: false };
+/** The mic in use ended. Looked for again after the first, given up on after
+ *  the second: a headset that comes back must not have flashed a box. */
+const ENDED_RETRY_MS = 1_000;
+const ENDED_GIVE_UP_MS = 5_000;
+
+const QUIET = { noSignal: false, checking: false, failed: false, moveFocus: false, missing: null, opening: false, notice: false, typing: false };
 
 /** What the call screen, the share view, the game row and the overlay show. */
 export const useCallMicStore = create<{
@@ -45,6 +51,9 @@ export const useCallMicStore = create<{
   /** 270101 (T912): the call runs without a mic, and why: none connected,
    *  another app holds it, or one opened and the speech recognition did not. */
   missing: MicMissing | 'speech' | null;
+  /** One is being opened for that call; the first time the speech recognition
+   *  loads with it, which can take a while. */
+  opening: boolean;
   /** The line that says so is up (closed, or answered by typing: gone). */
   notice: boolean;
   /** The box to type in, for the rest of the call once it was needed: a mic
@@ -59,6 +68,14 @@ interface Session {
    *  Throws when it will not open, or the speech recognition will not start. */
   start: (deviceId: string | undefined) => Promise<{ fellBack: boolean }>;
   missing: boolean;
+  /** The call lost its mic, or has one again: she is told. A call that starts
+   *  without one says so itself. */
+  onMissing: (missing: boolean) => void;
+  /** Since when the mic in use has been over, whether it was looked for since,
+   *  and why it would not open. */
+  endedAt: number | null;
+  endedTried: boolean;
+  endedWhy: MicMissing | null;
   shareActive: () => boolean;
   onFallback: () => void;
   deviceId: string | undefined;
@@ -97,21 +114,50 @@ function reopenIfDead(s: Session): void {
     s.recheck = true;
     return;
   }
-  if (s.health.heard() || s.autoReopens >= AUTO_REOPEN_MAX) return;
-  if (s.missing) {
+  const ended = !s.missing && s.dictation()?.micTrack().ended === true;
+  // One that has heard them is only given up when it is over by itself.
+  if ((s.health.heard() && !s.missing && !ended) || s.autoReopens >= AUTO_REOPEN_MAX) return;
+  if (s.missing || ended) {
     // The speech recognition is what failed: another device changes nothing.
     if (useCallMicStore.getState().missing === 'speech') return;
     // Speakers and screens change too: only an input is worth asking for.
     void hasAudioInput().then((has) => {
-      if (!has || current !== s || !s.missing || s.pending > 0) return;
+      if (!has || current !== s || s.pending > 0) return;
+      if (!s.missing && !s.dictation()?.micTrack().ended) return; // it has one by now
       s.autoReopens += 1;
-      void open(s, s.deviceId, false).catch(() => {});
+      void open(s, s.deviceId, false).catch((err) => {
+        s.endedWhy = micMissing(err);
+      });
     });
     return;
   }
-  if (!s.dictation()?.micTrack().ended && !s.health.flat(Date.now(), FLAT_REOPEN_MS)) return;
+  if (!s.health.flat(Date.now(), FLAT_REOPEN_MS)) return;
   s.autoReopens += 1;
   void open(s, s.deviceId, false).catch(() => {}); // the next change tries again
+}
+
+/** Once a second: the mic in use may have ended (unplugged, its driver gone).
+ *  The device list does not always say so, or says it first. */
+function watchEnded(s: Session, now: number): void {
+  if (s.missing || !s.dictation()?.micTrack().ended) {
+    s.endedAt = null;
+    return;
+  }
+  if (s.endedAt === null) {
+    s.endedAt = now;
+    s.endedTried = false;
+    s.endedWhy = null;
+  }
+  if (s.pending > 0) return; // that one decides
+  if (now - s.endedAt >= ENDED_GIVE_UP_MS) {
+    s.endedAt = null;
+    stopListen();
+    callMicMissing(s.endedWhy ?? 'not_found', true);
+    s.onMissing(true);
+  } else if (!s.endedTried && now - s.endedAt >= ENDED_RETRY_MS) {
+    s.endedTried = true;
+    reopenIfDead(s);
+  }
 }
 
 async function open(s: Session, deviceId: string | undefined, byPlayer: boolean): Promise<void> {
@@ -119,6 +165,7 @@ async function open(s: Session, deviceId: string | undefined, byPlayer: boolean)
   if (!d && !s.missing) return;
   const mine = ++s.opening;
   s.pending += 1;
+  if (s.missing) useCallMicStore.setState({ opening: true });
   stopListen();
   try {
     const { fellBack } = d ? await d.switchMic(deviceId) : await s.start(deviceId);
@@ -128,8 +175,9 @@ async function open(s: Session, deviceId: string | undefined, byPlayer: boolean)
       return;
     }
     s.deviceId = deviceId;
-    if (!d) {
+    if (s.missing) {
       s.missing = false;
+      if (d) s.onMissing(false);
       s.health.found(kindOf(deviceId, fellBack), Date.now());
       useCallMicStore.setState({ missing: null, notice: false, failed: false });
       if (fellBack) s.onFallback();
@@ -140,7 +188,7 @@ async function open(s: Session, deviceId: string | undefined, byPlayer: boolean)
     if (fellBack) s.onFallback();
   } catch (err) {
     // Still no mic: the reason may be another one by now.
-    if (!d && current === s && mine === s.opening) {
+    if (s.missing && current === s && mine === s.opening) {
       if (byPlayer) s.deviceId = deviceId; // their pick is what the next try opens
       const why = micMissing(err) ?? (SPEECH_STAGES.has(callSetupFailureProps(err).stage) ? 'speech' : useCallMicStore.getState().missing);
       useCallMicStore.setState({ missing: why, ...(byPlayer ? { notice: true } : {}) });
@@ -148,6 +196,7 @@ async function open(s: Session, deviceId: string | undefined, byPlayer: boolean)
     throw err;
   } finally {
     s.pending -= 1;
+    if (s.pending === 0 && current === s) useCallMicStore.setState({ opening: false });
     if (s.pending === 0 && s.recheck) {
       s.recheck = false;
       reopenIfDead(s);
@@ -176,7 +225,7 @@ async function listen(s: Session): Promise<void> {
 }
 
 /** Dialing: from here frames count. */
-export function beginCallMic(opts: Pick<Session, 'dictation' | 'start' | 'shareActive' | 'onFallback' | 'deviceId'> & { muted: boolean }): void {
+export function beginCallMic(opts: Pick<Session, 'dictation' | 'start' | 'onMissing' | 'shareActive' | 'onFallback' | 'deviceId'> & { muted: boolean }): void {
   endCallMic();
   const { muted, ...rest } = opts;
   current = {
@@ -186,6 +235,9 @@ export function beginCallMic(opts: Pick<Session, 'dictation' | 'start' | 'shareA
     pending: 0,
     recheck: false,
     missing: false,
+    endedAt: null,
+    endedTried: false,
+    endedWhy: null,
     autoReopens: 0,
     picks: 0,
   };
@@ -203,13 +255,13 @@ export async function hasAudioInput(): Promise<boolean> {
   }
 }
 
-/** The call's mic would not open; the call goes on. */
-export function callMicMissing(why: MicMissing): void {
+/** The call's mic would not open, or (`lost`) went away; the call goes on. */
+export function callMicMissing(why: MicMissing, lost = false): void {
   const s = current;
   if (!s) return;
   s.missing = true;
-  s.health.missing(why);
-  useCallMicStore.setState({ missing: why, notice: true, typing: true });
+  s.health.missing(why, lost);
+  useCallMicStore.setState({ noSignal: false, checking: false, failed: false, missing: why, notice: true, typing: true });
 }
 
 /** The mic button of a call without one: one try, for one press. */
@@ -237,6 +289,7 @@ export function callMicLive(): void {
   if (!s) return;
   s.health.live(Date.now());
   s.timer = setInterval(() => {
+    watchEnded(s, Date.now());
     // Not while another device opens: the clock starts again with it.
     if (s.pending === 0 && s.health.tick(Date.now())) void listen(s);
   }, 1_000);
@@ -272,9 +325,9 @@ export const callMicNote = {
     current.health.line();
     useCallMicStore.setState({ checking: false, failed: false });
   },
-  typed: () => {
+  typed: (really: boolean) => {
     if (!current) return;
-    current.health.typed();
+    current.health.typed(really);
     if (current.missing) closeMicNotice();
   },
   join: (id: string) => current?.health.join(id, Date.now()),
@@ -311,7 +364,7 @@ export function justListening(): void {
  *  running call moves to it only when it has not heard the player yet. */
 export async function applyMicDeviceToCall(picked: string | undefined): Promise<void> {
   const s = current;
-  if (!s || s.health.heard()) return;
+  if (!s || (s.health.heard() && !s.missing)) return;
   s.health.action('device_picked');
   useCallMicStore.setState({ failed: false });
   const mine = ++s.picks;

@@ -152,6 +152,9 @@ export async function start(config, hooks = {}) {
     // Task 4 — a reply to a message that came in over Sei chat (not in-game)
     // is routed back UP to the chat surface instead of spoken in-world.
     onSeiChatReply: (text, { causedAt } = {}) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text, causedAt }),
+    // 270101 (T912): the player wrote in the game's chat; a call counts it as
+    // being there.
+    onPlayerHere: () => emitLifecycle({ type: 'player-here' }),
     // 261028 facepack pilot: say()'s optional `expression`, offered only when
     // main's init set config._seiFaces (dev flag). Main pushes it to the
     // renderer as a face cue; game logic never reads it.

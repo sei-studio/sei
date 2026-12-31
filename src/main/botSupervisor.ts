@@ -515,6 +515,8 @@ export interface BotSupervisorOptions {
    * queue (the farewell) before tearing the call down. Optional — no-ops.
    */
   onCallEndRequested?: (characterId: string) => void;
+  /** 270101 (T912): the player wrote in the game's own chat. */
+  onPlayerHere?: (characterId: string) => void;
   /**
    * P0 failed-summon diagnostics (260720): invoked at most ONCE per summon
    * attempt, at its terminal failure site — pre-gate refusal ('pre_gate'),
@@ -1683,6 +1685,11 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       if (data.type === 'chat') {
         const line = data as { text?: string; causedAt?: number };
         opts.onBotChat?.(characterId, line.text ?? '', line.causedAt);
+        return;
+      }
+      // 270101 (T912): they wrote in the game's chat. Not a BotStatus event.
+      if (data.type === 'player-here') {
+        opts.onPlayerHere?.(characterId);
         return;
       }
       // 261028 facepack pilot: say()'s `expression` (dev flag only). Not a

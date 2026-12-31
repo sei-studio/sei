@@ -52,7 +52,8 @@ interface VoiceHooks {
    * reply so the banter chain still runs; otherwise a typed message is a
    * conversation only its addressee ever hears.
    */
-  onPlayerText(characterId: string, text: string): void;
+  /** `typed`: they wrote it. Spoken lines come by too when she is alone. */
+  onPlayerText(characterId: string, text: string, typed?: boolean): void;
   /**
    * Names of the OTHER companions on the live call with this character ([]
    * when solo or no call). A typed mid-call send must frame the reply as a
@@ -120,9 +121,9 @@ export function notifyTurnOver(characterId: string): void {
   }
 }
 
-export function notifyPlayerText(characterId: string, text: string): void {
+export function notifyPlayerText(characterId: string, text: string, typed: boolean): void {
   try {
-    hooks?.onPlayerText(characterId, text);
+    hooks?.onPlayerText(characterId, text, typed);
   } catch {
     /* voice layer must never break chat */
   }
