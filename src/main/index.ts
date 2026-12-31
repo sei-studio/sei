@@ -66,7 +66,7 @@ import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, comp
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
-import { consumeGoodbye, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
+import { consumeGoodbye, consumeGoodbyesHeld, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
 import { callConnectProps } from '../shared/callConnect';
 import { callSpeakersProps } from '../shared/callSpeakers';
@@ -872,6 +872,8 @@ function closePlaySession(id: string, end: SessionEndProps, failed: boolean): vo
     ...end,
     // 261008: did the companion's goodbye set up a next session (retention).
     ...gameEndHookProps(goodbye),
+    // How often she said goodbye and the player kept her in the game.
+    goodbyes_held: consumeGoodbyesHeld(id),
   });
   // Deliberately no duration_ms: not a playtime event (not in SESSION_EVENTS),
   // and the ended event above already counts this time.

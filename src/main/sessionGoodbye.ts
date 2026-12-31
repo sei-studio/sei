@@ -110,6 +110,24 @@ export function consumeGoodbye(characterId: string, surface: GoodbyeSurface, now
   return entry.note;
 }
 
+/**
+ * Goodbyes the player talked her out of: she called quit_game, the player said
+ * something before she had left, and she stayed (src/bot/brain/leaving.js).
+ * A count per game session, for `bot_session_ended.goodbyes_held`.
+ */
+const held = new Map<string, number>();
+
+export function noteGoodbyeHeld(characterId: string): void {
+  held.set(characterId, (held.get(characterId) ?? 0) + 1);
+}
+
+/** Read and forget the count for a session that just ended. */
+export function consumeGoodbyesHeld(characterId: string): number {
+  const n = held.get(characterId) ?? 0;
+  held.delete(characterId);
+  return n;
+}
+
 /** `bot_session_ended` props. */
 export type NextStepSourceProps = { next_step_source?: 'companion' };
 
@@ -130,4 +148,5 @@ export function callEndHookProps(
 /** Tests only. */
 export function _resetGoodbyeNotes(): void {
   notes.clear();
+  held.clear();
 }

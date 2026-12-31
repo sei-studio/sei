@@ -153,6 +153,9 @@ export async function start(config, hooks = {}) {
     // 261014: + `nextStepLine`, that plan written to the player (Home card).
     // 261020: + `nextStepGame`, the game the plan is for ('none' = no game).
     onQuitRequested: (info) => { try { gracefulShutdown('quit', { nextStepHook: info?.nextStepHook === true, nextStepLine: info?.nextStepLine, nextStepGame: info?.nextStepGame }) } catch {} },
+    // The player answered her goodbye and she stayed (brain/leaving.js).
+    // Counted by main for bot_session_ended.goodbyes_held.
+    onGoodbyeHeld: () => emitLifecycle({ type: 'goodbye-held' }),
     // Voice calls (260705) — the bot called end_call(): ask main to hang up
     // the player's call (the bot stays in the game). The farewell say() was
     // already routed up before this fires, and the renderer drains its TTS
@@ -369,6 +372,8 @@ function requestJwtRefresh() {
   try { initPort?.postMessage({ type: 'request-jwt' }) } catch {}
 }
 let _shuttingDown = false   // re-entry guard for gracefulShutdown
+/** Her goodbye's plan, once this end is hers ('quit'), however the shutdown started. */
+let _goodbye = null
 
 /**
  * 261011: Minecraft action-outcome telemetry (brain/actionStats.js). The bot
@@ -885,6 +890,9 @@ async function bootstrapWithInit(initData) {
       // (contract v2 classifyConnectError) to the class whose ERROR_COPY gives
       // the user the right next step.
       onError: (info) => {
+        // She said goodbye and then the world closed: that is how a session is
+        // meant to end, and the shutdown for it is already running.
+        if (_goodbye) return
         const message = String(info?.message ?? '')
         emitLifecycle({
           type: 'error',
@@ -972,7 +980,10 @@ async function emitVisionCapability() {
  *   lifecycle so main can tell a companion that quit() on its own from any
  *   other clean exit.
  */
-async function gracefulShutdown(reason = 'stop', { nextStepHook = false, nextStepLine = null, nextStepGame = null } = {}) {
+async function gracefulShutdown(reason = 'stop', goodbye = {}) {
+  // Also when a shutdown is under way: a Stop pressed right after her goodbye
+  // tears the brain down, which lets the goodbye through (brain/leaving.js).
+  if (reason === 'quit') _goodbye = goodbye
   // Re-entry guard. Both the bot's own onTerminalError and the supervisor's
   // {type:'stop'} can drive shutdown concurrently (the daily-limit / depleted
   // backstop in botSupervisor.ts now actively drains the session on the same
@@ -997,9 +1008,10 @@ async function gracefulShutdown(reason = 'stop', { nextStepHook = false, nextSte
       ])
     }
   } catch {}
+  const { nextStepHook = false, nextStepLine = null, nextStepGame = null } = _goodbye ?? {}
   emitLifecycle({
     type: 'summon-stopped',
-    reason,
+    reason: _goodbye ? 'quit' : reason,
     ...(nextStepHook ? { nextStepHook: true } : {}),
     ...(nextStepHook && typeof nextStepLine === 'string' && nextStepLine ? { nextStepLine } : {}),
     ...(nextStepHook && typeof nextStepGame === 'string' ? { nextStepGame } : {}),

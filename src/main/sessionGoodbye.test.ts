@@ -8,11 +8,23 @@ import {
   _resetGoodbyeNotes,
   goodbyeGame,
   goodbyePlanPlace,
+  noteGoodbyeHeld,
+  consumeGoodbyesHeld,
 } from './sessionGoodbye';
 
 beforeEach(() => _resetGoodbyeNotes());
 
 describe('sessionGoodbye', () => {
+  it('counts goodbyes the player talked her out of, per session', () => {
+    expect(consumeGoodbyesHeld('sui')).toBe(0);
+    noteGoodbyeHeld('sui');
+    noteGoodbyeHeld('sui');
+    noteGoodbyeHeld('marv');
+    expect(consumeGoodbyesHeld('sui')).toBe(2);
+    expect(consumeGoodbyesHeld('sui')).toBe(0);
+    expect(consumeGoodbyesHeld('marv')).toBe(1);
+  });
+
   it('reports nothing when the companion did not end the session', () => {
     const note = consumeGoodbye('sui', 'game');
     expect(gameEndHookProps(note)).toEqual({ next_step_hook: false });

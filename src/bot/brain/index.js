@@ -131,7 +131,7 @@ export function deathEventFacts(evt, deathText = null) {
   }
 }
 
-export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null }) {
+export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null }) {
   assertAdapter(adapter)
 
   // ── Memory layer ────────────────────────────────────────────────────
@@ -252,6 +252,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
     // message (route to chat surface), and how to honor a quit() tool call.
     onSeiChatReply,
     onQuitRequested,
+    onGoodbyeHeld,
     // Voice calls (260705) — how to honor an end_call() tool call (hang up the
     // player's call without leaving the game).
     onCallEndRequested,
@@ -343,6 +344,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // 261011: a real player line this bot should answer starts the
       // unanswered-chat clock (brain/actionStats.js). Counts only.
       if (evt.playerSpoke === true && !evt.gameEvent) {
+        orchestrator.noteLineForHer?.()
         // 261216 (T701): who it was for (chat.js) and its shape (lineShape.js,
         // a closed enum computed here; the text never reaches the stats).
         try {
@@ -529,6 +531,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       let line = null
       try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
       const lineId = line ? { lineId: line.id } : {}
+      orchestrator.noteLineForHer?.()
       // 261112: a voice line that cut her off mid-line (the renderer's barge-in).
       const cutIn = voice === true && interrupted === true
       try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine(), shape: voice === true ? null : lineShape(raw) }) } catch {}
@@ -629,6 +632,10 @@ export async function start({ config, adapter, logger = console, onTerminalError
       }
     },
     async stop() {
+      // Before anything is torn down: the host must know this end was her
+      // goodbye before the runtime reports a closed world.
+      let left = null
+      try { left = orchestrator.finishLeaving?.() } catch {}
       // Drop any pending observed-line wake so its timer can't fire into a
       // disposed queue.
       try { _observeWake.dispose() } catch {}
@@ -645,6 +652,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // connection (the stop-button lag).
       try { orchestrator.abortActive?.() } catch {}
       try { orchestrator.leaveLocalModel?.() } catch {}
+      try { await left } catch {}
       try { await adapter.closeAnySessions() } catch {}
     },
     /**

@@ -20,6 +20,20 @@ coordinates — it calls registered tools only.
   `setGoal` / `clearGoal`, `end_loop`, `say`, `quit_game`, `end_call`, and
   (260909) the web pair `search` / `visit` (below).
 
+**Leaving the game (`quit_game`, `src/bot/brain/leaving.js`).** The goodbye is
+sent at once; she is gone once it is sent and the player has had
+`LEAVE_GRACE_MS` (20 s) to answer. Silence lets her go, so she never stands
+around in a world that is closing (the reason the tool exists). A player line
+that is hers to answer keeps her in the game; the turn that answers it carries
+`NUDGES.goodbyeHeld`, and another `quit_game` in that turn leaves without a
+second wait. Until then nothing of her own starts: idle, teammate and
+game-event turns are skipped, a hit or a death still gets its turn. When the
+brain stops first (world closed, connection lost, Stop) the goodbye goes
+through at once, and the `next_time` plan is saved then, not at the call. What
+counts as leaving is prompt text shared by the games
+(`promptLibrary.buildSessionEndClause`): the player going away from the game, not a
+day, job or trip in it ending.
+
 **Speech (say() tool).** The LLM's **text output is a private scratchpad** — it
 is NOT sent to chat. The bot speaks only by calling the **`say` tool** (a
 brain-level inline tool, registered in `personalityTools`); `emitSayCalls()` in

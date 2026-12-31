@@ -1147,7 +1147,16 @@ export function chatContinuityGameScope(gameName) {
 // clause, reused verbatim everywhere a player message can land, so STOPPING A
 // TASK (end_loop/stopTool) and ENDING THE SESSION (quit) stay one consistent
 // distinction instead of three divergent copies.
-export const SESSION_END_CLAUSE = `That's for pausing a TASK. If instead they're ENDING THE SESSION ("bye", "cya", "gtg", "let's call it here", "i'm done for today"), their LAN world goes down when they leave, so call quit_game (goodbye in \`farewell\`) instead of just waving and standing there; you can make the case to keep playing if you'd rather, but once they confirm they're leaving, call quit_game. Before you leave, if this session left something worth keeping (something they said about themselves or you, something you did together), call remember() in the same turn; remember, say, and quit_game can all be called together.`
+//
+// It used to list "let's call it here" and "i'm done for today" as examples of
+// leaving. Players say both about a day on the farm or a trip to the mine, and
+// she ended the whole session. It now says what leaving is: the player goes
+// away from the game, not something in the game coming to its end.
+//
+// `why` is the game's own sentence about what closes when the player leaves.
+export const buildSessionEndClause = (why) => `That's for pausing a TASK. ENDING THE SESSION is when the player themselves is leaving: they are logging off, closing the game, or their real life is calling, their own sleep or work included ("bye", "cya", "gtg"). Then ${why}, so say your goodbye with quit_game (in \`farewell\`) instead of just waving and standing there; you can make the case to keep playing if you'd rather, but once they confirm they're leaving, call quit_game. A day, a night, a job, a fight or a trip coming to its end inside the game is part of playing, and so is a short break: they are still here, so stay with them. If you can't tell whether they mean the game or themselves, stay and ask. Before you leave, if this session left something worth keeping (something they said about themselves or you, something you did together), call remember() in the same turn; remember, say, and quit_game can all be called together.`
+
+export const SESSION_END_CLAUSE = buildSessionEndClause('their LAN world goes down with them')
 
 // 261018 (quality pass 15): a player line that lands while an action runs.
 // The frame used to say "the DEFAULT is to KEEP GOING" and "a question ... is
@@ -1281,6 +1290,9 @@ export const NUDGES = {
       : 'They said this while you were still talking, which cut your line off.'
     return `${what} Their words may be about your talking, not about what you are doing. If they only wanted you to stop talking, keep doing what you were doing, and stop your action only if they want it stopped.`
   },
+  // They answered her goodbye before she was gone (leaving.js). Rides only the
+  // turn that answers that line.
+  goodbyeHeld: 'You said goodbye a moment ago and called quit_game, but you have not left yet, and because they spoke you are staying. If they are still playing with you, stay and carry on with them. If they are leaving, or want you out of the game, call quit_game again and you go right away.',
   // 261227 (T820): their line again, after the turn that should have answered
   // it failed or was cut (owedLine.js). `said`: her own lines in between
   // (about a hit, or on her own), which may already cover it. Quoted, so she
