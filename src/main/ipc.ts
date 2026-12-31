@@ -2022,6 +2022,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // 261216 (T698): the renderer wants this tick's outcome pushed back.
         tickId: z.string().uuid().optional(),
         micSilent: z.boolean().optional(),
+        noMic: z.boolean().optional(),
       })
       .parse(tickRaw);
     const backseat = await import('./backseat/backseatService');
@@ -2697,6 +2698,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     } catch (err) {
       console.warn(`[sei] failed to stamp last_chatted on call state: ${(err as Error).message}`);
     }
+  });
+
+  // 270101 (T912): the player of this call has no microphone, or has one again.
+  ipcMain.handle(IpcChannel.voice.callMic, async (_event, argsRaw: unknown): Promise<void> => {
+    const args = z.object({ characterId: IdSchema, noMic: z.boolean() }).parse(argsRaw);
+    const { isCallActive, setCallNoMic } = await import('./voice/callState');
+    setCallNoMic(args.characterId, args.noMic);
+    // A game's bot holds its own copy, sent along with the call's state.
+    if (isCallActive(args.characterId)) deps.supervisor.setVoiceCall(args.characterId, true);
   });
 
   // Idle conversation starter (260707): the renderer's call-idle timer asks one

@@ -403,6 +403,7 @@ const api: RendererApi = {
   speechSttTranscribe: (args) => ipcRenderer.invoke(IpcChannel.speech.sttTranscribe, args),
   voiceSttPrewarm: () => ipcRenderer.invoke(IpcChannel.voice.sttPrewarm),
   voiceCallSetActive: (args) => ipcRenderer.invoke(IpcChannel.voice.callState, args),
+  voiceCallMic: (args) => ipcRenderer.invoke(IpcChannel.voice.callMic, args),
   voiceCallStage: (stage) => ipcRenderer.send(IpcChannel.voice.callStage, stage),
   voiceGreet: (characterId, peers) => ipcRenderer.invoke(IpcChannel.voice.greet, { characterId, peers: peers ?? [] }),
   voiceCompanionTurn: (args) => ipcRenderer.invoke(IpcChannel.voice.companionTurn, args),

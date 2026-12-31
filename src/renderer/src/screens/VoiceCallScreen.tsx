@@ -48,6 +48,7 @@ import { UserIcon, PlusIcon } from '../components/icons';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { CallControls } from '../components/call/CallControls';
 import { MicNoSignal } from '../components/call/MicNoSignal';
+import { CallTyping } from '../components/call/CallTyping';
 import { CallSceneHost } from '../components/call/CallSceneHost';
 import { CallBackdrop } from '../components/call/CallBackdrop';
 import { hasCallScene, resolveCallScene } from '../lib/callScenes';
@@ -583,6 +584,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
             ) : null}
 
             <MicNoSignal />
+            <CallTyping />
 
             {/* The demoted call cluster: small round tiles, no names, the same
                 compact pills the in-game chrome row uses. */}
@@ -794,6 +796,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
       ) : null}
 
       <MicNoSignal />
+      <CallTyping />
 
       {/* Shared mute / deafen / backdrop / hang-up pills (also used, smaller and
           without the backdrop toggle, by GameSurface's in-game call cluster). */}

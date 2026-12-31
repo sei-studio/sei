@@ -694,7 +694,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
      * TTS) instead of in-game chat, and each turn is prefixed with the
      * voice-call primer.
      */
-    setVoiceCall: (active) => { try { orchestrator.setVoiceCall?.(active) } catch {} },
+    setVoiceCall: (active, noMic) => { try { orchestrator.setVoiceCall?.(active, noMic) } catch {} },
     /**
      * 260725 play/pause: the player pressed the in-app pause (or released it).
      * Three coordinated moves: the orchestrator freezes/unfreezes (abort live

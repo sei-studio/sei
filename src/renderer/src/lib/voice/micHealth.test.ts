@@ -294,6 +294,7 @@ describe('the report', () => {
       mic_lines_sent: 0, mic_device: 'default', mic_muted_pct: 0, mic_in_app_mute: 0, mic_probe: 'none',
       mic_hint: 'none', mic_hint_action: 'none', mic_heard_after_hint: false, mic_quiet: false, mic_told: false,
       mic_reopened: 0,
+      mic_missing: false, mic_missing_reason: 'none', mic_found_later: false, mic_typed: false,
     });
     expect(callMicProps({ device: 'Yeti Nano', peak: 0.2, segments: -1, muted_pct: 101, label: 'Yeti', hint: 'no_signal' })).toEqual({ mic_hint: 'no_signal' });
     expect(callMicProps('x')).toEqual({});

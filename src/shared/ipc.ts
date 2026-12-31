@@ -1099,6 +1099,8 @@ export interface CallOverlayState {
   muted?: boolean;
   /** 261228: no sound comes from the mic; marks the mute button. */
   micSilent?: boolean;
+  /** 270101 (T912): the call has no microphone; the mute button tries it again. */
+  noMic?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -3343,6 +3345,9 @@ export interface RendererApi {
      *  voice_call_ended (shared/callLines.ts). */
     lines?: CallLines;
   }): Promise<void>;
+  /** 270101 (T912): the call has no microphone, so the player types; false once
+   *  one was picked up. Main tells the companion (voice/callState). */
+  voiceCallMic(args: { characterId: string; noMic: boolean }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
   /**
@@ -4745,6 +4750,7 @@ export const IpcChannel = {
     companionTurn: 'voice:companion-turn',
     /** Invoke: the call has been quiet a while — one companion may start a topic. */
     idleNudge: 'voice:idle-nudge',
+    callMic: 'voice:call-mic',
     /** Invoke: record a call line into a companion's transcript without a reply. */
     observe: 'voice:observe',
     /** Invoke (main window → main): push the always-on-top overlay's state. */

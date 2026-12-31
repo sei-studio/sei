@@ -276,8 +276,8 @@ export async function start(config, hooks = {}) {
      * the brain has started; the supervisor re-sends the current state on
      * summon-ready so a call opened before spawn still applies.
      */
-    setVoiceCall(active) {
-      try { _brain?.setVoiceCall?.(active) } catch {}
+    setVoiceCall(active, noMic) {
+      try { _brain?.setVoiceCall?.(active, noMic) } catch {}
     },
     /**
      * 260725 play/pause: forward the in-app pause toggle from the parentPort
@@ -1140,7 +1140,7 @@ if (process.parentPort) {
             // say() lines route up to the chat surface (→ TTS in the renderer)
             // and in-game chat stays silent; each turn carries the voice-call
             // primer at the start of its prompt.
-            try { _running?.setVoiceCall?.(data.active === true) } catch {}
+            try { _running?.setVoiceCall?.(data.active === true, data.noMic === true) } catch {}
           } else if (data && data.type === 'dashboard-watch') {
             // Minecraft dashboard (260721): the renderer's dashboard surface
             // went visible (active:true) or hidden (active:false). While

@@ -78,7 +78,7 @@ import { t, uiLanguage } from '../i18n';
 import { joinSentences } from '@shared/uiLanguage';
 import { currentResetLine } from '../useResetLine';
 import { burstLanguageFor, cloudPassText, createDictation, type Dictation } from '../voice/dictation';
-import { micDeviceIdOf, micGateScale } from '../voice/micPrefs';
+import { micDeviceIdOf, micGateScale, openMicStream } from '../voice/micPrefs';
 import type { CloudPass, SttHint } from '../voice/sttArbiter';
 import {
   companionAudioGapMs,
@@ -110,9 +110,12 @@ import {
   callMicFor,
   callMicFrame,
   callMicLive,
+  callMicMissing,
   callMicNote,
   endCallMic,
+  hasAudioInput,
   takeMicSilentNote,
+  useCallMicStore,
 } from '../voice/callMic';
 import { createFillerHold } from '../voice/fillerHold';
 import { createCutTracker } from '../voice/bargeCut';
@@ -139,7 +142,7 @@ import {
 } from '../voice/callTones';
 import { warm as warmPitchBus } from '../voice/pitchBus';
 import { isPermissionRefusal, micPreflight } from '../permissions/permissionFlow';
-import { callSetupFailureProps } from '../voice/callSetupFailure';
+import { callSetupFailureProps, micMissing, tagCallSetupStage } from '../voice/callSetupFailure';
 import { createCallConnectClock } from '../voice/connectClock';
 import { callStage } from '../voice/callStage';
 import type { CallConnectTiming } from '@shared/callConnect';
@@ -273,6 +276,8 @@ interface VoiceState {
   inactivitySecondsLeft: number;
   /** "I'm here": dismiss the inactivity popup and reset the 10-minute clock. */
   confirmPresence: () => void;
+  /** 270101 (T912): a key pressed in a box that writes to the call. */
+  noteTyping: () => void;
 }
 
 /** Non-reactive session internals (torn down in endCall). */
@@ -998,6 +1003,13 @@ let idleNudgeInFlight = false;
 /** Companion reaction turns currently generating (no turn capture is armed for
  * these, so the busy predicate needs its own signal). */
 let companionTurnsInFlight = 0;
+/** 270101 (T912): when the player last pressed a key in a box of the call. */
+let typingAt = 0;
+/** They are writing: she does not talk into it, and the quiet is not a quiet. */
+const TYPING_HOLD_MS = 6_000;
+/** Writing an answer takes longer than saying one, so a player without a mic
+ * gets this long before anything asks why they are quiet. */
+const TYPING_NUDGE_MIN_MS = 20_000;
 /** Consecutive nudges that produced no spoken line (chose silence, were
  * skipped, or FAILED — e.g. the network is down). Each one doubles the next
  * quiet threshold (capped 8x, so 40s-8min), so an unattended silent call tapers
@@ -1012,10 +1024,13 @@ function sampleIdleTarget(): number {
   // (streak 0). If that follow-up also goes unanswered, the normal window and
   // its backoff take over — asking again every 10 seconds is the pressuring
   // behavior this is meant to avoid, not the point of it.
+  const noMic = useCallMicStore.getState().missing !== null;
   if (idleQuestionMode()) {
-    return QUESTION_NUDGE_MIN_MS + Math.random() * (QUESTION_NUDGE_MAX_MS - QUESTION_NUDGE_MIN_MS);
+    const from = noMic ? TYPING_NUDGE_MIN_MS : QUESTION_NUDGE_MIN_MS;
+    return from + Math.random() * (QUESTION_NUDGE_MAX_MS - QUESTION_NUDGE_MIN_MS);
   }
-  return IDLE_NUDGE_MIN_MS + Math.random() * (IDLE_NUDGE_MAX_MS - IDLE_NUDGE_MIN_MS);
+  const from = noMic ? TYPING_NUDGE_MIN_MS : IDLE_NUDGE_MIN_MS;
+  return from + Math.random() * (IDLE_NUDGE_MAX_MS - from);
 }
 
 // ── Inactivity watchdog (260810) ─────────────────────────────────────────────
@@ -1202,6 +1217,8 @@ const MIN_RING_MS = 1300;
  * wait only bites on a first-run permission prompt or a busy device, where a
  * silent dial would read as a broken call button. */
 const RING_WITHOUT_MIC_MS = 600;
+/** How long the greeting waits for the list of inputs (270101, T912). */
+const INPUT_LIST_CAP_MS = 150;
 // 260706 (tasks 2/3): the call stays OUTGOING (ringing, no stopwatch) until the
 // companion's first line is actually ready — "connected" should never begin on
 // dead air. We poll for the buffered greeting up to this cap, then connect
@@ -2302,6 +2319,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       (queue?.speaking() ?? false) ||
       pendingTts > 0 ||
       s.userSpeaking ||
+      Date.now() - typingAt < TYPING_HOLD_MS ||
       turnCapture !== null ||
       named !== null ||
       companionTurnsInFlight > stalled;
@@ -2442,6 +2460,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // carrying on with the sentence she was interrupted in.
     const sharing = useBackseatStore.getState().sharingFor;
     if (sharing) void sei.backseatInterrupt?.(sharing).catch(() => {});
+  }
+
+  /** 270101 (T912): tell main whether the player has a mic, for everyone on the
+   * call. Main puts one sentence into their prompt for as long as it holds. */
+  function tellNoMic(noMic: boolean, ids: string[] = get().participants): void {
+    for (const characterId of ids) void sei.voiceCallMic?.({ characterId, noMic })?.catch(() => {});
   }
 
   function noteCallActivity(): void {
@@ -2830,6 +2854,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       if (s.status === 'live' && s.participants.includes(characterId)) {
         noteCallActivity();
         callMicNote.typed();
+        // 270101 (T912): as for a spoken line: the question is answered, the
+        // quiet starts over, and what is heard next answers this.
+        connectClock.closeOpener();
+        idleAwaitingAnswer = false;
+        idleQuestionNudged = false;
+        idleQuietSince = Date.now();
+        idleQuietStreak = 0;
+        idleTargetMs = sampleIdleTarget();
+        // The captions show their half; without a mic nothing else would.
+        if (useCallMicStore.getState().typing) set({ lastHeard: text });
       }
       if (!s.participants.includes(characterId)) return;
       // The director's own sends come by here too when she is alone; those have their date.
@@ -3096,6 +3130,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // anything rings, rather than at app boot. On macOS the first call is
       // where the system prompt appears; a denial stops the dial and hands off
       // to MicAccessCard, which dials again by itself once access is on.
+      // 270101 (T912): with no input connected at all she knows before she
+      // says hello that the player will type. Only the greeting waits for the
+      // answer, and never long.
+      const noInput = Promise.race([hasAudioInput().then((has) => !has), wait(INPUT_LIST_CAP_MS).then(() => false)]);
+      let toldNoMic = false;
       const mic = await micPreflight();
       if (session !== mySession) return;
       connectClock.mark('mic_permission_ms');
@@ -3146,7 +3185,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // The reply arrives via onCompanionText while status is still 'connecting'
       // and is buffered into pendingCompanionLines, then spoken once we go live.
       speakerOriginSeq.set(characterId, { seq: directorSeq, send: false }); // date the greet's lines
-      greet(characterId);
+      void noInput.then((none) => {
+        if (session !== mySession) return;
+        if (none && !dictation) {
+          toldNoMic = true;
+          tellNoMic(true);
+        }
+        greet(characterId);
+      });
       // Main greets over the bot's port when this companion is in a game
       // (index.ts greetVoiceCall), else with a standalone turn.
       connectClock.note({
@@ -3423,13 +3469,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       };
       beginCallMic({
         dictation: () => dictation,
+        start: (deviceId) => listenLate(deviceId),
         shareActive: () => useBackseatStore.getState().sharingFor !== null,
         onFallback: onMicFallback,
         deviceId: micDeviceIdOf(callCfg?.mic_device_id),
         muted: useUiStore.getState().callMuted,
       });
-      try {
-        dictation = await createDictation({
+      const dictationOpts: Parameters<typeof createDictation>[0] = {
           language: chatLanguage,
           burstLanguage: burstLanguageFor(
             callCfg?.chat_language,
@@ -3576,6 +3622,76 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             if (policy.localModel === 'eager' && policy.localEngine === 'whisper') return;
             backseatCapture()?.playerPaused(speechEnd, closed);
           },
+      };
+
+      // 270101 (T912): the mic of a call that started without one (callMic.ts
+      // calls this). Opened first and on its own, so the speech recognition is
+      // only loaded for a mic that is really there.
+      let lateSeq = 0;
+      const listenLate = async (deviceId: string | undefined): Promise<{ fellBack: boolean }> => {
+        const mine = ++lateSeq;
+        const opened = await openMicStream(deviceId).catch((err) => {
+          throw tagCallSetupStage(err, 'mic_capture');
+        });
+        const close = (): void => opened.stream.getTracks().forEach((track) => track.stop());
+        const stale = (): boolean => session !== mySession || mine !== lateSeq;
+        if (stale()) {
+          close();
+          return { fellBack: false };
+        }
+        const cfg = await sei.getConfig().catch(() => null);
+        let late: Dictation;
+        try {
+          late = await createDictation({
+            ...dictationOpts,
+            mic: opened,
+            gateScale: micGateScale((cfg ?? callCfg)?.mic_sensitivity),
+            onMicReady: readOutput, // no ring, no connect marks: those are over
+            onMicFallback: undefined, // callMic says so itself
+            onStatus: () => {},
+          });
+        } catch (err) {
+          close();
+          if (!stale()) {
+            try {
+              sei.track('surface_error', { surface: 'voice', error_class: 'late_mic_failed', character_id: characterId, ...callSetupFailureProps(err) });
+            } catch {
+              /* analytics is never load-bearing */
+            }
+          }
+          throw err;
+        }
+        if (stale()) {
+          late.stop();
+          return { fellBack: false };
+        }
+        dictation = late;
+        late.setMuted(useUiStore.getState().callMuted);
+        // Her line may be playing right now: the bar for cutting in is up.
+        late.setHold(queue?.speaking() ?? false);
+        if (get().speaking) late.armBargeGrace();
+        tellNoMic(false);
+        return { fellBack: opened.fellBack };
+      };
+
+      let opened: Dictation | null;
+      try {
+        opened = await createDictation(dictationOpts).catch((err) => {
+          const why = session === mySession ? micMissing(err) : null;
+          if (!why) throw err;
+          // 270101 (T912): no microphone is no reason not to talk. She greets
+          // and speaks as usual, the player types (components/call/CallTyping).
+          window.clearTimeout(ringFallback);
+          callStage('mic_none');
+          callMicMissing(why);
+          tellNoMic(true);
+          try {
+            sei.track('call_without_mic', { surface: 'voice', character_id: characterId, reason: why });
+          } catch {
+            /* analytics is never load-bearing */
+          }
+          ringNow();
+          return null;
         });
       } catch (err) {
         if (session !== mySession) return;
@@ -3626,13 +3742,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
 
       if (session !== mySession) {
-        dictation.stop();
-        dictation = null;
+        opened?.stop();
         return;
       }
-      connectClock.mark('stt_ready_ms');
-      callStage('stt_ready');
-      dictation.setMuted(useUiStore.getState().callMuted);
+      if (opened) {
+        dictation = opened;
+        connectClock.mark('stt_ready_ms');
+        callStage('stt_ready');
+        dictation.setMuted(useUiStore.getState().callMuted);
+        if (toldNoMic) tellNoMic(false); // plugged in while it rang
+      }
 
       // Stay OUTGOING (ringing, no stopwatch) until the min ring has elapsed AND
       // the companion's first line is buffered and ready to play — so "connected"
@@ -3720,6 +3839,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       liveSince.set(characterId, Date.now());
       interruptStats.join(characterId);
       callMicNote.join(characterId);
+      if (useCallMicStore.getState().missing) tellNoMic(true, [characterId]);
       // A join is live the moment it lands (no ring), so open + live in one.
       void sei.voiceCallSetActive({ characterId, active: true, live: true }).catch(() => {});
       // Tell the companions already on the call that someone joined, so they know
@@ -3921,6 +4041,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // "I'm here" on the inactivity popup: real presence, so the popup drops
     // and the 10-minute clock restarts.
     confirmPresence: () => noteCallActivity(),
+
+    noteTyping: () => {
+      typingAt = Date.now();
+      if (get().status === 'live') noteCallActivity();
+    },
 
     setIntroHold: (hold) => {
       window.clearTimeout(introHoldTimer);

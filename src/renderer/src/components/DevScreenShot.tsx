@@ -28,8 +28,13 @@
  *              &remembered=102 (that display id preselected)
  *     &theme=light|dark  &lang=zh  &backdrop=1 (call: the character-art view)
  *     &nosignal=1|check  (call; &share=1 the share view; or screen=chat&game=1)
- *     &callfail=1  (chat, &game=1: a call from the game finds no microphone)
  *                    no sound comes from the mic: the line / the check (261228)
+ *     &nomic=none|busy|check  (same places) the call has no microphone: the
+ *                    line and the box to type in; check = busy, with the list
+ *                    of microphones open; &group=1 (call) a second companion
+ *                    on it; &expanded=1 (chat, &game=1) the chat is hidden
+ *                    (270101)
+ *     &callfail=1  (chat, &game=1: a call from the game could not start)
  *     &ttsfail=1     (call) the voice could not load: notice + unvoiced line
  *                    as the caption with captions off (261121)
  *     &tour=1[&audience=new]  the guide's SeiLink tour, live from its offer on
@@ -83,6 +88,7 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useCallMicStore } from '../lib/voice/callMic';
+import { writeGameLayout } from '../lib/gameLayoutPref';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
@@ -457,12 +463,37 @@ function seed(): void {
     }
     if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
   }
+  // 270101 (T912): the call goes on without a microphone.
+  const noMic = params.get('nomic');
+  if (noMic) {
+    const group = params.get('group') === '1' ? useDataStore.getState().characters.find((c) => c.id !== SUI) : undefined;
+    useVoiceStore.setState({
+      participants: group ? [SUI, group.id] : [SUI],
+      status: 'live',
+      liveAt: now - 40_000,
+      lastSpokenId: SUI,
+      lastSpoken: 'hey! there you are. what are we doing today?',
+    });
+    useCallMicStore.setState({
+      missing: noMic === 'none' ? 'not_found' : 'busy',
+      notice: true,
+      typing: true,
+      checking: noMic === 'check',
+    });
+    if (params.get('share') === '1') {
+      useBackseatStore.setState({ stream: new MediaStream(), sharingFor: SUI, sourceName: 'Stardew Valley' });
+    }
+    if (params.get('game') === '1') {
+      if (params.get('expanded') === '1') writeGameLayout({ expanded: true, split: null });
+      useMcDashboardStore.getState().setLaunch(SUI, true);
+    }
+  }
   // 261231 (T854): screen=chat&game=1&callfail=1, a call pressed over a game
-  // finds no microphone. Late, like the real one: the row clears old errors.
+  // could not start. Late, like the real one: the row clears old errors.
   if (params.get('callfail') === '1') {
     if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
     setTimeout(
-      () => useVoiceStore.setState({ status: 'error', error: t('No microphone was found. Connect one and try again.') }),
+      () => useVoiceStore.setState({ status: 'error', error: t('Voice recognition could not start. Check your connection and try again.') }),
       1_500,
     );
   }

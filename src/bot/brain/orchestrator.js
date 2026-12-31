@@ -25,6 +25,7 @@ import { createLoop } from './loop.js'
 import {
   UNIVERSAL_BASELINE,
   VOICE_CALL_PRIMER,
+  NO_MIC_NOTE,
   PERSONALITY_TOOL_DESCRIPTIONS,
   adaptNudges,
   SPEAK_REMINDER,
@@ -736,6 +737,11 @@ export function _advanceIterationCadence({ loop, hadSay }) {
   return false
 }
 
+/** The voice-call block that leads a turn while the player has a call open. */
+function voiceCallBlock(noMic) {
+  return { type: 'text', name: 'voice_call', text: `[voice call] ${VOICE_CALL_PRIMER}${noMic ? ` ${NO_MIC_NOTE}` : ''}` }
+}
+
 /**
  * Compose the seed user-turn blocks for the first iteration of every fresh
  * Loop. Order matters for caching: blocks before the cache_control marker
@@ -784,6 +790,7 @@ export async function composeSeedBlocks({
   // for a caller whose requests take the marks off again.
   tagLines = false,
   voiceCall = false,
+  noMic = false,
   // 261020: the game this session is in (adapter caps.gameName). Labels the
   // heartbeat and says that memories and the app chat span every game while
   // a different game's plans are not tasks here. Omitted = no game lines.
@@ -819,7 +826,7 @@ export async function composeSeedBlocks({
   // a call, so the cache breakpoint below it keeps hitting; toggling the call
   // costs one cache rebuild, which is the honest price of a mode flip.
   if (voiceCall) {
-    blocks.unshift({ type: 'text', name: 'voice_call', text: `[voice call] ${VOICE_CALL_PRIMER}` })
+    blocks.unshift(voiceCallBlock(noMic))
   }
   if (config?.memory?.memory_md_path) {
     try {
@@ -2369,6 +2376,8 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // then skips the cold FIRST CONTACT greeting (which would double the standalone
   // launch reply) with no race against the post-spawn {type:'voice-call'} message.
   let voiceCallActive = config?._seiVoiceCallActive === true
+  // 270101 (T912): the player of that call has no microphone and types.
+  let voiceNoMic = false
   // 260725: play/pause. True while the player has the in-app pause engaged.
   // Flipped by setGamePaused (port {type:'game-pause'} → brain.setGamePaused,
   // which ALSO holds the FSM queue so no further game events dispatch). While
@@ -4692,7 +4701,7 @@ function maybeWarnByteCap(loop, warned) {
     if (gamePaused) {
       loop.appendUserTurn([
         ...(voiceCallActive
-          ? [{ type: 'text', name: 'voice_call', text: `[voice call] ${VOICE_CALL_PRIMER}` }]
+          ? [voiceCallBlock(voiceNoMic)]
           : []),
         { type: 'text', name: 'paused', text: pausedNotice() },
         ...(playerMessageText
@@ -4727,6 +4736,7 @@ function maybeWarnByteCap(loop, warned) {
           heldTask: heldTaskOfLine,
           lineNotStarted: goalLineNotStarted,
           voiceCall: voiceCallActive,
+          noMic: voiceNoMic,
           gameName: caps.gameName,
           logger,
         })
@@ -8689,7 +8699,8 @@ function maybeWarnByteCap(loop, warned) {
      * player opens or hangs up a call. See the voiceCallActive declaration
      * for the two effects.
      */
-    setVoiceCall: (active) => {
+    setVoiceCall: (active, noMic) => {
+      voiceNoMic = active === true && noMic === true
       // Calling her while she is leaving is asking for her, and the greeting
       // of the call is no answer to anything the player said.
       // Until the player says something on it, it holds her only while it is open.

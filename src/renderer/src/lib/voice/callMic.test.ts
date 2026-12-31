@@ -116,7 +116,7 @@ async function run(ms: number, rms: number | null): Promise<void> {
   }
 }
 function call(deviceId?: string): void {
-  m.beginCallMic({ dictation: () => dictation as never, shareActive: () => false, onFallback, deviceId, muted: false });
+  m.beginCallMic({ dictation: () => dictation as never, start: async () => ({ fellBack: false }), shareActive: () => false, onFallback, deviceId, muted: false });
   m.callMicLive();
   m.callMicNote.join('x');
 }

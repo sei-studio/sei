@@ -854,6 +854,10 @@ export async function createDictation(opts: {
    *  the threshold every earlier build used). */
   micDeviceId?: string;
   gateScale?: number;
+  /** 270101 (T912): a mic that is already open, for a call that started
+   *  without one. Used instead of opening `micDeviceId`; closed here when the
+   *  rest of the setup fails. */
+  mic?: { stream: MediaStream; fellBack: boolean };
   /** The saved device was missing, so the system default is in use. Fired
    *  once, right after the mic opens. */
   onMicFallback?: () => void;
@@ -951,7 +955,7 @@ export async function createDictation(opts: {
     //     fixed thresholds can trust, which is the standard choice for
     //     energy-based VAD pipelines.
     // A saved device that is gone opens the system default instead.
-    const opened = await openMicStream(opts.micDeviceId);
+    const opened = opts.mic ?? (await openMicStream(opts.micDeviceId));
     stream = opened.stream;
     micFellBack = opened.fellBack;
   } catch (err) {

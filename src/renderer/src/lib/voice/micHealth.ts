@@ -25,7 +25,7 @@
  * within a minute that stay under the speech level, while she is silent,
  * nothing is shared and nothing has opened speech in the call.
  */
-import type { CallMicReport, MicDeviceKind, MicHintAction, MicPeak, MicProbe } from '@shared/callMic';
+import type { CallMicReport, MicDeviceKind, MicHintAction, MicMissing, MicPeak, MicProbe } from '@shared/callMic';
 
 export const NO_SIGNAL_MS = 20_000;
 /** A device change with this long without a sound opens the mic again. */
@@ -77,6 +77,9 @@ interface Slice {
   quiet: boolean;
   told: boolean;
   reopened: number;
+  missing: MicMissing | null;
+  foundLater: boolean;
+  typed: boolean;
 }
 
 export type MicHealth = ReturnType<typeof createMicHealth>;
@@ -108,6 +111,8 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
   /** A turn that carries the note is out. */
   let telling = false;
   let told = false;
+  /** 270101 (T912): the call has no mic; there is nothing to judge until one opens. */
+  let missing: MicMissing | null = null;
 
   let runMs = 0;
   let runGap = false;
@@ -155,8 +160,20 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       slices.set(id, {
         since: now, mutedBase: mutedMs(now), frames: false, nonzero: false, peak: 0, segments: 0,
         transcripts: 0, lines: 0, mutes: 0, probe: 'none', hint: false, action: 'none',
-        heardAfterHint: false, quiet: false, told: false, reopened: 0,
+        heardAfterHint: false, quiet: false, told: false, reopened: 0, missing, foundLater: false, typed: false,
       });
+    },
+    /** The call goes on without a mic. The first reason is the one reported. */
+    missing(why: MicMissing): void {
+      missing = why;
+      each((s) => (s.missing ??= why));
+    },
+    /** A mic opened after all: from here it is judged like any other. */
+    found(kind: MicDeviceKind, now: number): void {
+      missing = null;
+      device = kind;
+      restart(now);
+      each((s) => (s.foundLater = s.missing !== null));
     },
     /** One unmuted frame. True when it took the shown line down. */
     frame(f: MicFrame, share: boolean, now: number): boolean {
@@ -225,7 +242,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       const gap = now - lastTick;
       lastTick = now;
       if (gap > TICK_GAP_MS) restart(now);
-      if (!live || muted || probed || hint || deviceSpoke || heard) return false;
+      if (!live || missing || muted || probed || hint || deviceSpoke || heard) return false;
       if (now - clearAt < NO_SIGNAL_MS) return false;
       probed = true;
       return true;
@@ -265,6 +282,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
      *  they are only listening. Either way she does not bring the mic up. */
     typed(): void {
       keepQuiet = true;
+      each((s) => (s.typed = true));
     },
     /** Whether the turn about to go out may tell her. One at a time, and
      *  never again after one she spoke in; settle it with noteDone. */
@@ -308,6 +326,10 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
         quiet: s.quiet,
         told: s.told,
         reopened: s.reopened,
+        missing: s.missing !== null,
+        missing_reason: s.missing ?? 'none',
+        found_later: s.foundLater,
+        typed: s.typed,
       };
     },
   };

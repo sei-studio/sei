@@ -91,6 +91,12 @@
   opacity: 0.88;
 }
 
+/* No microphone (270101): not a choice of the player's, so not lit like a
+ * mute. The icon is faint and the pill still answers a press. */
+.pillBtnNoMic svg {
+  opacity: 0.5;
+}
+
 /* The distinct red hang-up pill, slightly wider than the toggles. */
 .pillBtnHangup {
   width: 76px;

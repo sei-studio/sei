@@ -50,6 +50,7 @@ import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
 import { noteComposerTyping } from '../lib/chatPrewarm';
+import { useCallMicStore } from '../lib/voice/callMic';
 import { startOrOpenCall } from '../lib/callLaunch';
 import { portraitSrc } from '../lib/portraitSrc';
 import { pickPalette } from '../lib/portraitPalettes';
@@ -741,6 +742,14 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   const gameFullscreen = useUiStore((s) => s.gameFullscreen);
   const setGameFullscreen = useUiStore((s) => s.setGameFullscreen);
   const chatHidden = gameOpen && (gameExpanded || gameFullscreen);
+
+  // 270101 (T912): the call with her has no microphone, so this is where the
+  // player answers. Not out of another box they are writing in.
+  const noMic = useCallMicStore((s) => s.missing !== null) && onCall;
+  useEffect(() => {
+    if (!noMic || chatHidden || document.activeElement?.matches('input, textarea')) return;
+    inputRef.current?.focus();
+  }, [noMic, chatHidden]);
   // 260725: the sizing is a user PREFERENCE, not per-view state. It used to
   // reset on unmount (and on a DM switch), so opening a profile and coming
   // back dropped a full-window game straight back to the half split. Persist
@@ -1212,6 +1221,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 setDraft(e.target.value);
                 // 261125: keep the chat upstream connection warm for the send.
                 noteComposerTyping(e.target.value);
+                if (onCall) useVoiceStore.getState().noteTyping();
                 // 261124: typing to the companion watching your screen latches
                 // the frames from when you started, so the answer is about
                 // what you were looking at, not the moment you hit Enter.

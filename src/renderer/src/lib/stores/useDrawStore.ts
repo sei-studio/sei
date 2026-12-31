@@ -22,6 +22,8 @@ import {
 } from '@shared/drawIpc';
 import { t } from '../i18n';
 import { visionGateReason } from '../visionGate';
+import { callMicNote } from '../voice/callMic';
+import { isVoiceCallActive } from '../voice/voiceBridge';
 import { useUiStore } from './useUiStore';
 import { userFacingError } from '../errors';
 
@@ -173,6 +175,7 @@ export const useDrawStore = create<DrawStoreState>((set, get) => {
     },
     sendChat: (characterId, text) => {
       void drawApi().drawChat?.(characterId, text)?.catch(() => {});
+      if (isVoiceCallActive(characterId)) callMicNote.typed();
     },
 
     saveGallery: async (characterId, pngDataUrl) => {
