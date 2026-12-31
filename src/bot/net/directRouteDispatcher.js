@@ -12,14 +12,14 @@
 // SENDING AGAIN. A request is sent to the other address, once, only when
 //   - nothing of it had been sent (no connection yet), or
 //   - it reads, or costs the player nothing (REPEATABLE_POSTS), or
-//   - it is at least CHECK_BYTES big and the check saw this address take a
-//     connection and go quiet: it most likely never arrived whole, and the
-//     server charges only for a request it has read whole (the case where
-//     this is wrong: CHECK_BYTES in directRoute.js), or
+//   - it is a paid reply (PAID_WITH_ID): both tries carry one id, by which the
+//     server answers and charges it once, even if the first try had arrived
+//     and is only slow (sei-proxy anthropic/sharedTurn.ts), or
 //   - the direct address refused it at the door (403 forbidden_origin).
-// Anything else might have been answered and charged, so it is left alone and
-// ends the way it always did. Once an answer has begun nothing is repeated.
+// Anything else might have been done already, so it is left alone and ends the
+// way it always did. Once an answer has begun nothing is repeated.
 
+import { randomUUID } from 'node:crypto'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
 // The class undici's own Dispatcher export is, without the package (see
 // proxyDispatcher.js).
@@ -36,6 +36,12 @@ const Dispatcher = /** @type {typeof import('undici').Dispatcher} */ (Dispatcher
  * out here.
  */
 const REPEATABLE_POSTS = new Set(['/stt/transcribe', '/generate/portrait/result'])
+
+/** Replies that cost playtime. The server knows a repeat of these by its id. */
+const PAID_WITH_ID = new Set(['/v1/messages', '/vision/v1/messages'])
+export const REQUEST_ID_HEADER = 'x-sei-request-id'
+/** On the second try: the server then also asks its other machine. */
+export const REPEAT_HEADER = 'x-sei-request-repeat'
 
 /** A certificate that does not fit is not a blocked line: never go around it. */
 const CERT_RE = /^(CERT_|SELF_SIGNED|DEPTH_ZERO|UNABLE_TO_|ERR_TLS_CERT)/
@@ -140,20 +146,12 @@ function isStream(body) {
   )
 }
 
-/** Declared body size, from the headers fetch computed. @param {any} opts */
-function bodySize(opts) {
-  if (typeof opts.body === 'string') return Buffer.byteLength(opts.body)
-  if (opts.body instanceof Uint8Array) return opts.body.byteLength
-  const h = opts.headers
-  const pairs = Array.isArray(h)
-    ? h.flatMap((_, i) => (i % 2 ? [] : [[h[i], h[i + 1]]]))
-    : h && typeof h === 'object'
-      ? typeof h[Symbol.iterator] === 'function' ? [...h] : Object.entries(h)
-      : []
-  for (const [k, v] of pairs) {
-    if (String(k).toLowerCase() === 'content-length') return Number(v) || 0
-  }
-  return 0
+/** @param {any} h  headers in any form undici takes @param {Record<string, string>} more */
+function withHeaders(h, more) {
+  const extra = Object.entries(more)
+  if (Array.isArray(h)) return [...h, ...extra.flat()]
+  if (h && typeof h[Symbol.iterator] === 'function') return [...h, ...extra].flat()
+  return { ...h, ...more }
 }
 
 /**
@@ -184,8 +182,13 @@ class Flight {
     this.opts = opts
     this.handler = handler
     this.body = isStream(opts.body) ? new ReplayBody(opts.body) : null
-    this.size = bodySize(opts)
     this.method = String(opts.method ?? 'GET').toUpperCase()
+    this.path = String(opts.path).split('?')[0]
+    this.id = this.method === 'POST' && PAID_WITH_ID.has(this.path) ? randomUUID() : ''
+    /** The direct address does not take this one: it stays on the normal one. */
+    this.mainOnly = false
+    /** @type {Attempt[]} earlier tries kept open until a later one is answered */
+    this.earlier = []
     this.startedAt = this.route.now()
     this.over = false
     this.announced = false
@@ -218,13 +221,16 @@ class Flight {
     const t = this.route.timing
     this.timer = later(() => this.noAnswer(a, false), t.suspectMs)
     const opts = { ...this.opts, origin: a.origin, ...(this.body ? { body: this.body.open() } : {}) }
+    if (this.id) {
+      opts.headers = withHeaders(opts.headers, { [REQUEST_ID_HEADER]: this.id, ...(this.repeats ? { [REPEAT_HEADER]: '1' } : {}) })
+    }
     return this.owner.inner.dispatch(opts, this.handlerFor(a))
   }
 
   /** @param {Attempt} a @param {boolean} hard */
   noAnswer(a, hard) {
     if (!a.live || this.over || a.answered || this.holding) return
-    if (this.tryMove()) return
+    if (this.mainOnly || this.tryMove()) return
     if (!hard) {
       const t = this.route.timing
       this.timer = later(() => this.noAnswer(a, true), t.suspectAgainMs - t.suspectMs)
@@ -242,7 +248,7 @@ class Flight {
   /** Send it again on the address in use now, if that is another one and safe. */
   tryMove() {
     const a = this.cur
-    if (this.over || a.answered || a.origin === this.route.origin || !this.mayRepeat(a)) return false
+    if (this.over || this.mainOnly || a.answered || a.origin === this.route.origin || !this.mayRepeat(a)) return false
     this.repeat()
     return true
   }
@@ -250,20 +256,26 @@ class Flight {
   /** @param {Attempt} a */
   mayRepeat(a) {
     if (this.repeats >= 2 || this.body?.failed) return false
-    if (!a.connected) return true
-    if (this.freeToRepeat()) return true
-    return this.size >= CHECK_BYTES && this.route.isStalled(a.origin)
+    return !a.connected || this.safeToRepeat()
   }
 
-  freeToRepeat() {
-    return this.method === 'GET' || this.method === 'HEAD' || REPEATABLE_POSTS.has(String(this.opts.path).split('?')[0])
+  safeToRepeat() {
+    return this.id !== '' || this.method === 'GET' || this.method === 'HEAD' || REPEATABLE_POSTS.has(this.path)
   }
 
-  repeat() {
-    this.drop(this.cur)
+  repeat(origin = this.route.origin) {
+    const a = this.cur
+    // With an id the first try stays open until the second is answered: if it
+    // did arrive, the server goes on with it and answers both. Hanging up
+    // would stop it, and the player would wait for a new reply.
+    if (this.id && a.live && a.connected) {
+      a.live = false
+      this.stopTimer()
+      this.earlier.push(a)
+    } else this.drop(a)
     this.holding = null
     this.repeats++
-    this.cur = this.newAttempt(this.route.origin)
+    this.cur = this.newAttempt(origin)
     try {
       this.send()
     } catch (err) {
@@ -278,6 +290,10 @@ class Flight {
     a.abort?.(new Error('moved to the other address'))
   }
 
+  dropEarlier() {
+    for (const a of this.earlier.splice(0)) this.drop(a)
+  }
+
   stopTimer() {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
@@ -286,6 +302,7 @@ class Flight {
   end() {
     this.over = true
     this.stopTimer()
+    this.dropEarlier()
     this.route.flights.delete(this)
     this.body?.close()
   }
@@ -325,10 +342,10 @@ class Flight {
       if (this.route.now() - a.at >= this.route.timing.quietMs) this.report(a, false)
       return this.fail(err)
     }
-    if (this.body?.failed || isCertError(err)) return this.fail(err)
+    if (this.mainOnly || this.body?.failed || isCertError(err)) return this.fail(err)
     if (this.tryMove()) return
     const checked = this.route.suspect(a.connected ? 'connection_broke' : 'connect_failed', { hard: true, startedAt: this.startedAt })
-    const couldRepeat = this.repeats < 2 && (!a.connected || this.freeToRepeat() || this.size >= CHECK_BYTES)
+    const couldRepeat = this.repeats < 2 && (!a.connected || this.safeToRepeat())
     if (!couldRepeat) return this.fail(err)
     const holding = { err }
     this.holding = holding
@@ -344,7 +361,7 @@ class Flight {
   /** For "did the next reply work" after a switch: requests a player waits
    * for, not sign-in, library or keep-warm traffic. @param {Attempt} a @param {boolean} ok */
   report(a, ok) {
-    if (/^\/(supabase|health)\b/.test(String(this.opts.path))) return
+    if (this.mainOnly || /^\/(supabase|health)\b/.test(this.path)) return
     this.route.noteResult(a.origin, { ok, ms: this.route.now() - a.at, repeated: this.repeats > 0 })
   }
 
@@ -367,6 +384,7 @@ class Flight {
     a.lastDataAt = this.route.now()
     this.status = status
     this.stopTimer()
+    this.dropEarlier()
     this.body?.release()
     this.watchAnswer(a)
     const [s, raw, resume, text] = args
@@ -388,16 +406,20 @@ class Flight {
     return more
   }
 
-  /** @param {Attempt} a */
-  isDoorClosed(a) {
+  /** Whether a held 403 is the shut door: of the whole direct address, or only
+   * of this path (`scope: 'path'`, the rest of it is open).
+   * @param {Attempt} a @returns {'' | 'all' | 'path'} */
+  closedDoor(a) {
     const h = /** @type {NonNullable<Attempt['held']>} */ (a.held)
     try {
       const raw = Buffer.concat(h.chunks)
       const enc = rawHeader(h.args[1], 'content-encoding')
       const text = (enc === 'br' ? brotliDecompressSync(raw) : enc === 'gzip' ? gunzipSync(raw) : raw).toString('utf8')
-      return JSON.parse(text)?.error === 'forbidden_origin'
+      const body = JSON.parse(text)
+      if (body?.error !== 'forbidden_origin') return ''
+      return body.scope === 'path' ? 'path' : 'all'
     } catch {
-      return false
+      return ''
     }
   }
 
@@ -452,10 +474,12 @@ class Flight {
       onComplete: (/** @type {any} */ trailers) => {
         if (!a.live) return
         if (a.held) {
-          if (this.isDoorClosed(a)) {
+          const closed = this.closedDoor(a)
+          if (closed) {
             a.live = false
-            this.route.directClosed()
-            this.repeat()
+            if (closed === 'all') this.route.directClosed()
+            else this.mainOnly = true
+            this.repeat(closed === 'all' ? undefined : this.route.main)
             return
           }
           this.unhold(a)

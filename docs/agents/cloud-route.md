@@ -27,13 +27,21 @@ changes: no extra request, no extra wait.
 - Slow is not broken. A request that is late only starts a check; only the
   check moves the route. An HTTP status never does.
 - A request is sent again only when nothing of it was sent, when it reads or
-  is free (`REPEATABLE_POSTS`), or when it is bigger than the check and the
-  check saw the address stall. Never after an answer began. A new POST that
-  costs playtime must not go into `REPEATABLE_POSTS`.
-- Known gap: the check uses its own connection. If the line stalls only some
-  connections, a big request that did arrive and is just slow is sent again
-  and charged twice (a test pins this). Closing it needs a request id the
-  server recognises.
+  is free (`REPEATABLE_POSTS`), or when it is a paid reply (`PAID_WITH_ID`).
+  Never after an answer began. Any other POST is left alone: the server cannot
+  tell a second one from a new one.
+- Paid replies carry `x-sei-request-id`, the same on both tries, and
+  `x-sei-request-repeat: 1` on the second. The server runs and charges them
+  once and gives the second try the first one's answer (sei-proxy
+  `src/anthropic/sharedTurn.ts`). The first try stays open until the second is
+  answered, so the server does not stop it. A new paid route needs this on
+  both sides before it goes into `PAID_WITH_ID`; a caller that retries by
+  itself (the Anthropic SDK does) makes a new request with a new id.
+- The direct address takes only the routes the server lists
+  (`src/security/directRoute.ts` there). A route that is missing answers 403
+  with `scope: 'path'`; that request then goes to the normal address and the
+  rest stays. Add every new cloud route there, or players on the direct
+  address cannot use it.
 - The login token goes to the two hosts in `directRoute.js` and nowhere else.
   With `SEI_PROXY_URL` set the whole thing is off.
 - Install it after the system proxy: it sits in front, so the system proxy is

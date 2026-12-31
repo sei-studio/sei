@@ -26,19 +26,8 @@ export const DIRECT_ORIGIN = 'https://sei-proxy.fly.dev'
 export const CHECK_PATH = '/route-check'
 export const OPEN_HEADER = 'x-sei-route'
 
-/**
- * Bytes the check uploads. Above every size reported for the cut (34 KB at
- * most), so it cannot slip through under it.
- *
- * It is also the size from which a request without an answer may be sent
- * again after a stalled check: Cloudflare hands a request to our server only
- * once the whole body is in, and the server reads the whole body before it
- * reserves any playtime. If 40 KB cannot get through, a body of at least that
- * size most likely did not either, so it was not charged. Likely, not certain:
- * the check runs on a connection of its own. On a line that stalls only some
- * connections, a request that did arrive and is merely slow can be sent and
- * charged a second time. Only an id the server recognises would rule it out.
- */
+/** Bytes the check uploads. Above every size reported for the cut (34 KB at
+ * most), so it cannot slip through under it. */
 export const CHECK_BYTES = 40 * 1024
 
 export const ROUTE_TIMING = Object.freeze({
@@ -80,9 +69,8 @@ export const ROUTE_TIMING = Object.freeze({
 
 /**
  * @typedef {'main' | 'direct'} Route
- * @typedef {{ route: Route, since: number, until: number, stalled?: boolean }} RouteState
- *   `since` / `until`: epoch ms. `until` is 0 on main. `stalled`: the check
- *   saw the other route take a connection and then not let 40 KB through.
+ * @typedef {{ route: Route, since: number, until: number }} RouteState
+ *   `since` / `until`: epoch ms. `until` is 0 on main.
  * @typedef {'early' | 'no_answer' | 'answer_quiet' | 'connect_failed' | 'connection_broke' | 'answer_stopped' | 'expired'} Reason
  * @typedef {{ ok: boolean, kind: 'open' | 'answer' | 'closed' | 'connect' | 'stalled' | 'broke', ms: number }} ProbeResult
  * @typedef {'fine' | 'switched' | 'other_closed' | 'other_dead'} Verdict
@@ -119,12 +107,11 @@ const ON_MAIN = Object.freeze({ route: 'main', since: 0, until: 0 })
 export function readRouteState(raw, now, rememberMs = ROUTE_TIMING.rememberMs) {
   const s = /** @type {Partial<RouteState> | null} */ (raw && typeof raw === 'object' ? raw : null)
   if (!s) return null
-  const stalled = s.stalled === true ? { stalled: true } : {}
-  if (s.route === 'main') return { ...ON_MAIN, since: Number(s.since) || 0, ...stalled }
+  if (s.route === 'main') return { ...ON_MAIN, since: Number(s.since) || 0 }
   if (s.route !== 'direct') return null
   const until = Number(s.until)
   if (!Number.isFinite(until) || until <= now - STALE_MS || until > now + rememberMs) return null
-  return { route: 'direct', since: Number(s.since) || now, until, ...stalled }
+  return { route: 'direct', since: Number(s.since) || now, until }
 }
 
 const sleep = (/** @type {number} */ ms) => new Promise((r) => /** @type {any} */ (setTimeout(r, Math.max(0, ms))).unref?.())
@@ -176,14 +163,6 @@ export class DirectRoute {
     if (this.state.route === 'direct' && this.now() >= this.state.until) void this.suspect('expired')
     else if (this.early && this.checks === 0 && this.state.route === 'main') void this.suspect('early')
     return this.origin
-  }
-
-  /** The check saw this address take a connection and then go quiet, so a big
-   * request that is still waiting there most likely never arrived
-   * (CHECK_BYTES).
-   * @param {string} origin */
-  isStalled(origin) {
-    return this.state.stalled === true && origin !== this.origin
   }
 
   /**
@@ -275,7 +254,7 @@ export class DirectRoute {
       check_ms: Math.round(this.now() - t0),
     })
     if (verdict !== 'fine') this.log(`[route] ${from} ${c.kind}, ${to} ${o?.kind ?? 'not asked'} (${reason}): ${verdict}`)
-    if (verdict === 'switched') this.moveTo(to, reason, { stalled: c.kind === 'stalled' || c.kind === 'broke', lostMs: this.now() - startedAt })
+    if (verdict === 'switched') this.moveTo(to, reason, { lostMs: this.now() - startedAt })
     // Time is up and the normal address is still broken: keep the direct one.
     else if (reason === 'expired' && verdict === 'fine') this.keepDirect()
   }
@@ -289,7 +268,7 @@ export class DirectRoute {
   /**
    * @param {Route} route
    * @param {string} reason
-   * @param {{ stalled?: boolean, lostMs?: number }} [o]
+   * @param {{ lostMs?: number }} [o]
    */
   moveTo(route, reason, o = {}) {
     const now = this.now()
@@ -297,7 +276,6 @@ export class DirectRoute {
       route,
       since: now,
       until: route === 'direct' ? now + this.timing.rememberMs : 0,
-      ...(o.stalled ? { stalled: true } : {}),
     }
     this.strikeTimes = []
     this.awaitingResult = { route }

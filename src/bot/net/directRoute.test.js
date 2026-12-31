@@ -4,7 +4,8 @@
  * server, as in production, and a relay can be broken the way a player's line
  * is: refuse, never answer, or go quiet after 16 KB of a connection (both
  * directions added up). `charged` counts what the real server would bill: a
- * request it has read whole.
+ * request it has read whole, and one with an id it has seen (x-sei-request-id)
+ * only once, the second getting the first one's answer.
  */
 import http from 'node:http'
 import net from 'node:net'
@@ -27,19 +28,25 @@ const SMALL = JSON.stringify({ prompt: 'hi' })
 const wait = (ms) => new Promise((r) => setTimeout(r, ms))
 const listen = (s) => new Promise((r) => s.listen(0, '127.0.0.1', () => r(s.address().port)))
 
-let backend, relays, seen, charged, door, status, slowMs
+let backend, relays, seen, charged, answers, door, status, slowMs
 
 async function startBackend() {
   seen = []
   charged = []
+  answers = new Map()
   door = 'open'
   status = 200
   slowMs = 0
   backend = http.createServer((req, res) => {
     const way = req.headers.host === `127.0.0.1:${relays.direct.port}` ? 'direct' : 'main'
-    const entry = { way, path: req.url, auth: req.headers.authorization, whole: false }
+    const entry = {
+      way, path: req.url, auth: req.headers.authorization, whole: false,
+      id: req.headers['x-sei-request-id'], repeat: req.headers['x-sei-request-repeat'],
+      length: req.headers['content-length'], left: false,
+    }
+    res.on('close', () => (entry.left = !res.writableFinished))
     seen.push(entry)
-    const locked = way === 'direct' && door !== 'open' && req.url !== '/health'
+    const locked = way === 'direct' && (door === 'locked' || door === 'missing') && req.url !== '/health'
     if (locked) {
       const missing = door === 'missing' && req.url === '/route-check'
       res.writeHead(missing ? 404 : 403, { 'content-type': 'application/json', ...(missing ? {} : { 'content-encoding': 'gzip' }) })
@@ -53,8 +60,15 @@ async function startBackend() {
         res.writeHead(200, { 'x-sei-route': 'open' })
         return res.end(Buffer.alloc(32 * 1024, 'b'))
       }
+      if (door === 'draw shut' && way === 'direct' && req.url === '/draw') {
+        res.writeHead(403, { 'content-type': 'application/json' })
+        return res.end('{"error":"forbidden_origin","scope":"path"}')
+      }
+      if (entry.id && answers.has(entry.id)) return res.end(await answers.get(entry.id))
       charged.push({ way, path: req.url, bytes: n })
-      if (slowMs) await wait(slowMs)
+      const answer = wait(slowMs).then(() => `answer via ${way}`)
+      if (entry.id) answers.set(entry.id, answer)
+      if (slowMs) await answer
       if (status !== 200) {
         res.writeHead(status, { 'content-type': 'application/json' })
         return res.end(JSON.stringify({ error: status === 403 ? 'not_yours' : `s${status}` }))
@@ -214,10 +228,21 @@ describe('the normal address is broken', () => {
     expect(seen.filter((s) => s.path === '/route-check').every((s) => s.auth === undefined)).toBe(true)
   })
 
-  it('no answer ever, small paid request on an open connection: not sent twice', async () => {
+  it('no answer ever, a small paid reply: sent again under the same id', async () => {
     relays.main.mode = 'silent'
     const p = await app()
-    const r = await p.post('/v1/messages', SMALL, { signal: AbortSignal.timeout(900) }).catch((e) => e)
+    expect(await (await p.post('/vision/v1/messages', SMALL)).text()).toBe('answer via direct')
+    expect(charged).toHaveLength(1)
+    expect(seen.find((s) => s.path === '/vision/v1/messages')).toMatchObject({ way: 'direct', repeat: '1' })
+    // The first try is let go of once the second is answered.
+    await wait(50)
+    expect([...relays.main.sockets].every((x) => x.destroyed)).toBe(true)
+  })
+
+  it.each([SMALL, BIG])('no answer ever, a request that does something and has no id: not sent twice', async (body) => {
+    relays.main.mode = 'silent'
+    const p = await app()
+    const r = await p.post('/billing/change-plan', body, { signal: AbortSignal.timeout(900) }).catch((e) => e)
     expect(r.name).toBe('TimeoutError')
     expect(p.route.state.route).toBe('direct')
     expect(charged).toEqual([])
@@ -268,20 +293,36 @@ describe('the normal address is broken', () => {
     expect(p.events.find((e) => e.name === 'cloud_route_switched').reason).toBe('answer_stopped')
   })
 
-  // Not wanted, but how it is: see CHECK_BYTES. If the server learns to
-  // recognise a repeated request, this becomes one charge.
-  it('KNOWN GAP: only new connections stall, the slow request had arrived: a big one is charged twice, a small one not', async () => {
+  it.each([['big', BIG], ['small', SMALL]])('only new connections stall, the slow request had arrived: %s, both tries carry one id, charged once', async (_n, body) => {
     slowMs = 1_000
-    for (const [body, ways] of [[BIG, ['main', 'direct']], [SMALL, ['main']]]) {
-      relays.main.mode = 'ok'
-      charged = []
-      const p = await app()
-      const done = p.post('/v1/messages', body)
-      while (!charged.length) await wait(5)
-      relays.main.mode = { cut: 16_384 }
-      expect(await (await done).text()).toBe(`answer via ${ways.at(-1)}`)
-      expect(charged.map((c) => c.way)).toEqual(ways)
-    }
+    const p = await app()
+    const done = p.post('/v1/messages', body)
+    while (!charged.length) await wait(5)
+    relays.main.mode = { cut: 16_384 }
+    while (seen.filter((s) => s.path === '/v1/messages').length < 2) await wait(5)
+    const [first, second] = seen.filter((s) => s.path === '/v1/messages')
+    // Not hung up on: the server goes on with it, and the second gets its answer.
+    expect(first.left).toBe(false)
+    expect(await (await done).text()).toBe('answer via main')
+    expect([first.way, second.way]).toEqual(['main', 'direct'])
+    expect(first.id).toMatch(/^[0-9a-f-]{36}$/)
+    expect(second.id).toBe(first.id)
+    expect([first.repeat, second.repeat]).toEqual([undefined, '1'])
+    expect(charged).toEqual([{ way: 'main', path: '/v1/messages', bytes: body.length }])
+  })
+
+  it('every paid reply has an id of its own; nothing else has one; the size is always said', async () => {
+    const p = await app()
+    for (const path of ['/v1/messages', '/v1/messages', '/vision/v1/messages', '/feedback', '/stt/transcribe']) await (await p.post(path, BIG)).text()
+    const form = new FormData()
+    form.append('file', new Blob([new Uint8Array(60_000)]), 'a.wav')
+    await (await p.fetch('/stt/transcribe', { method: 'POST', body: form })).text()
+    await (await p.fetch('/v1/messages')).text()
+    expect(new Set(seen.slice(0, 3).map((s) => s.id)).size).toBe(3)
+    expect(seen.slice(0, 3).every((s) => s.id && s.repeat === undefined)).toBe(true)
+    expect(seen.slice(3).map((s) => s.id)).toEqual([undefined, undefined, undefined, undefined])
+    // The direct address refuses an upload that does not say its size.
+    expect(seen.slice(0, 6).every((s) => Number(s.length) > 0)).toBe(true)
   })
 
   it('early: the first request already starts the check', async () => {
@@ -339,6 +380,16 @@ describe('no second way', () => {
     expect(p.route.state.route).toBe('main')
     expect(charged).toHaveLength(1)
     expect(p.events.find((e) => e.name === 'cloud_route_switched')).toMatchObject({ route: 'main', reason: 'direct_closed' })
+  })
+
+  it('one path is shut on the direct address: that request goes to the normal one, the rest stays', async () => {
+    const p = await app({ route: { state: { route: 'direct', since: Date.now(), until: Date.now() + 60_000 } } })
+    door = 'draw shut'
+    expect(await (await p.post('/draw', SMALL)).text()).toBe('answer via main')
+    expect(await (await p.post('/v1/messages', SMALL)).text()).toBe('answer via direct')
+    expect(p.route.state.route).toBe('direct')
+    expect(p.events.filter((e) => e.name === 'cloud_route_switched')).toEqual([])
+    expect(charged.map((c) => c.way)).toEqual(['main', 'direct'])
   })
 
   it('an ordinary 403 on the direct address is passed on', async () => {
