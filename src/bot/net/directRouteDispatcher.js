@@ -1,0 +1,605 @@
+// Applies the route directRoute.js decides to every request Node's fetch sends
+// to api.sei.gg (261231, T906), and tells it when one looks stuck.
+//
+// It is undici's global dispatcher, in front of whatever was there (the
+// system-proxy dispatcher in main, Node's own Agent in most bots), so every
+// caller is covered without a change: chat, voice, portraits, skins, billing,
+// and the SDKs. It swaps the ORIGIN of a request to the one address for the
+// other, and only that one address: a request to any other host, and
+// Cloudflare's own /cdn-cgi/ pages, pass through untouched. The system proxy
+// is then looked up for the address actually used.
+//
+// SENDING AGAIN. A request is sent to the other address, once, only when
+//   - nothing of it had been sent (no connection yet), or
+//   - it reads, or costs the player nothing (REPEATABLE_POSTS), or
+//   - it is at least CHECK_BYTES big and the check saw this address take a
+//     connection and go quiet: it cannot have arrived whole, and the server
+//     charges only for a request it has read whole, or
+//   - the direct address refused it at the door (403 forbidden_origin).
+// Anything else might have been answered and charged, so it is left alone and
+// ends the way it always did. Once an answer has begun nothing is repeated.
+
+import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+// The class undici's own Dispatcher export is, without the package (see
+// proxyDispatcher.js).
+import DispatcherBase from 'undici/lib/dispatcher/dispatcher.js'
+import { CHECK_BYTES, CHECK_PATH, DIRECT_ORIGIN, DirectRoute, MAIN_ORIGIN, OPEN_HEADER } from './directRoute.js'
+import { currentDispatcher, freshLike, setGlobalDispatcher } from './systemProxy.js'
+
+const Dispatcher = /** @type {typeof import('undici').Dispatcher} */ (DispatcherBase)
+
+/**
+ * POSTs that cost the player nothing and change nothing, so a second one is
+ * harmless: speech to text (not metered by the server) and polling a portrait
+ * that is being made. If the server ever meters speech to text again, take it
+ * out here.
+ */
+const REPEATABLE_POSTS = new Set(['/stt/transcribe', '/generate/portrait/result'])
+
+/** A certificate that does not fit is not a blocked line: never go around it. */
+const CERT_RE = /^(CERT_|SELF_SIGNED|DEPTH_ZERO|UNABLE_TO_|ERR_TLS_CERT)/
+
+/** @param {unknown} err */
+function isCertError(err) {
+  let e = /** @type {any} */ (err)
+  for (let i = 0; i < 4 && e && typeof e === 'object'; i++, e = e.cause) {
+    if (typeof e.code === 'string' && CERT_RE.test(e.code)) return true
+  }
+  return false
+}
+
+const later = (/** @type {() => void} */ fn, /** @type {number} */ ms) => {
+  const t = setTimeout(fn, Math.max(0, ms))
+  t.unref?.()
+  return t
+}
+
+/** @param {any[] | undefined} raw @param {string} name */
+function rawHeader(raw, name) {
+  for (let i = 0; raw && i + 1 < raw.length; i += 2) {
+    if (String(raw[i]).toLowerCase() === name) return String(raw[i + 1])
+  }
+  return ''
+}
+
+/** A request body that can be read a second time from the start. */
+class ReplayBody {
+  /** @param {AsyncIterable<any> | Iterable<any>} source */
+  constructor(source) {
+    const s = /** @type {any} */ (source)
+    this.it = s[Symbol.asyncIterator] ? s[Symbol.asyncIterator]() : s[Symbol.iterator]()
+    /** @type {any[]} */
+    this.chunks = []
+    /** Index of chunks[0] in the whole body (grows once `released`). */
+    this.base = 0
+    this.released = false
+    this.done = false
+    /** @type {{ err: unknown } | null} */
+    this.failed = null
+    /** @type {Promise<void> | null} */
+    this.pulling = null
+  }
+
+  pull() {
+    this.pulling ??= Promise.resolve(this.it.next())
+      .then(
+        (r) => {
+          if (r.done) this.done = true
+          else this.chunks.push(r.value)
+        },
+        (err) => {
+          this.failed = { err }
+        },
+      )
+      .finally(() => {
+        this.pulling = null
+      })
+    return this.pulling
+  }
+
+  async *open() {
+    for (let i = 0; ; ) {
+      if (i - this.base < this.chunks.length) {
+        const chunk = this.chunks[i - this.base]
+        i++
+        if (this.released) {
+          this.chunks.splice(0, i - this.base)
+          this.base = i
+        }
+        yield chunk
+      } else if (this.failed) throw this.failed.err
+      else if (this.done) return
+      else await this.pull()
+    }
+  }
+
+  /** No second reading any more: stop keeping what was read. */
+  release() {
+    this.released = true
+  }
+
+  close() {
+    this.release()
+    this.chunks = []
+    if (!this.done && !this.failed) {
+      try {
+        void Promise.resolve(this.it.return?.()).catch(() => {})
+      } catch {
+        /* the source's problem */
+      }
+    }
+  }
+}
+
+/** @param {any} body */
+function isStream(body) {
+  return (
+    body !== null && typeof body === 'object' && !(body instanceof Uint8Array) &&
+    (typeof body[Symbol.asyncIterator] === 'function' || typeof body[Symbol.iterator] === 'function')
+  )
+}
+
+/** Declared body size, from the headers fetch computed. @param {any} opts */
+function bodySize(opts) {
+  if (typeof opts.body === 'string') return Buffer.byteLength(opts.body)
+  if (opts.body instanceof Uint8Array) return opts.body.byteLength
+  const h = opts.headers
+  const pairs = Array.isArray(h)
+    ? h.flatMap((_, i) => (i % 2 ? [] : [[h[i], h[i + 1]]]))
+    : h && typeof h === 'object'
+      ? typeof h[Symbol.iterator] === 'function' ? [...h] : Object.entries(h)
+      : []
+  for (const [k, v] of pairs) {
+    if (String(k).toLowerCase() === 'content-length') return Number(v) || 0
+  }
+  return 0
+}
+
+/**
+ * One try of a request on one address.
+ * @typedef {object} Attempt
+ * @property {string} origin
+ * @property {number} at
+ * @property {boolean} live
+ * @property {boolean} connected  undici is writing it (before that nothing was sent)
+ * @property {((reason?: any) => void) | null} abort
+ * @property {boolean} answered
+ * @property {boolean} paused     the caller is not reading right now
+ * @property {number} lastDataAt
+ * @property {boolean} quiet      a gap was reported and nothing came since
+ * @property {{ args: any[], chunks: Buffer[], size: number } | null} held  a 403 that may be the closed door
+ */
+
+/** One request of a caller, over at most a few attempts. */
+class Flight {
+  /**
+   * @param {DirectRouteDispatcher} owner
+   * @param {any} opts
+   * @param {any} handler
+   */
+  constructor(owner, opts, handler) {
+    this.owner = owner
+    this.route = owner.route
+    this.opts = opts
+    this.handler = handler
+    this.body = isStream(opts.body) ? new ReplayBody(opts.body) : null
+    this.size = bodySize(opts)
+    this.method = String(opts.method ?? 'GET').toUpperCase()
+    this.startedAt = this.route.now()
+    this.over = false
+    this.announced = false
+    this.repeats = 0
+    this.aborted = false
+    this.status = 0
+    /** @type {{ err: any } | null} */
+    this.holding = null
+    /** @type {ReturnType<typeof setTimeout> | null} */
+    this.timer = null
+    /** @type {Attempt} */
+    this.cur = this.newAttempt(this.route.pick())
+  }
+
+  /** @param {string} origin @returns {Attempt} */
+  newAttempt(origin) {
+    return {
+      origin, at: this.route.now(), live: true, connected: false, abort: null,
+      answered: false, paused: false, lastDataAt: 0, quiet: false, held: null,
+    }
+  }
+
+  start() {
+    this.route.flights.add(this)
+    return this.send()
+  }
+
+  send() {
+    const a = this.cur
+    const t = this.route.timing
+    this.timer = later(() => this.noAnswer(a, false), t.suspectMs)
+    const opts = { ...this.opts, origin: a.origin, ...(this.body ? { body: this.body.open() } : {}) }
+    return this.owner.inner.dispatch(opts, this.handlerFor(a))
+  }
+
+  /** @param {Attempt} a @param {boolean} hard */
+  noAnswer(a, hard) {
+    if (!a.live || this.over || a.answered || this.holding) return
+    if (this.tryMove()) return
+    if (!hard) {
+      const t = this.route.timing
+      this.timer = later(() => this.noAnswer(a, true), t.suspectAgainMs - t.suspectMs)
+    }
+    void this.route.suspect('no_answer', { hard, startedAt: this.startedAt })
+  }
+
+  /** The route changed (a check of ours, of another request, of another process). */
+  onSwitch() {
+    const a = this.cur
+    if (this.over || a.answered || this.holding) return
+    if (!a.connected || this.route.now() - a.at >= this.route.timing.suspectMs) this.tryMove()
+  }
+
+  /** Send it again on the address in use now, if that is another one and safe. */
+  tryMove() {
+    const a = this.cur
+    if (this.over || a.answered || a.origin === this.route.origin || !this.mayRepeat(a)) return false
+    this.repeat()
+    return true
+  }
+
+  /** @param {Attempt} a */
+  mayRepeat(a) {
+    if (this.repeats >= 2 || this.body?.failed) return false
+    if (!a.connected) return true
+    if (this.freeToRepeat()) return true
+    return this.size >= CHECK_BYTES && this.route.isStalled(a.origin)
+  }
+
+  freeToRepeat() {
+    return this.method === 'GET' || this.method === 'HEAD' || REPEATABLE_POSTS.has(String(this.opts.path).split('?')[0])
+  }
+
+  repeat() {
+    this.drop(this.cur)
+    this.holding = null
+    this.repeats++
+    this.cur = this.newAttempt(this.route.origin)
+    try {
+      this.send()
+    } catch (err) {
+      this.fail(err)
+    }
+  }
+
+  /** @param {Attempt} a */
+  drop(a) {
+    a.live = false
+    this.stopTimer()
+    a.abort?.(new Error('moved to the other address'))
+  }
+
+  stopTimer() {
+    if (this.timer) clearTimeout(this.timer)
+    this.timer = null
+  }
+
+  end() {
+    this.over = true
+    this.stopTimer()
+    this.route.flights.delete(this)
+    this.body?.close()
+  }
+
+  /** @param {any} err */
+  fail(err) {
+    if (this.over) return
+    this.end()
+    this.cur.live = false
+    this.handler.onError?.(err)
+  }
+
+  /** The caller gave up (interrupt, its own time limit). @param {any} [reason] */
+  abortByCaller(reason) {
+    if (this.over) return
+    const a = this.cur
+    if (this.holding || !a.abort) {
+      const err = reason ?? Object.assign(new Error('Request aborted'), { name: 'AbortError', code: 'UND_ERR_ABORTED' })
+      this.drop(a)
+      this.fail(err)
+      return
+    }
+    this.aborted = true
+    a.abort(reason)
+  }
+
+  /**
+   * A connection error before any answer. Held back while the check runs only
+   * when the request could go to the other address afterwards.
+   * @param {Attempt} a
+   * @param {any} err
+   */
+  broke(a, err) {
+    this.stopTimer()
+    if (this.aborted) {
+      // Waited long and gave up: no answer here either.
+      if (this.route.now() - a.at >= this.route.timing.quietMs) this.report(a, false)
+      return this.fail(err)
+    }
+    if (this.body?.failed || isCertError(err)) return this.fail(err)
+    if (this.tryMove()) return
+    const checked = this.route.suspect(a.connected ? 'connection_broke' : 'connect_failed', { hard: true, startedAt: this.startedAt })
+    const couldRepeat = this.repeats < 2 && (!a.connected || this.freeToRepeat() || this.size >= CHECK_BYTES)
+    if (!couldRepeat) return this.fail(err)
+    const holding = { err }
+    this.holding = holding
+    const settle = () => {
+      if (this.over || this.holding !== holding) return
+      this.holding = null
+      if (!this.tryMove()) this.fail(err)
+    }
+    this.timer = later(settle, this.route.timing.holdMs)
+    void checked.then(settle)
+  }
+
+  /** For "did the next reply work" after a switch: requests a player waits
+   * for, not sign-in, library or keep-warm traffic. @param {Attempt} a @param {boolean} ok */
+  report(a, ok) {
+    if (/^\/(supabase|health)\b/.test(String(this.opts.path))) return
+    this.route.noteResult(a.origin, { ok, ms: this.route.now() - a.at, repeated: this.repeats > 0 })
+  }
+
+  /** @param {Attempt} a */
+  watchAnswer(a) {
+    this.timer = later(() => {
+      if (!a.live || this.over) return
+      const gap = this.route.now() - a.lastDataAt
+      if (!a.paused && !a.quiet && gap >= this.route.timing.suspectMs) {
+        a.quiet = true
+        void this.route.suspect('answer_quiet', { startedAt: a.lastDataAt })
+      }
+      this.watchAnswer(a)
+    }, a.quiet || a.paused ? this.route.timing.suspectMs : this.route.timing.suspectMs - (this.route.now() - a.lastDataAt))
+  }
+
+  /** @param {Attempt} a @param {number} status @param {any[]} args */
+  answer(a, status, args) {
+    a.answered = true
+    a.lastDataAt = this.route.now()
+    this.status = status
+    this.stopTimer()
+    this.body?.release()
+    this.watchAnswer(a)
+    const [s, raw, resume, text] = args
+    const go = () => {
+      a.paused = false
+      a.lastDataAt = this.route.now()
+      resume()
+    }
+    return this.handler.onHeaders(s, raw, go, text)
+  }
+
+  /** Hand a held 403 on after all. @param {Attempt} a */
+  unhold(a) {
+    const h = a.held
+    if (!h) return true
+    a.held = null
+    let more = this.answer(a, 403, h.args)
+    for (const c of h.chunks) more = this.handler.onData(c)
+    return more
+  }
+
+  /** @param {Attempt} a */
+  isDoorClosed(a) {
+    const h = /** @type {NonNullable<Attempt['held']>} */ (a.held)
+    try {
+      const raw = Buffer.concat(h.chunks)
+      const enc = rawHeader(h.args[1], 'content-encoding')
+      const text = (enc === 'br' ? brotliDecompressSync(raw) : enc === 'gzip' ? gunzipSync(raw) : raw).toString('utf8')
+      return JSON.parse(text)?.error === 'forbidden_origin'
+    } catch {
+      return false
+    }
+  }
+
+  /** @param {Attempt} a */
+  handlerFor(a) {
+    const h = this.handler
+    return {
+      onConnect: (/** @type {any} */ abort, /** @type {any} */ context) => {
+        if (!a.live) return abort(new Error('moved to the other address'))
+        a.abort = abort
+        a.connected = true
+        // The caller hears of a connection once, and gets an abort that
+        // always reaches the attempt in use. If it already gave up it aborts
+        // here, before a byte is written.
+        if (!this.announced) {
+          this.announced = true
+          h.onConnect?.((/** @type {any} */ reason) => this.abortByCaller(reason), context)
+        }
+      },
+      onResponseStarted: () => {
+        if (a.live) h.onResponseStarted?.()
+      },
+      onBodySent: (/** @type {any} */ chunk) => {
+        if (a.live) h.onBodySent?.(chunk)
+      },
+      onRequestSent: () => {
+        if (a.live) h.onRequestSent?.()
+      },
+      onHeaders: (/** @type {number} */ status, /** @type {any} */ raw, /** @type {any} */ resume, /** @type {any} */ text) => {
+        if (!a.live) return false
+        if (status < 200) return h.onHeaders(status, raw, resume, text)
+        if (status === 403 && a.origin === this.route.direct && this.repeats < 2) {
+          this.stopTimer()
+          a.held = { args: [status, raw, resume, text], chunks: [], size: 0 }
+          return true
+        }
+        return this.answer(a, status, [status, raw, resume, text])
+      },
+      onData: (/** @type {Buffer} */ chunk) => {
+        if (!a.live) return false
+        if (a.held) {
+          a.held.chunks.push(Buffer.from(chunk))
+          a.held.size += chunk.length
+          return a.held.size > 1024 ? this.unhold(a) : true
+        }
+        a.lastDataAt = this.route.now()
+        a.quiet = false
+        const more = h.onData(chunk)
+        a.paused = more === false
+        return more
+      },
+      onComplete: (/** @type {any} */ trailers) => {
+        if (!a.live) return
+        if (a.held) {
+          if (this.isDoorClosed(a)) {
+            a.live = false
+            this.route.directClosed()
+            this.repeat()
+            return
+          }
+          this.unhold(a)
+        }
+        a.live = false
+        this.end()
+        this.report(a, this.status < 500)
+        h.onComplete(trailers)
+      },
+      onError: (/** @type {any} */ err) => {
+        if (!a.live) return
+        if (!a.answered && !a.held) return this.broke(a, err)
+        a.live = false
+        // An answer that began and stopped: gave up on by the caller after a
+        // long silence, or cut. Not a caller that simply no longer wants it.
+        const gap = this.route.now() - a.lastDataAt
+        if (a.answered && !a.paused && (this.aborted ? gap >= this.route.timing.quietMs : true)) this.route.strike(a.origin)
+        if (!this.aborted) this.report(a, false)
+        this.fail(err)
+      },
+    }
+  }
+}
+
+export class DirectRouteDispatcher extends Dispatcher {
+  /**
+   * @param {DirectRoute} route
+   * @param {any} inner  the dispatcher that sends the requests
+   */
+  constructor(route, inner) {
+    super()
+    this.route = route
+    this.inner = inner
+  }
+
+  /** The same routing with no pooled connections (systemProxy.js
+   * freshDispatcher). @param {(d: any) => any} like */
+  fresh(like) {
+    return new DirectRouteDispatcher(this.route, like(this.inner) ?? this.inner)
+  }
+
+  /** @param {any} opts @param {any} handler */
+  dispatch(opts, handler) {
+    const { route } = this
+    const origin = opts?.origin instanceof URL ? opts.origin.origin : opts?.origin
+    if (origin !== route.main || String(opts.path).startsWith('/cdn-cgi/')) return this.inner.dispatch(opts, handler)
+    // A handler API this file does not know, or an upgrade: only the address.
+    if (opts.upgrade || typeof handler?.onHeaders !== 'function' || typeof handler.onRequestStart === 'function') {
+      return this.inner.dispatch({ ...opts, origin: route.pick() }, handler)
+    }
+    return new Flight(this, opts, handler).start()
+  }
+
+  async close() {
+    await this.inner.close?.()
+  }
+
+  /** @param {any} [err] */
+  async destroy(err) {
+    await this.inner.destroy?.(err ?? null)
+  }
+}
+
+/**
+ * The upload both addresses are checked with. On a connection of its own (the
+ * cut counts per connection), without a login or anything about the player.
+ * @param {string} direct  the direct origin, which has to say it is open
+ * @param {() => any} freshInner
+ * @returns {import('./directRoute.js').RouteOptions['probe']}
+ */
+export function makeProbe(direct, freshInner) {
+  return (origin, onConnected) => {
+    const t0 = Date.now()
+    /** @type {((reason?: any) => void) | null} */
+    let abort = null
+    let cancelled = false
+    let connected = false
+    /** @type {Promise<import('./directRoute.js').ProbeResult>} */
+    const done = new Promise((resolve) => {
+      let status = 0
+      let open = false
+      const end = (/** @type {boolean} */ ok, /** @type {any} */ kind) => resolve({ ok, kind, ms: Date.now() - t0 })
+      const failed = () => end(false, connected ? 'broke' : 'connect')
+      try {
+        freshInner().dispatch(
+          {
+            origin,
+            path: CHECK_PATH,
+            method: 'POST',
+            headers: { 'content-type': 'application/octet-stream', 'accept-encoding': 'identity' },
+            body: Buffer.alloc(CHECK_BYTES, 'a'),
+          },
+          {
+            onConnect: (/** @type {any} */ a) => {
+              if (cancelled) return a()
+              abort = a
+              connected = true
+              onConnected()
+            },
+            onHeaders: (/** @type {number} */ s, /** @type {any} */ raw) => {
+              status = s
+              open = s === 200 && rawHeader(raw, OPEN_HEADER) === 'open'
+              return true
+            },
+            onData: () => true,
+            onComplete: () => {
+              if (origin !== direct) end(true, status === 200 && open ? 'open' : 'answer')
+              else end(open, open ? 'open' : 'closed')
+            },
+            onError: failed,
+          },
+        )
+      } catch {
+        failed()
+      }
+    })
+    return {
+      done,
+      cancel: () => {
+        cancelled = true
+        abort?.()
+      },
+    }
+  }
+}
+
+/**
+ * Put the routing in front of the current global dispatcher. Call after the
+ * system proxy is installed. Only for the two real addresses: with another
+ * server configured (SEI_PROXY_URL) there is no second way, and null is
+ * returned.
+ * @param {Omit<import('./directRoute.js').RouteOptions, 'main' | 'direct' | 'probe'>} opts
+ * @returns {Promise<DirectRoute | null>}
+ */
+export async function installDirectRoute(opts) {
+  if (process.env.SEI_PROXY_URL) return null
+  const inner = await currentDispatcher()
+  if (!inner) return null
+  if (inner instanceof DirectRouteDispatcher) return inner.route
+  const route = new DirectRoute({
+    ...opts,
+    main: MAIN_ORIGIN,
+    direct: DIRECT_ORIGIN,
+    probe: makeProbe(DIRECT_ORIGIN, () => freshLike(inner) ?? inner),
+  })
+  setGlobalDispatcher(new DirectRouteDispatcher(route, inner))
+  return route
+}

@@ -72,6 +72,7 @@ import {
   isAttributionSource,
 } from '../shared/attribution';
 import { quitReason } from './quitReason';
+import { currentCloudRoute } from './directRoute';
 
 const logger = {
   info: (m: string) => console.log(`[sei] ${m}`),
@@ -581,7 +582,8 @@ function send(event: string, props: Record<string, unknown> | undefined, at?: nu
 function surfaceErrorExtras(event: string): Record<string, unknown> {
   if (event !== 'surface_error') return {};
   try {
-    return { ...surfaceModelProps(backendKind, profileOnboarded, providerCfg, DEFAULT_MODELS) };
+    // 261231 (T906): which address of the Sei cloud was in use.
+    return { ...(backendKind === 'cloud-proxy' ? { cloud_route: currentCloudRoute() } : {}), ...surfaceModelProps(backendKind, profileOnboarded, providerCfg, DEFAULT_MODELS) };
   } catch {
     return {};
   }
