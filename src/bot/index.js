@@ -30,7 +30,7 @@
 // process_start stamp is taken before the heavy graph below loads.
 import { markBoot, onBootMark } from './bootTiming.js'
 import { ConfigSchema, GAME_KINDS } from './config.js'
-import { applyLlmInit, applyLlmSwitch } from './llmInit.js'
+import { applyLlmInit } from './llmInit.js'
 import { preparePackLoader } from './packLoader.js'
 import { start as startBrain } from './brain/index.js'
 import { normalizePalette } from './brain/faceExpressions.js'
@@ -118,6 +118,7 @@ export async function start(config, hooks = {}) {
   // forwarder below reads this pointer. src/bot/portForwarders.test.js pins
   // that each port-dispatched method has a `_brain?.X?.(` forwarder here.
   let _brain = null
+  let _backendWithoutBrain = null
   let _runtime = null
   // 261213: the presence line; "game paused" wins while a DST world is held.
   const presence = createPresenceAction((name, args) => emitLifecycle({ type: 'action', name, args }))
@@ -174,6 +175,10 @@ export async function start(config, hooks = {}) {
       // (init payload, or a {type:'roster'} that arrived during connect / a
       // reconnect). config._seiCompanions is the cross-reconnect source of truth.
       try { _brain.setCompanions?.(config._seiCompanions ?? []) } catch {}
+      // 261231: a backend picked while there was no brain (setBackend below).
+      const picked = _backendWithoutBrain
+      _backendWithoutBrain = null
+      if (picked) try { _brain.setBackend?.(picked) } catch {}
     },
     onBrainLost: () => { _brain = null },
     onConnected: (info) => {
@@ -295,8 +300,9 @@ export async function start(config, hooks = {}) {
      * WR-05 follow-up: live-swap the AI backend (cloud-proxy ↔ BYOK) on the
      * running brain without a re-summon. Called by the parentPort
      * {type:'backend-switch'} handler when the supervisor flips
-     * ai_backend_kind mid-session. Without a brain (between two bodies) it goes
-     * into the live config, which the next brain is built from (261231). 260828: the local shape also carries the
+     * ai_backend_kind mid-session. Without a brain (between two bodies) it is
+     * kept for the next one (261231), which can refuse it: in the live config a
+     * key that cannot be read would stop that brain from being built. 260828: the local shape also carries the
      * `llm` provider section (see applyLlmSwitch in llmInit.js) so a
      * cloud→local switch lands on the CONFIGURED provider, not Anthropic.
      * @param {{cloudMode?:{baseURL:string,authToken:string}, api_key?:string, llm?:{provider:string,model?:string,base_url?:string,api_key?:string}}} backend
@@ -304,7 +310,7 @@ export async function start(config, hooks = {}) {
     setBackend(backend) {
       try {
         if (_brain) _brain?.setBackend?.(backend)
-        else applyLlmSwitch(config, backend)
+        else _backendWithoutBrain = backend
       } catch {}
     },
     /**

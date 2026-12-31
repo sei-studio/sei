@@ -272,6 +272,56 @@ describe('a model on the player\'s computer joins a game', () => {
     expect(notices).toEqual([])
   }, 90_000)
 
+  // What the first turn says about the talk once steps are left out, after `before` and 60 actions.
+  async function longJob({ speech, during = async () => {} }) {
+    ollama = fakeOllama({ [MODEL]: { max: 32_768 } })
+    let acts = 0
+    ollama.reply = (body) => {
+      if (body.options.num_predict < 100) return { content: 'hi' }
+      acts += 1
+      const calls = [{ function: { name: 'gather', arguments: { block: `log_${acts % 7}`, count: acts } } }]
+      for (const text of speech(acts)) calls.unshift({ function: { name: 'say', arguments: { text } } })
+      return { content: '', tool_calls: calls }
+    }
+    vi.stubGlobal('fetch', ollama.fetch)
+    const t = setup('ollama', { result: `got some. ${'She stands between two trees at the river. '.repeat(70)}` })
+    await t.run(10_000)
+    await t.line('get me sixty logs please')
+    await during(t, () => acts)
+    for (let i = 0; i < 400 && acts < 60; i++) await t.run(1000)
+    const first = JSON.stringify(ollama.chats.at(-1).messages[1])
+    expect(first).toContain(STEPS_LEFT_OUT)
+    return { t, first }
+  }
+
+  it('a say() of which nothing was sent does not count as said', async () => {
+    const { t, first } = await longJob({ speech: (n) => (n === 1 ? ['(silence)'] : []) })
+    expect(t.said()).toEqual([])
+    expect(first).not.toContain('already greeted')
+  }, 60_000)
+
+  it('of two say() in one turn only the one that was sent counts as said', async () => {
+    const { t, first } = await longJob({ speech: (n) => (n === 1 ? ['second one', 'on it'] : []) })
+    expect(t.said()).toEqual(['on it'])
+    expect(first).toContain('you: on it')
+    expect(first).not.toContain('second one')
+  }, 60_000)
+
+  it('the prompt Sei writes when a call connects is not listed as the player\'s words', async () => {
+    const greeting = '[A voice call with the player just connected. Say hello.]'
+    const { first } = await longJob({
+      speech: (n) => (n % 5 === 0 ? [`line ${n}`] : []),
+      during: async (t, acts) => {
+        for (let i = 0; i < 100 && acts() < 6; i++) await t.run(1000)
+        void t.orch.handleDispatch('sei:chat_received', { username: 'sei', text: greeting, message: greeting, addressed: true, playerSpoke: true, seiChat: true, ownPrompt: true })
+        await t.run(1000)
+        await t.line('and some birch')
+      },
+    })
+    expect(first).toContain('and some birch')
+    expect(first).not.toContain('A voice call with')
+  }, 60_000)
+
   it('a model too small for the game: the line gets one notice and is not tried again', async () => {
     ollama = fakeOllama({ [MODEL]: { max: 4096 } })
     vi.stubGlobal('fetch', ollama.fetch)

@@ -68,16 +68,18 @@ describe('fitMessages', () => {
     expect(fitMessages([seed, ...step(1), ...step(2)], { state: { cut: 0, lines: [{ at: 0, text: 'x' }] }, tokens, limit: 100 })).toBeNull()
   })
 
-  const saying = (n, text, result = 'said', extra = []) => [
+  const saying = (n, text, result = 'said') => [
     { role: 'assistant', content: [{ type: 'tool_use', id: `s${n}`, name: 'say', input: { text } }] },
-    { role: 'user', content: [{ type: 'tool_result', tool_use_id: `s${n}`, content: result }, ...extra] },
+    { role: 'user', content: [{ type: 'tool_result', tool_use_id: `s${n}`, content: result }] },
   ]
+  /** The ids of these say() calls: the ones whose line was sent. */
+  const sent = (...n) => new Set(n.map((i) => `s${i}`))
   const steps = (from, n) => Array.from({ length: n }, (_, i) => step(from + i)).flat()
   const first = (out) => out[0].content.map((b) => b.text).join('\n')
 
   it('what she said in the steps that go stays, in order with their lines, and she is told that she answered', () => {
     const list = [seed, ...saying(1, 'hi alex, on it'), ...step(2, [text('INSTRUCTIONS. ALEX: how many now')]), ...saying(3, 'twelve'), ...saying(4, 'twelve!', 'not sent: you already said exactly this'), ...steps(5, 20)]
-    const state = { cut: 0, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
+    const state = { cut: 0, sent: sent(1, 3), lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
     const out = fitMessages(list, { state, tokens, limit: 3000 })
     expect(state.cut).toBeGreaterThan(8)
     expect(first(out)).toContain('you: hi alex, on it\nALEX: how many now\nyou: twelve\nYou have already greeted the player and answered what stands above.')
@@ -87,21 +89,28 @@ describe('fitMessages', () => {
 
   it('a line she still owes an answer keeps its whole text, also when she said something else since', () => {
     const list = [seed, ...saying(1, 'on it'), ...step(2, [text('INSTRUCTIONS. ALEX: how many now')]), ...saying(3, 'ouch'), ...steps(4, 20)]
-    const state = { cut: 0, owed: 4, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
+    const state = { cut: 0, sent: sent(1, 3), owed: 4, lines: [{ at: 0, text: 'ALEX: get 60 logs' }, { at: 4, text: 'ALEX: how many now' }] }
     const out = fitMessages(list, { state, tokens, limit: 3000 })
     expect(first(out)).toMatch(/you: on it\nyou: ouch\n[^]*INSTRUCTIONS\. ALEX: how many now/)
     // Answered later, in a step that is still there: the first turn does not change for it.
     state.owed = null
+    state.sent.add('s99')
     list.push(...saying(99, 'twelve'))
     expect(first(fitMessages(list, { state, tokens, limit: 3300 }))).toBe(first(out))
   })
 
   it('a very long job keeps her newest lines and her answers, not all of them', () => {
     const list = [seed, ...saying(0, 'FIRST'), ...Array.from({ length: 60 }, (_, i) => saying(i + 1, `chatter ${i}.`)).flat(), ...steps(100, 20)]
-    const out = fitMessages(list, { state: { cut: 0, lines: [{ at: 0, text: 'ALEX: get 60 logs' }] }, tokens, limit: 4000 })
+    const out = fitMessages(list, { state: { cut: 0, sent: sent(...Array(61).keys()), lines: [{ at: 0, text: 'ALEX: get 60 logs' }] }, tokens, limit: 4000 })
     expect(first(out)).toContain('you: FIRST')
     expect(first(out)).toContain('chatter 59.')
     expect(first(out)).not.toContain('chatter 40.')
+  })
+
+  it('a say() of which nothing was sent is not hers, whatever its result says', () => {
+    const list = [seed, ...saying(1, '(silence)', 'say: nothing sent (empty after cleanup)'), ...steps(2, 25)]
+    const out = fitMessages(list, { state: { cut: 0, sent: sent(), lines: [{ at: 0, text: 'x' }] }, tokens, limit: 3000 })
+    expect(first(out)).not.toMatch(/already|silence/)
   })
 
   it('she said nothing: she is not told that she did', () => {

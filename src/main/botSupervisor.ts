@@ -44,7 +44,7 @@ import { handleDstPortMessage, type DstOfferModule } from './games/dontstarve/li
 import { companionLanguageFor } from './companionLanguage';
 import { buildLlmInitSection, type LlmInitSection } from './llmInitSection';
 import { handOverOllamaModel, ollamaRunKey } from './ollamaLiveModel';
-import type { OllamaPickProblem } from '../shared/ollamaGame';
+import { OLLAMA_ANSWERED, type OllamaPickProblem } from '../shared/ollamaGame';
 import { botProxySnapshot, SYSTEM_PROXY_ENV } from './systemProxy';
 import type { ChatgptSession } from './chatgptPlan';
 import {
@@ -1641,10 +1641,12 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         return;
       }
       // 261231 (T891): the model on the player's computer cannot keep up. Only
-      // while the session still runs on it: after a switch it is old news.
+      // while the session still runs on it: after a switch it is old news. That
+      // she answered is passed on then too: it takes the loading row away.
       if ((data as { type?: string }).type === 'ollama-notice') {
         const s = sessions.get(characterId);
-        if (s && s.backendKind === 'local' && s.llmProvider === 'ollama') opts.onOllamaNotice?.(characterId, data);
+        const answered = (data as { reason?: unknown }).reason === OLLAMA_ANSWERED;
+        if (s && (answered || (s.backendKind === 'local' && s.llmProvider === 'ollama'))) opts.onOllamaNotice?.(characterId, data);
         return;
       }
       // The in-game bot is replying to a message that was routed in from the

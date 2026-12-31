@@ -2037,7 +2037,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       // open the door to a second line. It also counts as having spoken for
       // the player-message silence guard (the line IS already in chat).
       loop._spokeThisLoop = true
-      return { emitted: true, content: 'said (suppressed duplicate of your last line)' }
+      return { emitted: true, sent: true, content: 'said (suppressed duplicate of your last line)' }
     }
     // 260921: the same sentence again, with nothing from the player between.
     // 260925: checked per sentence, so a repeat riding beside something new
@@ -2140,7 +2140,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
 
       lastActionResult = 'said (sei chat)'
-      return { emitted: true, content: 'sent to chat' + repeatNote }
+      return { emitted: true, sent: true, content: 'sent to chat' + repeatNote }
     }
     // "Realistic typing" (config.realistic_typing): delay the in-world line as if
     // the bot read the player's message and then typed the reply. Reading keys on
@@ -2167,7 +2167,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     })
     if (busy && urgent) releaseChat(busy)
     lastActionResult = 'said'
-    return { emitted: true, content: 'said' + repeatNote }
+    return { emitted: true, sent: true, content: 'said' + repeatNote }
   }
 
   // 260617: emit EVERY say() tool call in the batch UP FRONT — before any
@@ -2183,6 +2183,11 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (!facesOn || typeof onFace !== 'function') return
     const face = resolveExpression(input?.expression, config?._seiFacePalette ?? null)
     if (face) { try { onFace(face) } catch {} }
+  }
+
+  /** 261231 (T891): which say() calls put a line in chat, not held back or empty (localTurn). */
+  function noteSent(loop, id, result) {
+    if (result.sent) (loop._sentSays ??= new Set()).add(id)
   }
 
   function emitSayCalls(loop, toolUses) {
@@ -2211,6 +2216,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         const early = loop._earlySay
         loop._earlySay = null
         if (early.result.emitted) spoken = true
+        noteSent(loop, u.id, early.result)
         out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: early.result.content, is_error: false })
         continue
       }
@@ -2223,6 +2229,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       }
       const r = _emitSayLine(loop, u.input?.text)
       if (r.emitted) spoken = true
+      noteSent(loop, u.id, r)
       out.set(u.id, { type: 'tool_result', tool_use_id: u.id, content: r.content, is_error: false })
     }
     return out
@@ -2564,16 +2571,24 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
    */
   function localTurn(loop) {
     const state = (loop._localTurn ??= { cut: 0, lines: [] })
+    state.sent = loop._sentSays
     state.owed = loopOwes(loop) ? state.lines.at(-1)?.at ?? null : null
     return state
   }
+  /** A line without what Sei wrote itself (ownPrompts): empty when none of it is theirs. */
+  function theirWords(text) {
+    for (const p of ownPrompts) text = text.replace(p, '')
+    return trimmed(text)
+  }
   function noteLineTurn(loop, line) {
+    const words = theirWords(line.text)
+    if (!words) return
     const messages = loop._internal.messages
     const has = (m) => m.role === 'user' && m.content.some((b) => b?.type === 'text' && b.text.includes(line.tagged))
     const at = messages.findLastIndex(has)
     localTurn(loop).lines.push({
       at: at >= 0 ? at : messages.findLastIndex((m) => m.role === 'user'),
-      text: `${playerLabel(line.who)}: ${line.text}`,
+      text: `${playerLabel(line.who)}: ${words}`,
     })
   }
 
@@ -2588,9 +2603,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     if (!line?.text?.trim() || line.owedNoted) return
     line.owedNoted = true
     if (anthropic.warmUp) noteLineTurn(loop, line)
-    let text = line.tagged
-    for (const p of ownPrompts) text = text.replace(p, '')
-    text = trimmed(text)
+    const text = theirWords(line.tagged)
     if (!text) return
     const retry = loop._owedRetryOf ?? null
     loop._owedRetryOf = null
@@ -5104,6 +5117,7 @@ function maybeWarnByteCap(loop, warned) {
       // directly (e.g. a future queue drain). Single-emit either way: a given
       // tool_use_id is resolved by exactly one of the two paths.
       const r = _emitSayLine(loop, use.input?.text)
+      noteSent(loop, use.id, r)
       return { result: { type: 'tool_result', tool_use_id: use.id, content: r.content, is_error: false }, terminate: false }
     }
     if (use.name === 'remember') {

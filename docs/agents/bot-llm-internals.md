@@ -1190,8 +1190,8 @@ built for the loop itself.
     (`main/ollamaLiveModel.ts`, the same message as a switch to the own key),
     after the check a launch makes (`checkOllamaForGame`). One that cannot play
     is not handed over and Playtime says why. A backend switch that comes while
-    she joins is kept (`_backendBeforeRunning`), and between two bodies it goes
-    into the live config (`bot/index.js setBackend`).
+    she joins is kept (`_backendBeforeRunning`), and between two bodies it is
+    given to the next brain (`bot/index.js setBackend`).
     Any other change of the player's own AI waits for the next game.
   - Too slow (`turnEstimateMs`): the warm-up gives the reading speed, counted
     for `TURN_NEW_TOKENS`; a real turn counts with the time its reading took;

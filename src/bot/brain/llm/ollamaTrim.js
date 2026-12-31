@@ -23,22 +23,20 @@ const KEPT_SHARE = 0.5
 const OWN_LINES = 6
 
 const blocksOf = (m) => (Array.isArray(m?.content) ? m.content : [{ type: 'text', text: String(m?.content ?? '') }])
-const textOf = (r) => (typeof r?.content === 'string' ? r.content : (r?.content ?? []).map((b) => b?.text ?? '').join(''))
 
-/** What she said in one step. Not a say() that was held back: its result starts with "not sent" (orchestrator _sendSayLine). */
-function spoken(step, results) {
-  const held = new Set(blocksOf(results).filter((b) => b?.type === 'tool_result' && (b.is_error || /^not sent/.test(textOf(b)))).map((b) => b.tool_use_id))
+/** What she said in one step: only the say() calls whose line was sent (`sent`, their ids). */
+function spoken(step, sent) {
   return blocksOf(step)
-    .filter((b) => b?.type === 'tool_use' && b.name === 'say' && !held.has(b.id))
+    .filter((b) => b?.type === 'tool_use' && b.name === 'say' && sent?.has(b.id))
     .map((b) => String(b.input?.text ?? '').trim())
     .filter(Boolean)
 }
 
 /** The talk of the steps before `cut`: the blocks that stand for it in the first turn. */
-function talk(messages, { cut, lines, open, own }) {
+function talk(messages, { cut, lines, open, own, sent }) {
   const said = []
   for (let i = 1; i < cut; i++) {
-    if (messages[i].role === 'assistant') for (const text of spoken(messages[i], messages[i + 1])) said.push({ at: i, text })
+    if (messages[i].role === 'assistant') for (const text of spoken(messages[i], sent)) said.push({ at: i, text })
   }
   const lastSaid = said.at(-1)?.at ?? -1
   const shown = lines.filter((l) => l.at > 0 && l.at < cut)
@@ -61,9 +59,10 @@ function talk(messages, { cut, lines, open, own }) {
 /**
  * @param {object[]} messages  Anthropic shape, first turn first
  * @param {object} o
- * @param {{ cut?: number, lines?: {at: number, text: string}[], owed?: number|null }} o.state  of this loop, kept between calls:
+ * @param {{ cut?: number, lines?: {at: number, text: string}[], sent?: Set<string>, owed?: number|null }} o.state  of this loop, kept between calls:
  *   cut = the first message still sent after the first turn, lines = the
  *   player's lines (`at` = the message that holds it, `text` = who said what),
+ *   sent = the ids of the say() calls whose line went out,
  *   owed = the one she still owes an answer now. `open` (owed when it was cut)
  *   and `own` are ours: what stands in the first turn must not change before
  *   the next cut.
@@ -76,7 +75,7 @@ export function fitMessages(messages, { state, tokens, limit }) {
     if (cut <= 1) return messages
     const first = {
       ...messages[0],
-      content: [...blocksOf(messages[0]), ...talk(messages, { cut, lines, open, own }), { type: 'text', text: STEPS_LEFT_OUT }],
+      content: [...blocksOf(messages[0]), ...talk(messages, { cut, lines, open, own, sent: state.sent }), { type: 'text', text: STEPS_LEFT_OUT }],
     }
     return [first, ...messages.slice(cut)]
   }
