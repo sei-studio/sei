@@ -419,7 +419,7 @@ export function repeatedOpener(selfLines, {
 //           already the default there; a short form keeps a line she does
 //           say new without the full note each tick.
 //   greeted (261017, pass 13) the player's first line crossed her
-//           first-contact hello (orchestrator greetCrossed). That turn is
+//           first-contact hello (orchestrator greetState). That turn is
 //           already told her hello answers theirs and that a plain hello
 //           needs no say(); the reply ask ("find something new to say")
 //           pulled the other way, and a second hello ("yo alex", "hey alex.

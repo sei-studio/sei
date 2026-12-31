@@ -1849,31 +1849,50 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // actually said is told so; it is said once, on that line only.
   let _firstContactAt = 0
   let _greetNoteDone = false
-  // Only a line within this long of her deciding on the hello counts. That is
-  // wider than "still on its way": a hello that goes out at once (she starts
-  // working in the same turn) counts as crossed too, and the note then has the
-  // order wrong. Left as it is on purpose (261227): the note is also what
-  // stops a second greeting after a plain "hey" (promptLibrary greetCrossed),
-  // so narrowing it needs its own wording and a test with a real model.
-  // Without a bound, a player who stayed silent and said "hey" minutes later
-  // was told her (long delivered) hello already answered it, with the reply
-  // retry switched off, so they got no answer.
-  const GREET_CROSS_WINDOW_MS = 20_000
-  // True (once) when this player line is their first since her first-contact
-  // hello was decided. The turn then takes NUDGES.greetCrossed framing, and
-  // the loop owes no reply (the unanswered-line retry would otherwise push
-  // the second greeting back in).
-  function greetCrossed(loop) {
-    if (!_firstContactAt || _greetNoteDone) return false
+  // T857 (261230): the two lines crossed only when the player's was sent
+  // before her hello showed, or so soon after it that they had begun typing
+  // already. A line that comes later answers her hello, so it is owed a
+  // reply like any other; it is only told not to greet a second time
+  // (NUDGES.greetAnswered). Before, every line within 20 s of her DECIDING on
+  // the hello took the crossed note, which asks for silence after a plain
+  // hello and lets the turn end without a word: in the 261230 replay 21 of 21
+  // unanswered greetings were that note, three of them "how's it going".
+  // Without the 20 s bound, a "hey" minutes after her hello was treated as
+  // part of the same exchange.
+  const GREET_CROSS_MS = 2_000
+  const GREET_WINDOW_MS = 20_000
+  // The line told about her hello, so another try of it is told too.
+  let _greetedLine = null
+  /**
+   * What the player's newest line has to do with her first-contact hello.
+   * 'crossed' takes NUDGES.greetCrossed and owes no reply (the
+   * unanswered-line retry would otherwise push a second greeting in);
+   * 'answered' takes NUDGES.greetAnswered and keeps the reply owed. Only their
+   * first line since the hello gets either.
+   * @returns {{kind: 'crossed'|'answered', order: 'before'|'after'}|null}
+   */
+  function greetState(loop) {
+    if (!_firstContactAt) return null
     const { selfLines, playerLines } = convoMemory.recentChat._internal
+    const theirs = playerLines.filter((l) => !l.companion)
+    if (_greetNoteDone) {
+      return _greetedLine && theirs.at(-1) === _greetedLine.line ? _greetedLine.state : null
+    }
     const greet = selfLines.find((l) => l.at >= _firstContactAt)
-    if (!greet) return false
+    if (!greet) return null
     _greetNoteDone = true
-    const since = playerLines.filter((l) => l.at >= greet.at && !l.companion)
-    if (since.length !== 1) return false
-    if (since[0].at - greet.at > GREET_CROSS_WINDOW_MS) return false
-    if (loop) loop._noReplyOwed = true
-    return true
+    const since = theirs.filter((l) => l.at >= greet.at)
+    if (since.length !== 1) return null
+    const line = since[0]
+    if (line.at - greet.at > GREET_WINDOW_MS) return null
+    // sentAt is when the hello showed; still ahead of now while it is typed.
+    const after = line.at - (greet.sentAt ?? greet.at)
+    if (after <= GREET_CROSS_MS) {
+      if (loop) loop._noReplyOwed = true
+      return { kind: 'crossed', order: after <= 0 ? 'before' : 'after' }
+    }
+    _greetedLine = { line, state: { kind: 'answered', order: 'after' } }
+    return _greetedLine.state
   }
   // 260921: what she found on the web, kept across loops (see lookups.js).
   const lookupLog = createLookupLog()
@@ -3634,10 +3653,12 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
       : ''
     // 261012: the player's first line crossed her first-spawn hello.
     const humanLine = chatText && String(chatText).trim() && !teammate
-    const crossed = !!(humanLine && !unanswered && !voiceCallActive && greetCrossed(loop))
+    // T857: or it answers that hello, and is told so on every try of it.
+    const greet = humanLine && !voiceCallActive ? greetState(loop) : null
+    const crossed = greet?.kind === 'crossed'
     const crossedTail = crossed
-      ? `\n\n${NUDGES.greetCrossed}`
-      : humanLine ? `\n\n${NUDGES.replyNoRestate}` : ''
+      ? `\n\n${NUDGES.greetCrossed(greet.order)}`
+      : humanLine ? `\n\n${greet && !answerOptional ? `${NUDGES.greetAnswered} ` : ''}${NUDGES.replyNoRestate}` : ''
     // 261123 (pass 61): a line they keep saying while she is already by
     // their side owes no reply (repeatedAskFor).
     const repeatAsk = (humanLine && !crossed && !voiceCallActive) ? repeatedAskFor(who) : null
@@ -4440,7 +4461,7 @@ function maybeWarnByteCap(loop, warned) {
     let eventText
     let playerMessageText = null
     // 261017 (pass 13): the player's line crossed her first-contact hello
-    // (greetCrossed), for the own_repeats note's 'greeted' form.
+    // (greetState), for the own_repeats note's 'greeted' form.
     let greetedTurn = false
     if (isSafetyEvent && typeof adapter.eventAddendum === 'function') {
       eventText = adapter.eventAddendum(event, data).trim() + fightToldSuffix(data)
@@ -4490,7 +4511,8 @@ function maybeWarnByteCap(loop, warned) {
         // flagged so the unanswered-line retry never pushes a reply onto a
         // deliberate yield. Teammate voice wakes count too.
         loop._groupVoiceLine = isVoiceLine && (companions.length > 0 || fromTeammate)
-        const crossed = !groupVoice && !teammateVoice && !fromTeammate && greetCrossed(loop)
+        const greet = !groupVoice && !teammateVoice && !fromTeammate ? greetState(loop) : null
+        const crossed = greet?.kind === 'crossed'
         greetedTurn = crossed
         // 261014: say whether anything is running, rather than tell every reply
         // that its say() keeps "the current action" going.
@@ -4517,7 +4539,8 @@ function maybeWarnByteCap(loop, warned) {
         // block, right under their line, so "Answer it with say()" no longer
         // overrules it (ACK_ANSWER_TAIL).
         // A line they keep repeating has its own note (repeatAsk) and keeps it.
-        const ackMayEnd = plainReply && !fromTeammate && !repeatAsk && answersOwnLineNow()
+        // T857: their first line after her hello is answered, a bare "hey" too.
+        const ackMayEnd = plainReply && !fromTeammate && !repeatAsk && !greet && answersOwnLineNow()
         eventAddendum += (groupVoice || teammateVoice) ? NUDGES.playerInterruptHintGroupVoice
           : (crossed || replyOptional) ? NUDGES.playerInterruptHintGreetCrossed
           : NUDGES.playerInterruptHint
@@ -4556,10 +4579,10 @@ function maybeWarnByteCap(loop, warned) {
             : teammateVoice
             ? teammateVoiceGuidance(speakerName || 'your teammate').trim()
             : crossed
-            ? NUDGES.greetCrossed
+            ? NUDGES.greetCrossed(greet.order)
             // 261101 (pass 34): the reply mandate, with an acknowledgement
             // let off (ACK_LINE).
-            : `${replyOptional ? '' : `${ackMayEnd ? ACK_LINE_ANSWER : ACK_LINE} `}` +
+            : `${replyOptional ? '' : `${greet ? NUDGES.greetAnswered : ackMayEnd ? ACK_LINE_ANSWER : ACK_LINE} `}` +
               NUDGES.replyNoRestate +
               // 261013 (pass 6b): the mid-action variants already end on this
               // check; a line that starts a fresh loop did not, and errands

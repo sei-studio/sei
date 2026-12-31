@@ -1379,9 +1379,15 @@ In-world lines only; a voice call and the Sei app's chat never come here. The
   before.
 - **Seen after release:** `typing_sent`, `typing_reason`, `typing_wait_ms` on
   `reply_latency` (instrumenting-surfaces.md). Answers to the player only.
-- **The crossed hello note** (`greetCrossed`) goes by when her greeting was
-  decided, so it is also given when the player already saw it. Known and left:
-  the same note stops a second greeting.
+- **Their first line after her hello** (`greetState`, T857) goes by when the
+  hello SHOWED (`sentAt`). Sent before that, or within `GREET_CROSS_MS` (2 s:
+  they were typing already), the lines crossed: `NUDGES.greetCrossed`, silence
+  after a plain hello, no reply owed. Later, up to `GREET_WINDOW_MS` (20 s), it
+  answers her hello: `NUDGES.greetAnswered`, reply owed (nudge and owed-line
+  retry on, no "only acknowledges you" let-off), told not to greet again. It
+  used to go by when she DECIDED on the hello, so every "hey" back and three
+  "how's it going" got silence (21 of 21 in the 261230 replay). The wording of
+  `greetAnswered` has not been tried on a real model yet.
 - **Left over:** a calm line whose fact changes with nothing to tell her is
   still shown late (three cells under `calmFact` in known.mjs).
 
