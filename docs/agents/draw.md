@@ -210,7 +210,11 @@ exclusive with a Minecraft summon and with chess** per character (the shared
   every line the character says in the game is additionally pushed as a
   `voice: true` chat message (`speakOnCall`) — spoken by the renderer, never
   rendered, and deliberately NOT persisted (the per-line game chat stays out of
-  the transcript). Calls are NOT exclusive with games: `isGameSurfaceOpen`
+  the transcript). Each carries `causedAt` for the interrupt button (T888):
+  when the look began or the turn ended, or when the player said what she
+  answers. A whole drawing is one thing: after a press she draws on, unheard,
+  until the player says something, the idle backup wakes her or the turn ends.
+  Calls are NOT exclusive with games: `isGameSurfaceOpen`
   (callLaunch.ts) and CallMiniBar's `gameActive` both count Draw! and backseat,
   so the phone starts the call in place and ending the game returns to the
   fullscreen call view.

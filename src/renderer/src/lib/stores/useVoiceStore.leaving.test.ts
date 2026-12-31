@@ -1203,6 +1203,17 @@ describe('the interrupt button and a companion who is in a game (T888)', () => {
     c.over();
   }, 30_000);
 
+  it('the clock is set back after the press: she is not mute until it has caught up', async () => {
+    const c = await inGame('x', 'y');
+    await c.press();
+    await c.run(500);
+    vi.setSystemTime(Date.now() - 3_600_000);
+    c.sends('trees, mostly', Date.now());
+    await c.run(6000);
+    expect(c.heard()[0]).toEqual(['x', 'trees, mostly']);
+    c.over();
+  }, 30_000);
+
   it('a cut by voice leaves her line as it was: the button is the wish for quiet', async () => {
     const c = await inGame('x', 'y');
     const asked = Date.now();

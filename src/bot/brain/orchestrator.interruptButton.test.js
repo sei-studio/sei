@@ -2,7 +2,7 @@
 //
 // The session is not told of the press. Every line it sends to the call says
 // when the event it answers happened (causedAt.js), and the app leaves out a
-// line whose event is older than the press (useVoiceStore.interruptInGame.test).
+// line whose event is older than the press (useVoiceStore.leaving.test.ts).
 // Here: the real queue and the real orchestrator, a scripted model. `press()`
 // is the button, `heard()` is what the app would then play.
 
@@ -100,6 +100,12 @@ function session({ onCall = true } = {}) {
     says: async (raw) => { queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', voiceLineEvent({ who: 'Alex', raw })); await wait() },
     hit: async (extra = {}) => { const d = { attacker: { name: 'zombie', id: 7 }, attackerKind: 'mob', health: 15, ...extra }; queue.enqueue(attackedPriority(d), 'sei:attacked', d); await wait() },
     idles: async () => { queue.enqueue(Priority.P3_IDLE, 'sei:idle', { quietMs: 5_000 }); await wait() },
+    dies: async () => {
+      orch.noteDeath()
+      await wait()
+      queue.enqueue(Priority.P1_CHAT, 'sei:death', { pos: null, lost: [] })
+      await wait()
+    },
     press: async () => { await wait(3); pressed = Date.now(); await wait(3) },
     heard: () => sent.filter((l) => l.causedAt > pressed).map((l) => l.text),
   }
@@ -312,6 +318,88 @@ describe('what happens after the press is heard, and her work goes on', () => {
     await s.says('what do you see')
     await s.last().answer(say('trees, mostly'))
     expect(s.heard()).toEqual(['trees, mostly'])
+  })
+})
+
+// The turn that was under way is dropped at a death, and its lines come back
+// after the death turn: also the one that joined it.
+describe('she dies while she writes an answer', () => {
+  const asked = (c) => JSON.stringify(c.args.messages.at(-1))
+
+  it('to a line from after the press that joined the turn: it is answered, once', async () => {
+    const s = session()
+    await s.says('how is it going')
+    await s.press()
+    await s.says('sui, where are you')
+    await s.dies()
+    await s.last().answer(say('ow, i died'))
+    expect(asked(s.last())).toContain('how is it going')
+    expect(asked(s.last())).toContain('sui, where are you')
+    const turns = s.calls.length
+    await s.last().answer(say('back at the bed'))
+    expect(s.calls).toHaveLength(turns)
+    expect(s.heard()).toEqual(['ow, i died', 'back at the bed'])
+  })
+
+  it('to a line from before the press: that one stays quiet', async () => {
+    const s = session()
+    await s.says('how is it going')
+    await s.says('sui, where are you')
+    await s.press()
+    await s.dies()
+    await s.last().answer(say('ow, i died'))
+    await s.last().answer(say('back at the bed'))
+    expect(s.heard()).toEqual(['ow, i died'])
+  })
+
+  it('to three lines in a row: none is lost', async () => {
+    const s = session()
+    await s.says('how is it going')
+    await s.says('sui, where are you')
+    await s.says('i have bread')
+    await s.dies()
+    await s.last().answer(say('ow, i died'))
+    for (const line of ['how is it going', 'sui, where are you', 'i have bread']) expect(asked(s.last())).toContain(line)
+  })
+
+  it('to a line that joined her turn about a finished job', async () => {
+    const s = session()
+    await s.says('get some wood')
+    await s.last().answer(say('on it'), act('gather'))
+    await s.actions[0].done('gathered 4 logs')
+    await s.press()
+    await s.says('sui, where are you')
+    await s.dies()
+    await s.last().answer(say('ow, i died'))
+    expect(asked(s.last())).toContain('sui, where are you')
+    await s.last().answer(say('back at the bed'))
+    expect(s.heard()).toEqual(['ow, i died', 'back at the bed'])
+  })
+
+  it('to a line that joined after one told to her in the middle of an action', async () => {
+    const s = session()
+    await s.says('get some wood')
+    await s.last().answer(say('on it'), act('gather'))
+    await s.says('how is it going')
+    await s.press()
+    await s.says('sui, where are you')
+    await s.dies()
+    await s.last().answer(say('ow, i died'))
+    for (const line of ['how is it going', 'sui, where are you']) expect(asked(s.last()).split(line)).toHaveLength(2)
+    await s.last().answer(say('back at the bed'))
+    expect(s.heard()).toEqual(['ow, i died', 'back at the bed'])
+  })
+
+  it('a line she had answered does not come back', async () => {
+    const s = session()
+    await s.says('how is it going')
+    await s.says('sui, where are you')
+    await s.last().answer(say('by the lake'), act('gather'))
+    await s.actions[0].done('gathered 4 logs') // she writes about that, in the same loop
+    await s.dies()
+    const turns = s.calls.length
+    await s.last().answer(say('ow, i died'))
+    expect(s.calls).toHaveLength(turns)
   })
 })
 

@@ -39,7 +39,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
 import { Chess } from 'chess.js';
-import type { CallLineOrder, ChatMessage, ChatSendResult, CreditsStatus, LogBatch } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatSendResult, CreditsStatus, LogBatch, SpokenLineContext } from '../../shared/ipc';
 import { quietCompanionNotice } from '../../shared/freePlayReset';
 import type {
   ChessColor,
@@ -72,6 +72,7 @@ import {
 import * as chatStore from '../chat/chatStore';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
+import { causedAt } from '../../bot/brain/causedAt.js';
 import { isCallActive } from '../voice/callState';
 import { companionLanguageFor } from '../companionLanguage';
 import { ensureModel, modelReady } from './modelStore';
@@ -92,7 +93,7 @@ import { loadAnalytics } from '../lazyAnalytics';
 export interface ChessDeps {
   pushState: (state: ChessGameState) => void;
   pushDownload: (p: ChessDownloadProgress) => void;
-  pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  pushChatMessage: (characterId: string, message: ChatMessage, speech?: SpokenLineContext) => void;
   /** True when the character has a live Minecraft session (mutually exclusive). */
   isSummoned: (characterId: string) => boolean;
   /**
@@ -148,6 +149,7 @@ type TurnKind = 'move' | 'chat-reply' | 'idle' | 'game-over';
 
 interface ChatBufferEntry {
   voiceCall: boolean;
+  at: number;
   resolve: (r: ChatSendResult) => void;
 }
 
@@ -157,6 +159,8 @@ interface HoldState {
   decidedAt: number;
   /** Move-turn table talk, pushed at presentation. */
   commentary: ChatMessage[];
+  /** runChessLlmTurn `since` of that turn. */
+  since?: number;
   /** Commentary pushed + pendingAiMove published to the renderer. */
   presented: boolean;
   replyCycles: number;
@@ -761,7 +765,7 @@ export async function handlePlayerChat(args: {
   s.log.line(`player chat${args.voiceCall ? ' (voice)' : ''}: ${truncateForLog(args.text)}`);
 
   return await new Promise<ChatSendResult>((resolve) => {
-    s.chatBuffer.push({ voiceCall: args.voiceCall === true, resolve });
+    s.chatBuffer.push({ voiceCall: args.voiceCall === true, at: Date.now(), resolve });
     // The session can end between the guard above and here (queue disposed);
     // flush resolves the entry so the renderer's send never hangs.
     if (!s.queue) {
@@ -839,18 +843,21 @@ async function dispatchChess(
     flushChatBuffer(s);
     return;
   }
+  // When what this turn answers happened (T888). Taken once: a retry of the
+  // turn is still about the same thing.
+  const since = causedAt(data);
   try {
-    if (event === 'sei:your_move') await dispatchYourMove(s);
-    else if (event === 'sei:chat_received') await dispatchChat(s, data?.nudge === true);
-    else if (event === 'sei:idle') await dispatchIdle(s);
-    else if (event === 'sei:nudge') await dispatchNudge(s);
+    if (event === 'sei:your_move') await dispatchYourMove(s, since);
+    else if (event === 'sei:chat_received') await dispatchChat(s, data?.nudge === true, since);
+    else if (event === 'sei:idle') await dispatchIdle(s, since);
+    else if (event === 'sei:nudge') await dispatchNudge(s, since);
   } finally {
     // Idle re-arms itself (enqueues reset the timer; a dispatch does not).
     if (event === 'sei:idle') s.queue?.resetIdleTimer();
   }
 }
 
-async function dispatchYourMove(s: Session): Promise<void> {
+async function dispatchYourMove(s: Session, since: number): Promise<void> {
   if (s.status !== 'active' || s.chess.turn() === s.playerColor) return;
   // Credit wall (260926) or no model set up (261203): the engine plays on
   // alone, no LLM call at all.
@@ -873,7 +880,7 @@ async function dispatchYourMove(s: Session): Promise<void> {
       // the character thinking (the shimmer is already on).
       await candidatesFor(s);
       if (s.status !== 'active') return;
-      await runChessLlmTurn(s, { kind: 'move', voiceCall: isCallActive(s.characterId) });
+      await runChessLlmTurn(s, { kind: 'move', since, voiceCall: isCallActive(s.characterId) });
       return;
     } catch (err) {
       if (s.status !== 'active') return;
@@ -927,7 +934,7 @@ async function dispatchYourMove(s: Session): Promise<void> {
   }
 }
 
-async function dispatchChat(s: Session, nudge: boolean): Promise<void> {
+async function dispatchChat(s: Session, nudge: boolean, since: number): Promise<void> {
   const entries = s.chatBuffer.splice(0);
   if (entries.length === 0 && !nudge) return; // coalesced into an earlier dispatch
   const voiceCall = entries.some((e) => e.voiceCall) || isCallActive(s.characterId);
@@ -936,7 +943,7 @@ async function dispatchChat(s: Session, nudge: boolean): Promise<void> {
     // Credit wall (260926) / no API key (261203): quiet mode answers nothing;
     // the notice already told the player why.
     if (!(await companionQuietHolds(s))) {
-      replies = await runChessLlmTurn(s, { kind: 'chat-reply', voiceCall });
+      replies = await runChessLlmTurn(s, { kind: 'chat-reply', since: Math.max(since, ...entries.map((e) => e.at)), voiceCall });
     }
   } catch (err) {
     const setup = onTurnSetupError(s, err);
@@ -967,7 +974,7 @@ async function dispatchChat(s: Session, nudge: boolean): Promise<void> {
   }
 }
 
-async function dispatchIdle(s: Session): Promise<void> {
+async function dispatchIdle(s: Session, since: number): Promise<void> {
   if (s.status !== 'active') return;
   if (s.chatBuffer.length > 0) return; // a reply turn is about to run anyway
   // Never chatter while a decided move is presenting (it would reset the
@@ -976,7 +983,7 @@ async function dispatchIdle(s: Session): Promise<void> {
   if (await companionQuietHolds(s)) return;
   let replies: ChatMessage[] = [];
   try {
-    replies = await runChessLlmTurn(s, { kind: 'idle', voiceCall: isCallActive(s.characterId) });
+    replies = await runChessLlmTurn(s, { kind: 'idle', since, voiceCall: isCallActive(s.characterId) });
   } catch (err) {
     const setup = onTurnSetupError(s, err);
     if ((err as Error).message !== CHAT_ABORTED && setup !== 'repeat') {
@@ -1065,14 +1072,14 @@ function armNudge(s: Session): void {
  * and turn runner as an idle tick (kind 'idle' with the nudge note), so it
  * never overlaps a reply or a move decision.
  */
-async function dispatchNudge(s: Session): Promise<void> {
+async function dispatchNudge(s: Session, since: number): Promise<void> {
   if (s.status !== 'active' || s.chess.turn() !== s.playerColor) return;
   if (s.aiThinking || s.hold || s.chatBuffer.length > 0) return;
   if (await companionQuietHolds(s)) return;
   s.nudges++;
   s.log.line(`nudge: player idle ${Math.round((Date.now() - (s.playerTurnSince ?? Date.now())) / 1000)}s on move ${playerMoveCount(s) + 1}`);
   try {
-    await runChessLlmTurn(s, { kind: 'idle', voiceCall: isCallActive(s.characterId), nudge: true });
+    await runChessLlmTurn(s, { kind: 'idle', since, voiceCall: isCallActive(s.characterId), nudge: true });
   } catch (err) {
     if ((err as Error).message !== CHAT_ABORTED && !onTurnSetupError(s, err)) {
       await onTurnUsageLimit(s, err);
@@ -1138,10 +1145,11 @@ async function presentHold(s: Session): Promise<void> {
   if (s.status !== 'active' || !s.hold || s.hold.presented) return;
   s.hold.presented = true;
   const lines = s.hold.commentary.splice(0);
+  const since = s.hold.since;
   for (const msg of lines) {
     msg.ts = Date.now();
     await chatStore.appendMessage(s.characterId, msg);
-    d.pushChatMessage(s.characterId, msg);
+    d.pushChatMessage(s.characterId, msg, { causedAt: since });
     s.lastActivityAt = Date.now();
     s.spoke = true;
   }
@@ -1359,7 +1367,7 @@ function endSession(
     // as canned next to the character's own remember() notes, and the game-over
     // reaction turn below can remember() anything actually worth keeping.
     // Let the character react to the result in chat.
-    void runChessLlmTurn(s, { kind: 'game-over', voiceCall: isCallActive(s.characterId) }).catch(() => {});
+    void runChessLlmTurn(s, { kind: 'game-over', since: Date.now(), voiceCall: isCallActive(s.characterId) }).catch(() => {});
   }
 }
 
@@ -2161,11 +2169,14 @@ async function readMemoryTail(id: string): Promise<string> {
  *                  (it may still accept a standing draw offer).
  *   'idle'       — quiet-table tick; a line is optional, silence expected.
  *   'game-over'  — react to the finished game.
+ * `since`: when what the turn answers happened. On a call its lines carry it,
+ * so the interrupt button also quiets one that was under way (T888,
+ * SpokenLineContext.causedAt).
  * Returns the persisted commentary messages (for 'move', the buffered ones).
  */
 async function runChessLlmTurn(
   s: Session,
-  opts: { kind: TurnKind; voiceCall: boolean; nudge?: boolean },
+  opts: { kind: TurnKind; since: number; voiceCall: boolean; nudge?: boolean },
 ): Promise<ChatMessage[]> {
   const d = requireDeps();
   const character = await getCharacter(s.characterId);
@@ -2292,7 +2303,7 @@ async function runChessLlmTurn(
       spoken.push(msg);
       if (deferSpeech) continue;
       await chatStore.appendMessage(s.characterId, msg);
-      d.pushChatMessage(s.characterId, msg);
+      d.pushChatMessage(s.characterId, msg, { causedAt: opts.since });
       s.lastActivityAt = Date.now();
       s.spoke = true;
     }
@@ -2451,6 +2462,7 @@ async function runChessLlmTurn(
         // Attach the buffered table talk to the hold and present right away
         // (260729: no prethink delay — commentary is final once the loop ends).
         s.hold.commentary = spoken.slice();
+        s.hold.since = opts.since;
         await presentHold(s);
       }
     }

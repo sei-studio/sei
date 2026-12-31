@@ -886,10 +886,11 @@ const goingOn = new Set<string>();
  * button: nothing of it is spoken any more. */
 const hushed = new Map<string, { turn: number | null; greeting: Promise<void> | undefined }>();
 /** When it was pressed last. What a game session was working on is told by the
- * time of the event (SpokenLineContext.causedAt): its lines carry no turn. */
+ * time of the event (SpokenLineContext.causedAt): its lines carry no turn.
+ * Once the clock is set back the two times say nothing about each other. */
 let hushedAt = 0;
 function isHushed(characterId: string, ctx: SpokenLineContext): boolean {
-  if (ctx.causedAt !== undefined && ctx.causedAt <= hushedAt) return true;
+  if (ctx.causedAt !== undefined && ctx.causedAt <= hushedAt && hushedAt <= Date.now()) return true;
   const was = hushed.get(characterId);
   if (!was) return false;
   return (was.turn !== null && was.turn === chatTurnSince(characterId)) || (was.greeting !== undefined && was.greeting === greetings.get(characterId));

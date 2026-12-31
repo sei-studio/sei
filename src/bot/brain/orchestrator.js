@@ -2638,6 +2638,24 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
     else if (loop._owedTurn === 'declined') owed.giveUp('declined')
   }
 
+  /** `data` (null: none) and the player lines that joined the loop's turn, as one chat event. */
+  function withJoinedLines(loop, data) {
+    const lines = loop._joinedLines
+    const cut = lines.find((l) => l.cutIn)?.cutIn
+    const text = [trimmed(data?.text ?? data?.message), ...lines.map((l) => l.text)].filter(Boolean).join('\n')
+    return {
+      ...(data ?? {
+        username: lines.at(-1).who ?? '',
+        playerSpoke: true,
+        ...((voiceCallActive || loop._triggerData?.seiChat || loop._seiChatFolded === true) ? { seiChat: true } : {}),
+        ...(voiceCallActive ? { voice: true } : {}),
+      }),
+      text,
+      message: text,
+      ...(cut ? { interrupted: true, cutLine: cut.line } : {}),
+    }
+  }
+
   /** The death hold re-sends this line itself. Its age and tries go with it. */
   function dropOwedCopy(data) {
     const rec = owed.current
@@ -3460,6 +3478,10 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
         loop._unansweredRetried = false
         loop._unansweredNudgeText = null
         loop._answerOptional = answerOptional
+        // Until a response is in, only this turn has the line (noteDeath).
+        // One told to her in the middle of an action is held on its own.
+        const told = loop._deliveringLine?.data
+        if (!teammate && trimmed(told?.text ?? told?.message) !== trimmed(chatText)) (loop._joinedLines ??= []).push({ text: trimmed(chatText), who, cutIn })
       }
       // 260708 (thought-leak fix): mid-call with a roster (or on a teammate's
       // call line), this line takes yield-allowed framing, so a silent end is
@@ -6719,6 +6741,7 @@ function maybeWarnByteCap(loop, warned) {
       // model response — an attack teardown no longer needs to preserve it.
       loop._respondedOnce = true
       loop._deliveringLine = null
+      loop._joinedLines = null
       // 260909: a server-side web search that ran long stops with
       // `pause_turn`; the assistant content (kept intact above, server blocks
       // included) goes back as-is and the model is called again to finish.
@@ -8270,27 +8293,40 @@ function maybeWarnByteCap(loop, warned) {
     if (loop && loop._llmCallInFlight && loop._earlySay?.result?.emitted) {
       loop._respondedOnce = true
       loop._deliveringLine = null
+      loop._joinedLines = null
     }
     // A player line whose reply was still being written is not lost with the
     // turn: hold it for after the death turn, like a line that arrives now.
     // (_respondedOnce: a reply already went out, or the line is now held, so
     // no other teardown path re-sends it.)
+    const held = []
     if (loop && !loop._respondedOnce) {
       const trig = loop._triggerData
       const trigText = trimmed(trig?.text ?? trig?.message)
       if (trigText && trig?.playerSpoke === true && classifyChatEvent(loop._triggerEvent, trig).isPlayerChat) {
         loop._respondedOnce = true
-        deathHeld.push({ event: loop._triggerEvent, data: trig })
-        dropOwedCopy(trig)
+        held.push({ event: loop._triggerEvent, data: trig })
         logger.info?.(`[sei/orch] unanswered player line held until the death turn (loop=${loop.id})`)
       }
     }
     // Same for a line delivered mid-action whose reply was being written.
     if (loop && loop._deliveringLine) {
-      deathHeld.push(loop._deliveringLine)
-      dropOwedCopy(loop._deliveringLine.data)
+      held.push(loop._deliveringLine)
       loop._deliveringLine = null
       logger.info?.(`[sei/orch] mid-action player line held until the death turn (loop=${loop.id})`)
+    }
+    // T888: and for the lines that joined this turn. They come back with it as
+    // one line, the way they were being answered.
+    if (loop && loop._joinedLines) {
+      const first = held.pop()
+      held.push({ event: first?.event ?? 'sei:chat_received', data: withJoinedLines(loop, first?.data ?? null) })
+      loop._joinedLines = null
+      logger.info?.(`[sei/orch] joined player line held until the death turn (loop=${loop.id})`)
+    }
+    for (const h of held) {
+      dateEvent(h.data, loop._causedAt)
+      deathHeld.push(h)
+      dropOwedCopy(h.data)
     }
     if (loop && loop._llmCallInFlight) {
       try { loop.abortController.abort() } catch {}

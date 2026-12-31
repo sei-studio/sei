@@ -772,7 +772,10 @@ than the press (`isHushed`), so nobody hears it or reacts to it. Any new place
 that sets `loop._currentIterationTrigger` for something NEW has to set
 `loop._causedAt`, too, or her line about it stays unheard after a press. A
 lookup (`lookupActions`) and an unanswered line brought back keep the old date.
-In her own history the line stands as said, as in the app. Pinned by
+In her own history the line stands as said, as in the app. Known limit: a
+warning that was left out counts as heard there, so she does not say it again
+in the same words, and the prompt tells her not to repeat it. Chess and Draw!
+date their call lines the same way (chess.md, draw.md). Pinned by
 `orchestrator.interruptButton.test.js` and `useVoiceStore.leaving.test.ts`.
 
 **Memory.** Per-character memory directory.

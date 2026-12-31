@@ -1178,9 +1178,10 @@ export interface SpokenLineContext {
    */
   replyTiming?: SpokenReplyTiming;
   /**
-   * T888: a line from her game session: when the event it answers happened
-   * (Date.now(); bot/brain/causedAt.js). Such a line belongs to no chat turn,
-   * so this is how the interrupt button knows it was already under way.
+   * T888: a line from a game (her game session, chess, Draw!): when what it
+   * answers happened (Date.now(); bot/brain/causedAt.js). Such a line belongs
+   * to no chat turn, so this is how the interrupt button knows it was already
+   * under way.
    * Never sent to TTS.
    */
   causedAt?: number;
