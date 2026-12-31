@@ -1103,6 +1103,21 @@ snapshot). It is sent on every renderer load; `first_of_process` marks the
 launch's own; `window_visible` is false when the window was still hidden
 (a login launch loads its view before anyone opens Sei), so filter
 `first_of_process = true AND window_visible = true` for launch time.
+261231: `window_created` to `scope` is split. `scope_yield_done` = the
+window's wiring plus main's one turn of its event loop (what Chromium queued
+on the main thread); `scope_module_loaded` = the step's own small chunk;
+`supabase_load_start` to `supabase_loaded` = the supabase-js package, loaded
+by the first Supabase client wherever that is made (today inside this step),
+to `supabase_client` = creating it; `session_file_read` = the first read of
+session.bin came back (the file, plus the wait for main's thread to be free
+again); `session_decrypted` = safeStorage opened it (absent when the launch was
+signed out or the file cannot be decrypted; a sign-in later in the same run
+stamps it then, so filter `first_of_process`). `supabase_package_fallback_ms`
+is present only when the one-file supabase-js did not load and the installed
+package was used: any launch with it is a packaging fault to look into. Times only, nothing of the session. A package is a tree of
+unpacked files next to app.asar, so on Windows a slow load span usually means
+file opens (disk, antivirus); since the same date a build ships supabase-js as
+one file inside app.asar (`scripts/lib/supabaseBundle.mjs`).
 261211 (T671): `services` splits `migrations` to `ipc_ready`: up to it is
 the supervisor and game-service wiring (now with a yield to main's event
 loop between steps, `bootYield.ts`), after it the handler registration alone.

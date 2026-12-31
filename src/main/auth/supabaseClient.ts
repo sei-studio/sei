@@ -21,6 +21,7 @@
 import type { SupabaseClient, SupabaseClientOptions, User } from '@supabase/supabase-js';
 import { getSupabaseUrl, getSupabaseAnonKey } from '../env';
 import { supabaseSdk } from './supabaseSdk';
+import { markStartup } from '../startupMarks';
 
 /** supabase-js's createClient, loaded on the first call (T780, supabaseSdk.ts). */
 function createClient(url: string, key: string, options: SupabaseClientOptions<'public'>): SupabaseClient {
@@ -87,6 +88,7 @@ export function getClient(): SupabaseClient {
     // 261029: bound every auth request (see withAuthRequestTimeout).
     global: { fetch: withAuthRequestTimeout() },
   });
+  markStartup('supabase_client');
   return client;
 }
 
