@@ -30,6 +30,8 @@ export const BACK_MS = 320;
 const STILL = 0.004;
 /** Seconds a walker takes from the pixels of the ground to going between them, and back. */
 const FREE_S = 0.3;
+/** Reaches over all of the picture: many spots are looked at with one wait for the graphics card. */
+const WHOLE = 1e5;
 
 function wayOf(w: Walker): number {
   if (!w.going && !w.route.length) return 0;
@@ -57,16 +59,17 @@ export class IdleShow {
     e.glides = true;
     this.had = { yaw: e.yaw, k: e.k, pan: e.pan };
     this.round = new Round({ seed: o.seed ?? Date.now(), seconds: o.seconds, from: { k: e.k, yaw: e.yaw, u, v } });
+    const shows = (p: Vec3, thick: number, look: (x: number, y: number) => ReturnType<Engine['look']>): boolean => {
+      const q = project(p, e.cam, e.origin), x = Math.round(q[0]), y = Math.round(q[1]), h = look(x, y)(x, y);
+      return !!h && h.depth > q[2] - thick;
+    };
     this.world = {
       get people() { return [...s.crowd.all.values()].map((w) => somebody(w, s.crowd.canRoam(w))); },
       get frame() { return { w: e.cw, h: e.ch, fit: e.fit, most: e.most, reach: (yaw: number) => e.reach(yaw, true) }; },
       get grown() { return s.grown(); },
       get quiet() { return o.quiet?.() ?? 0; },
-      ask: (id, wait) => s.crowd.roam(id, (p) => this.world.seen(p), wait),
-      seen: (p, thick = 0.9) => {
-        const q = project(p, e.cam, e.origin), x = Math.round(q[0]), y = Math.round(q[1]), h = e.look(x, y, 0)(x, y);
-        return !!h && h.depth > q[2] - thick;
-      },
+      ask: (id, wait) => { const at = e.look(0, 0, WHOLE); return s.crowd.roam(id, (p) => shows(p, 0.9, () => at), wait); },
+      seen: (p, thick = 0.9) => shows(p, thick, (x, y) => e.look(x, y, 0)),
     };
   }
 

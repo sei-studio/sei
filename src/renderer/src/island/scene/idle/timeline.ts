@@ -340,7 +340,7 @@ export class Round {
     throw new Error('the wide look can always be had');
   }
 
-  /** The turn is never next to the wide look: both show everything. Along with somebody comes after some of the others, never twice in a row. */
+  /** The turn is never next to the wide look: both show everything. The walks lie between them, so there are never two in a row. */
   private deal(): void {
     const mixed = <T>(a: T[]): T[] => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.roll() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
     const rest = mixed<Move>(['near', 'way', 'small']);
