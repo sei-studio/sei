@@ -168,7 +168,9 @@ stays in Settings > Account because it is an account setting).
   carries `model_id` / `model_remapped` (`surfaceModelProps`).
 - Retired ids of the OpenAI-compatible providers (261231, T898): five defaults
   were dead (gpt-5-mini since 2026-12-11). `SHUTDOWNS` in `modelRetirement.js`
-  maps exact ids from their shutdown date to the model the provider names;
+  maps exact ids from their shutdown date to the model the provider names,
+  or to a cheaper one where that costs more than the retired model did (the
+  player pays; exceptions are marked in the table);
   gpt-4o(-mini) and gpt-4.1(-mini) follow on 2027-01-14. It is applied when a
   provider is built, in the model list, in Playtime's My keys and in
   `surfaceModelProps`, and never on a base URL that is not the provider's own.

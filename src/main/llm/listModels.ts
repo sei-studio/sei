@@ -155,7 +155,8 @@ export async function listProviderModels(provider: ProviderKind, typedKey?: stri
         .map((m) => (m?.name ?? '').replace(/^models\//, ''))
         // 261221 (T759): Google still LISTS ids it no longer serves to new
         // users (gemini-2.5-flash, -flash-lite, -pro answer 404); hide them.
-        .filter((id) => Boolean(id) && !isRetiredModel('gemini', id));
+        // -flash-lite still runs for a player who has it saved (T898).
+        .filter((id) => Boolean(id) && id !== 'gemini-2.5-flash-lite' && !isRetiredModel('gemini', id));
     } else if (provider === 'anthropic') {
       const key = await keyFor(provider, typedKey);
       if (!key) return { models: [], error: 'no_api_key' };

@@ -3,6 +3,7 @@
 // for ids that players have saved, and what the new defaults need in a request.
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { DEFAULT_MODELS, OPENAI_COMPAT_BASE_URLS, modelVision } from '../../../shared/llmCatalog'
+import { MODEL_PRICES } from '../../../shared/llmUsage'
 import { createLlmProvider } from './index.js'
 import { isRetiredModel, resolveRetiredModel, _resetRetiredModelLogForTests } from './modelRetirement.js'
 import { isModelUnavailableError } from './modelRefusal.js'
@@ -25,7 +26,7 @@ describe('retired ids of the OpenAI-compatible providers', () => {
   })
 
   it('every old default runs the replacement', () => {
-    expect(to('openai', 'gpt-5-mini')).toBe('gpt-6.1-terra') // OpenAI names it
+    expect(to('openai', 'gpt-5-mini')).toBe(DEFAULT_MODELS.openai)
     expect(to('groq', 'llama-3.3-70b-versatile')).toBe(DEFAULT_MODELS.groq)
     expect(to('cerebras', 'llama-3.3-70b')).toBe(DEFAULT_MODELS.cerebras)
     expect(to('together', 'meta-llama/Llama-3.3-70B-Instruct-Turbo')).toBe(DEFAULT_MODELS.together)
@@ -33,16 +34,41 @@ describe('retired ids of the OpenAI-compatible providers', () => {
     expect(to('deepseek', 'deepseek-chat')).toBe(DEFAULT_MODELS.deepseek)
   })
 
-  it('a picked id runs the one its provider names, and that one is not retired', () => {
+  it('a picked id runs a living model that costs no more, where the provider has one', () => {
     const cases = [
-      ['openai', 'gpt-5', 'gpt-6.2-sol'], ['openai', 'gpt-5-nano-2025-08-07', 'gpt-6-luna'], ['openai', ' GPT-5 ', 'gpt-6.2-sol'],
-      ['openai', 'o4-mini', 'gpt-5.6-terra'], ['openai', 'gpt-4.1-nano', 'gpt-5.6-luna'], ['openai', 'gpt-4o-2024-05-13', 'gpt-5.6-sol'],
-      ['groq', 'qwen/qwen3.6-27b', 'qwen/qwen3.8-27b'], ['groq', 'gemma2-9b-it', 'openai/gpt-oss-20b'], ['cerebras', 'gemma-4-31b', 'qwen-3.8-27b'],
+      ['openai', 'gpt-5', 'gpt-6.1-terra'], ['openai', 'gpt-5-nano-2025-08-07', 'gpt-6-luna'], ['openai', ' GPT-5 ', 'gpt-6.1-terra'],
+      ['openai', 'o3', 'gpt-6.1-terra'], ['openai', 'gpt-5-chat-latest', 'gpt-6.1-terra'], ['openai', 'gpt-5.2-chat-latest', 'gpt-6.1-terra'],
+      ['openai', 'gpt-4o-2024-05-13', 'gpt-6.1-terra'], ['openai', 'gpt-5-pro', 'gpt-6.2-sol'], ['openai', 'o1', 'gpt-5.6-sol'],
+      ['openai', 'o4-mini', 'gpt-6-luna'], ['openai', 'o3-mini', 'gpt-6-luna'], ['openai', 'gpt-3.5-turbo', 'gpt-6-luna'],
+      ['openai', 'gpt-4.1-nano', 'gpt-6-luna'], ['openai', 'gpt-5.1-codex-mini', 'gpt-6-luna'],
+      ['groq', 'qwen/qwen3-32b', 'openai/gpt-oss-20b'], ['groq', 'meta-llama/llama-4-maverick-17b-128e-instruct', 'openai/gpt-oss-20b'],
+      ['groq', 'moonshotai/kimi-k2-instruct', 'openai/gpt-oss-120b'], ['groq', 'gemma2-9b-it', 'openai/gpt-oss-20b'],
+      ['groq', 'qwen/qwen3.6-27b', 'qwen/qwen3.8-27b'], ['cerebras', 'gemma-4-31b', 'qwen-3.8-27b'],
+      ['gemini', 'gemini-2.5-flash', 'gemini-3.5-flash-lite'], ['gemini', 'gemini-2.5-pro', 'gemini-3.5-flash-lite'],
+      ['gemini', 'gemini-2.0-flash', 'gemini-3.1-flash-lite'], ['gemini', 'gemini-2.0-flash-lite-001', 'gemini-3.1-flash-lite'],
+      ['gemini', 'gemini-2.5-flash-lite-preview-09-2025', 'gemini-3.1-flash-lite'], ['gemini', 'models/gemini-1.5-flash-8b', 'gemini-3.1-flash-lite'],
     ]
     for (const [kind, from, want] of cases) {
       expect(`${from} ${to(kind, from)}`).toBe(`${from} ${want}`)
       expect(isRetiredModel(kind, want, at('2030-01-01'))).toBe(false)
     }
+  })
+
+  it('never picks a model with a higher list price than the saved one, by our price table', () => {
+    const dearer = []
+    for (const [kind, id] of Object.entries(MODEL_PRICES).flatMap(([id]) => [['openai', id], ['gemini', id], ['anthropic', id]])) {
+      const run = to(kind, id, at('2027-12-31'))
+      const [was, now] = [MODEL_PRICES[id], MODEL_PRICES[run]]
+      if (run !== id && now && (now.in > was.in || now.out > was.out || (now.cw ?? now.in) > (was.cw ?? was.in))) dearer.push(id)
+    }
+    // OpenAI has nothing cheaper than what these run.
+    expect(dearer.sort()).toEqual(['gpt-4.1-nano', 'gpt-5-nano'])
+  })
+
+  it('gemini-2.5-flash-lite is still served and runs as picked; the 3.1 one is used only while it is served', () => {
+    for (const m of ['gemini-2.5-flash-lite', 'models/gemini-2.5-flash-lite']) expect(to('gemini', m)).toBe(m)
+    expect(to('gemini', 'gemini-2.0-flash', at('2027-05-06'))).toBe('gemini-3.1-flash-lite')
+    expect(to('gemini', 'gemini-2.0-flash', at('2027-05-07'))).toBe('gemini-3.5-flash-lite')
   })
 
   it('gpt-4o, gpt-4o-mini, gpt-4.1 and gpt-4.1-mini run as picked until 2027-01-14', () => {
@@ -64,7 +90,7 @@ describe('retired ids of the OpenAI-compatible providers', () => {
     }
     expect(to('openai', 'gpt-5-mini', { ...gateway, baseURL: 'https://api.openai.com.evil.test/v1' })).toBe('gpt-5-mini')
     for (const baseURL of ['https://api.openai.com/v1/', 'https://eu.api.openai.com/v1']) {
-      expect(to('openai', 'gpt-5-mini', { ...gateway, baseURL })).toBe('gpt-6.1-terra')
+      expect(to('openai', 'gpt-5-mini', { ...gateway, baseURL })).toBe('gpt-6-luna')
     }
   })
 })
@@ -91,9 +117,11 @@ describe("the bot's requests", () => {
     }
   })
 
-  it('openai: a saved gpt-5-mini goes to the Responses API as gpt-6.1-terra, no pick as gpt-6-luna', async () => {
-    expect(await sentBy('openai', { model: 'gpt-5-mini' })).toMatchObject({ url: 'https://api.openai.com/v1/responses', body: { model: 'gpt-6.1-terra' } })
-    expect(await sentBy('openai')).toMatchObject({ url: 'https://api.openai.com/v1/responses', body: { model: 'gpt-6-luna' } })
+  it('openai: a saved gpt-5 goes to the Responses API as gpt-6.1-terra, gpt-5-mini and no pick as gpt-6-luna', async () => {
+    expect(await sentBy('openai', { model: 'gpt-5' })).toMatchObject({ url: 'https://api.openai.com/v1/responses', body: { model: 'gpt-6.1-terra' } })
+    for (const entry of [{ model: 'gpt-5-mini' }, {}]) {
+      expect(await sentBy('openai', entry)).toMatchObject({ url: 'https://api.openai.com/v1/responses', body: { model: 'gpt-6-luna' } })
+    }
   })
 
   it('a custom address keeps the saved id and the request it had', async () => {
@@ -119,6 +147,11 @@ describe("the bot's requests", () => {
 })
 
 describe('around it', () => {
+  it('DeepSeek: the name its docs list with vision sees pictures, the older ones do not', () => {
+    expect(modelVision('deepseek', 'deepseek-flash')).toBe('yes')
+    for (const m of ['deepseek-v4-flash', 'deepseek-v4-pro', 'deepseek-flash-x']) expect(modelVision('deepseek', m)).toBe('no')
+  })
+
   it('the new OpenAI default sees pictures', () => {
     expect(modelVision('openai', DEFAULT_MODELS.openai)).toBe('yes')
     expect(modelVision('openrouter', 'openai/gpt-6-luna')).toBe('yes')

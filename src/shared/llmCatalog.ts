@@ -182,7 +182,9 @@ export function modelVision(provider: ProviderKind, model: string): VisionVerdic
       if (/gpt-3\.5|davinci|babbage/.test(m)) return 'no';
       return 'unknown';
     case 'deepseek':
-      return 'no'; // V4 Flash/Pro are text-only (260816)
+      // V4 Flash/Pro are text-only (260816). The docs list vision for the name
+      // deepseek-flash only (261231).
+      return m === 'deepseek-flash' ? 'yes' : 'no';
     case 'qwen':
       if (/-vl|omni/.test(m)) return 'yes';
       return 'no'; // qwen-plus/max/turbo/qwen3-* text models

@@ -33,11 +33,11 @@ beforeEach(() => {
 
 describe('retired Gemini ids', () => {
   it('recognises the 1.x / 2.0 / 2.5 ids only, for gemini only', () => {
-    for (const id of ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-001',
+    for (const id of ['gemini-2.5-flash', 'gemini-2.5-flash-lite-preview-09-2025', 'gemini-2.5-pro', 'gemini-2.0-flash', 'gemini-2.0-flash-001',
       'gemini-1.5-flash', 'gemini-1.5-pro-latest', 'gemini-pro', 'models/gemini-2.5-flash', ' gemini-2.5-flash ']) {
       expect(isRetiredModel('gemini', id)).toBe(true)
     }
-    for (const id of ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemma-3-27b-it', 'gemini-25-flash']) {
+    for (const id of ['gemini-2.5-flash-lite', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-flash-latest', 'gemma-3-27b-it', 'gemini-25-flash']) {
       expect(isRetiredModel('gemini', id)).toBe(false)
     }
     expect(isRetiredModel('openrouter', 'gemini-2.5-flash')).toBe(false)

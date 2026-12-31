@@ -43,7 +43,8 @@ afterEach(() => {
 
 describe('a saved retired model', () => {
   it.each([
-    ['openai', 'gpt-5-mini', 'gpt-6.1-terra'],
+    ['openai', 'gpt-5-mini', 'gpt-6-luna'],
+    ['openai', 'gpt-5', 'gpt-6.1-terra'],
     ['openai', 'gpt-4o-mini', 'gpt-4o-mini'],
     ['groq', 'llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
     ['cerebras', 'llama-3.3-70b', 'gpt-oss-120b'],
@@ -64,6 +65,13 @@ describe('a saved retired model', () => {
     vi.setSystemTime(new Date('2027-01-14T00:00:00Z'));
     cfg.value = saved('openai', 'gpt-4o-mini');
     expect((await buildLocalProviderFor('openai')).model).toBe('gpt-6-luna');
+  });
+
+  it('Gemini: the list leaves out what a new key is refused, retired or not', async () => {
+    const ids = ['gemini-2.5-flash', 'gemini-2.5-flash-lite', 'gemini-2.0-flash', 'gemini-3.1-flash-lite', 'gemini-3.5-flash-lite'];
+    vi.stubGlobal('fetch', async () => new Response(JSON.stringify({ models: ids.map((id) => ({ name: `models/${id}` })) })));
+    cfg.value = saved('gemini', 'gemini-2.5-flash-lite');
+    expect((await listProviderModels('gemini')).models.map((m) => m.id)).toEqual(['gemini-3.1-flash-lite', 'gemini-3.5-flash-lite']);
   });
 
   it('is not offered in the model list, except on a custom address', async () => {

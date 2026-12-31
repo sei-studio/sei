@@ -25,7 +25,7 @@ async function shown(provider: string, entry?: Record<string, string>): Promise<
 describe('the model shown in My keys', () => {
   it('follows the retired-model mapping', async () => {
     expect(await shown('openai')).toBe('gpt-6-luna');
-    expect(await shown('openai', { model: 'gpt-5-mini' })).toBe('gpt-6.1-terra');
+    expect(await shown('openai', { model: 'gpt-5-mini' })).toBe('gpt-6-luna');
     expect(await shown('gemini', { model: 'gemini-2.5-flash' })).toBe('gemini-3.5-flash-lite');
     expect(await shown('openai', { model: 'gpt-4o-mini' })).toBe('gpt-4o-mini');
   });
