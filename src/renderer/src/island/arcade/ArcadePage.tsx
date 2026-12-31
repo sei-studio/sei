@@ -2,7 +2,7 @@
  * The Arcade (T904): one big machine. Our own games are its buttons, the chosen one is on its screen, with the companions next to its name.
  * The machine is drawn (machine.ts); what can be pressed and read lies over it.
  */
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { playGame } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
 import { IslandIcon } from '../IslandIcon';
@@ -16,6 +16,9 @@ import styles from './Arcade.module.css';
 import { ARCADE } from './games';
 import { layout, type Rect } from './machine';
 import { MachineView } from './MachineView';
+
+/** Without a machine by then the page is used without it. */
+const LATE_MS = 1500;
 
 const at = (r: Rect): React.CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
 
@@ -32,11 +35,18 @@ export function ArcadePage({ view }: { view: PlaceView }): React.ReactElement {
   const play = useRef<HTMLButtonElement | null>(null);
   // The keyboard starts at Play: the game of the last time is already chosen.
   useLayoutEffect(() => play.current?.focus({ preventScroll: true }), []);
+  // The words come with the machine they stand on, but never wait long for it.
+  const [drawn, setDrawn] = useState<'soon' | 'late' | 'yes'>('soon');
+  const onShown = useCallback(() => setDrawn('yes'), []);
+  useEffect(() => {
+    const late = setTimeout(() => setDrawn((d) => (d === 'soon' ? 'late' : d)), LATE_MS);
+    return () => clearTimeout(late);
+  }, []);
   return (
     <div className={page.page} data-arcade>
       <PageBar title={t('Arcade')}>{who ? <SuggestGame characterId={who.id} /> : null}</PageBar>
-      <div ref={ref} className={`${page.under} ${styles.room}`}>
-        <MachineView games={ARCADE} machine={m} size={size} chosen={chosen} over={over} />
+      <div ref={ref} className={`${page.under} ${styles.room}`} data-drawn={drawn}>
+        <MachineView games={ARCADE} machine={m} size={size} chosen={chosen} over={over} onShown={onShown} />
         <div className={`${page.info} ${styles.info}`} style={{ left: m.screen.x, width: m.screen.w, bottom: size.h - m.screen.y - m.screen.h }}>
           {lock ? <p>{lock}</p> : null}
           <h2 aria-live="polite">{t(game.name)}</h2>

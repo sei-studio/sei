@@ -7,6 +7,15 @@
   position: absolute;
 }
 
+/* No words in an empty room; a late machine leaves plain buttons. */
+.room[data-drawn='soon'] > :not(.machine) {
+  opacity: 0;
+}
+
+.room[data-drawn='late'] .play:enabled {
+  background: var(--isl-yellow);
+}
+
 .machine {
   left: 0;
   top: 0;
