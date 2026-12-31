@@ -4,8 +4,9 @@
  */
 import island from './island.json';
 import models from './models.json';
+import { AXIS } from './camera';
 import { lift, snap, type Vec3 } from './math';
-import { PORTAL_MODEL } from './portal';
+import { ARCADE_MODEL, PORTAL_MODEL } from './portal';
 import type { BuildingId, SpotId } from './index';
 
 export interface LandBlock { id: string; x: number[]; y: number[]; z: number; bottom: number }
@@ -40,7 +41,7 @@ export const MODELS = models as Record<string, ModelInfo>;
 
 /** which model stands for which building */
 const BUILDING_MODEL: Record<BuildingId, string> = {
-  portal: PORTAL_MODEL, guild: 'guild', campfire: 'camp', yourHouse: 'home', workshop: 'workshop', tower: 'lookout-tower', terminal: 'terminal',
+  portal: PORTAL_MODEL, guild: 'guild', campfire: 'camp', yourHouse: 'home', workshop: 'workshop', tower: 'lookout-tower', terminal: 'terminal', arcade: ARCADE_MODEL,
   house1: 'sui', house2: 'pot', house3: 'penguin', house4: 'stone-cottage', house5: 'timber-house',
 };
 const BUILDING_OF = new Map(Object.entries(BUILDING_MODEL).map(([id, m]) => [m, id as BuildingId]));
@@ -67,9 +68,26 @@ export const itemOf = (id: BuildingId): Item => {
 };
 export const BUILDING_IDS = Object.keys(BUILDING_MODEL) as BuildingId[];
 
+/** From the middle of the roof to where nothing of a building is cut off, and from its foot to the front of its plot, in art pixels. */
+const ROOF = 34, PLOT = 24;
+/**
+ * How much lower than usual a town `h` art pixels high in the window has to stand for its highest building to be seen whole,
+ * without the lowest one leaving below; when both do not fit, both give the same.
+ */
+export function lowerBy(items: readonly Item[], yaw: number, h: number): number {
+  const v = items.filter((i) => i.building).map((i) => [i.mid[0], i.mid[1], i.top, i.at[2]] as const).map(([x, y, top, foot]) => { const q = seen(x, y, yaw); return [q - top * 29.3939, q - foot * 29.3939]; });
+  const need = ROOF - h / 2 - (Math.min(...v.map((q) => q[0])) - AXIS), room = h / 2 - PLOT - (Math.max(...v.map((q) => q[1])) - AXIS);
+  return Math.round(Math.max(0, Math.min(need, Math.max(room, (need + room) / 2))));
+}
+/** How far down the screen a spot on the ground at height 0 is, from the pivot. */
+function seen(x: number, y: number, yaw: number): number {
+  const a = (yaw * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a), X = x - PIVOT[0], Y = y - PIVOT[1];
+  return (X * c - Y * s + X * s + Y * c) * 12;
+}
+
 /** Where someone who walks to a building stops: in front of its door, on the ground. */
 export const DOORS: Record<BuildingId, readonly [number, number]> = {
-  portal: [15.7, 4.55], guild: [6.6, 3.5], campfire: [6.0, 11.0], tower: [-2.45, 13.6], terminal: [4.7, 7.6],
+  portal: [15.7, 4.55], guild: [6.6, 3.5], campfire: [6.0, 11.0], tower: [-2.45, 13.6], terminal: [4.7, 7.6], arcade: [12.15, -2.7],
   workshop: [7.35, 13.4], yourHouse: [9.6, 11.2], house1: [1.95, 13.5], house2: [5.7, 14.75], house3: [15.2, 8.0], house4: [2.0, 2.35], house5: [14.2, 11.15],
 };
 /** Where someone stops at a spot that is no building, and which way they look there. */
@@ -100,5 +118,6 @@ export const LIGHTS: Light[] = [
   light([10.1, 5, 3.1], 2, W, 0.8), light([13.7, 3.2, 2.6], 2, W, 0.8),
   light(near('portal', 1.7, 1.9, 1.8), 3, P, 0.5), light(near('portal', 1.5, 2.2, 0.6), 1.6, C, 0.25),
   light(near('terminal', 1, 1.8, 1.4), 2.1, C, 0.6),
+  light(near('arcade', 1.6, 2.6, 0.7), 2.0, W, 0.9), light(near('arcade', 3, 1.95, 1.4), 1.3, W, 0.6), light(near('arcade', 1.6, 2.6, 3.4), 1.5, W, 0.35),
   light(near('workshop', 1, 1, 1.4), 1.4, W, 0.6),
 ];

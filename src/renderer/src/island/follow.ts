@@ -114,8 +114,8 @@ function shared(a: Rect, b: Rect): number {
 /**
  * A box about a building, off the roofs. Over it as long as nothing is hidden
  * there; otherwise beside it, when there is free sky. `level` is the height a
- * box beside it is at. `home`: the building the box is about; without it, the
- * one it would hide most of. Pure.
+ * box beside it is at. `home`: the building the box is about, the last one to
+ * hide; without it, the one it would hide most of. Pure.
  */
 export function freeSpot(
   town: Size,
@@ -126,7 +126,7 @@ export function freeSpot(
   o: { over: Point; home?: Rect; before?: Side },
 ): Point & { side: Side } {
   const at = (p: Point): Rect => ({ left: p.x, top: p.y, right: p.x + s.w, bottom: p.y + s.h });
-  const hidden = (r: Rect): number => roofs.reduce((sum, b) => sum + shared(r, b), 0) / Math.max(1, s.w * s.h);
+  const hidden = (r: Rect): number => (roofs.reduce((sum, b) => sum + shared(r, b), 0) + (o.home ? 2 * shared(r, o.home) : 0)) / Math.max(1, s.w * s.h);
   const over = at(o.over);
   let best: Point & { side: Side } = { ...o.over, side: 'over' };
   let least = hidden(over);

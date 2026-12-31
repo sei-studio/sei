@@ -15,7 +15,7 @@ export type { IdleOptions } from './idle/show';
 export type { GrowView } from './grow/plan';
 export type { HouseView, PartView } from './grow/dress';
 
-export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
+export type BuildingId = 'portal' | 'guild' | 'campfire' | 'tower' | 'terminal' | 'arcade' | 'workshop' | 'yourHouse' | 'house1' | 'house2' | 'house3' | 'house4' | 'house5';
 /** Spots people walk to that are no building. */
 export type SpotId = 'bridge' | 'jetty' | 'bigTree';
 export type PlaceId = BuildingId | SpotId;

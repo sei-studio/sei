@@ -18,14 +18,11 @@ import type { TownBuilding } from '@shared/town';
 /** Actions that first need to know which companion. */
 export type WhoAction = 'chat' | 'call' | 'play' | 'share';
 
-/** A building that asks which companion. */
-export type AskingPlace = TownBuilding | 'arcade';
-
 /** The one small box open on the bare island, if any. */
 export type IslandBox =
   | { kind: 'quick-chat'; characterId: string }
   /** `at`: the building that asked; without one it opens over the buttons. */
-  | { kind: 'who'; action: WhoAction; at?: AskingPlace }
+  | { kind: 'who'; action: WhoAction; at?: TownBuilding }
   | { kind: 'menu' }
   | { kind: 'guild' }
   | { kind: 'workshop' }

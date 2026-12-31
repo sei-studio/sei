@@ -64,6 +64,7 @@ export const ANCHORS: Readonly<Record<string, readonly Anchor[]>> = {
   campfire: [a(6.85, 9.65, 'l', { hand: 'f' }), a(6.95, 8.85, 'l', { ...one, stay: true, hand: 'f' }), a(6.75, 10.6, 'l', { ...one, hand: 'f' })],
   tower: [a(-2.4, 14.35, 'f', { most: 1 }), a(-2.05, 14.3, 'f', { group: true }), a(-1.7, 14.3, 'f', one), a(-4.75, 14.35, 'l', one)],
   terminal: [a(5.75, 6.4, 'l', { hand: 'r', most: 2 }), a(6.35, 5.7, 'l', { hand: 'r' })],
+  arcade: [a(14.05, -2.35, 'f', { most: 2, hand: 'l' }), a(14.1, -1.7, 'f', one), a(10.65, -2.7, 'f', one)],
   workshop: [a(7.45, 14.2, 'r', { hand: 'l' }), a(6.75, 14.6, 'r', { ...one, hand: 'r' })],
   portal: [a(17.95, 4.05, 'l', { most: 1 }), a(13.35, 5.55, 'r', { hand: 'l', most: 1, stay: true })],
   stairs: [a(8.95, 5.15, 'f', one), a(8.95, 5.9, 'f', one), a(8.45, 5.95, 'f', { group: true })],

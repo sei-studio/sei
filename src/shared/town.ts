@@ -8,7 +8,6 @@
  * The main process holds the one true state (src/main/town/); the drawn island
  * shows it (src/renderer/src/island/).
  */
-import { ARCADE_BUILT } from './arcade';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import type { Find } from './grow/parts';
 import { houseLine, type HousePlace } from './grow/words';
@@ -16,15 +15,13 @@ import { atWhere, sayAct, toWhere, type ActSpot, type TownChoice, type Where } f
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
-export const TOWN_BUILDINGS = ['portal', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', ...TOWN_HOUSES] as const;
+export const TOWN_BUILDINGS = ['portal', 'arcade', 'guild', 'campfire', 'tower', 'terminal', 'workshop', 'yourHouse', ...TOWN_HOUSES] as const;
 export type TownBuilding = (typeof TOWN_BUILDINGS)[number];
 /** Spots worth going to that are no building. */
 export const TOWN_SPOTS = ['bridge', 'jetty', 'bigTree'] as const;
 export type TownSpot = (typeof TOWN_SPOTS)[number];
 export type TownPlace = TownBuilding | TownSpot;
-/** Its name joins TOWN_BUILDINGS with the scene's own; until then the types do not have it. */
-const ARCADE = 'arcade' as string as 'portal';
-export const TOWN_PLACES: readonly TownPlace[] = [...TOWN_BUILDINGS, ...(ARCADE_BUILT ? [ARCADE] : []), ...TOWN_SPOTS];
+export const TOWN_PLACES: readonly TownPlace[] = [...TOWN_BUILDINGS, ...TOWN_SPOTS];
 
 export function isTownPlace(v: unknown): v is TownPlace {
   return typeof v === 'string' && (TOWN_PLACES as readonly string[]).includes(v);
@@ -110,11 +107,11 @@ export function homeOf(r: Roster, id: string): TownPlace {
 
 // ── places in words ─────────────────────────────────────────────────────
 
-const PLAIN: Record<Exclude<TownPlace, TownHouse | 'yourHouse'> | 'arcade', { name: string; at: string; alias: readonly string[] }> = {
+const PLAIN: Record<Exclude<TownPlace, TownHouse | 'yourHouse'>, { name: string; at: string; alias: readonly string[] }> = {
   campfire: { name: 'campfire', at: 'at the campfire', alias: ['fire', 'camp', 'bonfire', 'fireplace', 'fire pit', 'firepit'] },
   guild: { name: 'guild', at: 'by the guild', alias: ['guild hall', 'guildhall', 'quest board', 'quests'] },
   portal: { name: 'portal', at: 'at the portal', alias: ['gate', 'game portal', 'games portal'] },
-  arcade: { name: 'Arcade', at: 'at the Arcade', alias: ['arcade hall', 'game hall', 'game room'] },
+  arcade: { name: 'Arcade', at: 'at the Arcade', alias: ['arcade machine', 'arcade hall', 'game hall', 'game room'] },
   tower: { name: 'lookout tower', at: 'at the lookout tower', alias: ['tower', 'lookout', 'watchtower', 'watch tower'] },
   terminal: { name: 'Terminal', at: 'at the Terminal', alias: ['computer', 'machine', 'old machine', 'big screen', 'screen'] },
   workshop: { name: 'workshop', at: 'at the workshop', alias: ['work shop', 'crafting table', 'workbench'] },
@@ -122,7 +119,7 @@ const PLAIN: Record<Exclude<TownPlace, TownHouse | 'yourHouse'> | 'arcade', { na
   jetty: { name: 'jetty', at: 'on the jetty', alias: ['dock', 'pier', 'pond', 'lake', 'water', 'fishing spot'] },
   bigTree: { name: 'big tree', at: 'under the big tree', alias: ['tree', 'the tree', 'bigtree', 'old tree'] },
 };
-const NAMED = Object.keys(PLAIN).filter((p) => p !== 'arcade' || ARCADE_BUILT) as Exclude<keyof typeof PLAIN, 'arcade'>[];
+const NAMED = Object.keys(PLAIN) as (keyof typeof PLAIN)[];
 
 const residentIn = (r: Roster, house: TownHouse): string | null => {
   for (const [id, h] of r.houseOf) if (h === house) return id;
@@ -253,7 +250,7 @@ export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { ki
 export function placeOfDoing(d: TownDoing): TownPlace {
   if (d.kind === 'call') return 'campfire';
   if (d.kind === 'share') return 'tower';
-  return ARCADE_BUILT && (d.kind === 'chess' || d.kind === 'draw') ? ARCADE : 'portal';
+  return d.kind === 'chess' || d.kind === 'draw' ? 'arcade' : 'portal';
 }
 
 export interface TownStand {

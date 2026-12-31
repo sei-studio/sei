@@ -18,7 +18,6 @@
  * caption-like names ('Suggest a game') are translated at the display site.
  */
 
-import { ARCADE_BUILT } from '@shared/arcade';
 import { GAME_CATALOG } from '@shared/games';
 import { BACKSEAT_GAMES } from '@shared/backseatGames';
 import { t } from './i18n';
@@ -135,9 +134,8 @@ export type GamesShown = 'all' | 'portal' | 'arcade';
 
 const OUR_OWN: ReadonlySet<string> = new Set(['chess', 'draw']);
 
-/** Until there is an Arcade in the town, the Portal has our own games too: no game may be out of reach. */
 export function gamesShown(shown: GamesShown): GameDef[] {
   if (shown === 'arcade') return GAMES.filter((g) => OUR_OWN.has(g.id));
-  if (shown === 'portal' && ARCADE_BUILT) return GAMES.filter((g) => !OUR_OWN.has(g.id));
+  if (shown === 'portal') return GAMES.filter((g) => !OUR_OWN.has(g.id));
   return GAMES;
 }

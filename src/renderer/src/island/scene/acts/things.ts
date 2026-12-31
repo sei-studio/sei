@@ -146,7 +146,7 @@ export const THINGS: Record<string, Thing> = {
   'small rainbow': one(Array.from({ length: 15 }, (_, y) => Array.from({ length: 30 }, (_, x) => 'royluv'[Math.floor((14.6 - Math.hypot(x - 14.5, y - 14.5)) / 1.1)] ?? '.').join('')), { soft: true }),
 };
 /** Same name, another picture for one activity. */
-export const OTHERWISE: Record<string, string> = { 'fur_brush brush': 'fur brush' };
+export const OTHERWISE: Record<string, string> = { 'fur_brush brush': 'fur brush', 'arcade_stool warm drink': 'mug of cocoa' };
 /** Water from the can, while it is held low. */
 export const DROPS: Thing = many(4, [["'..'", '....', "..'.", "'...", '....', ".'.'", '....'], ['....', "'.'.", '....', "...'", ".'..", '....', "'.'."]], { dx: 11, dy: 9 });
 /** The skipping rope: over the head, then under the feet. */

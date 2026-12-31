@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { camera } from './camera';
 import { cloudOf } from './cloud';
 import { itemOf, MODELS } from './layout';
-import { bitsAt, LIT_BELOW, mark, MOVES, OWN, PART, PORTAL_MODEL, SHINES, stepAt, STEPS } from './portal';
+import { ARCADE_MODEL, bitsAt, LIT_BELOW, mark, MOVES, OWN, PART, PORTAL_MODEL, SHINES, stepAt, STEPS } from './portal';
 
 const file = (n: string): Uint8Array => { const b = fs.readFileSync(path.join(__dirname, 'assets', n)); return new Uint8Array(b[0] === 31 ? zlib.gunzipSync(b) : b); };
 /** Width and height from the head of a png. */
@@ -42,6 +42,22 @@ describe('what changes its colour', () => {
     expect(part).toBeGreaterThan(0.1);
     expect(part).toBeLessThan(0.6);
   });
+});
+
+it('the Arcade has rows of its own in the same table, and what keeps its colour is not moved', () => {
+  const own = file('arcade/marks.bin'), c = cloudOf(file(`models/${ARCADE_MODEL}.bin`)), h = size('portal/colours.png')[1];
+  expect(own.length).toBe(c.n * 2);
+  mark(c, own);
+  const rows = (m: Uint8Array): Set<number> => new Set([...m.slice(0, m.length / 2)].map((v) => v & 127).filter(Boolean)), gate = rows(marks), here = rows(own);
+  expect(here.size).toBeGreaterThan(20);
+  expect(Math.min(...here)).toBeGreaterThan(Math.max(...gate));
+  expect(Math.max(...here)).toBeLessThan(h);
+  let kept = 0;
+  for (let i = 0; i < c.n; i++) {
+    const f = c.N[i * 4 + 3];
+    if (own[i] & 127) { expect(f & (MOVES | SHINES)).toBe(MOVES | SHINES); expect(c.C[i * 4 + 1]).toBeLessThan(STEPS); } else { expect(f & MOVES).toBe(0); if (f & OWN) kept++; }
+  }
+  expect(kept / c.n).toBeGreaterThan(0.1);
 });
 
 describe('the parts over it', () => {

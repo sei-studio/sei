@@ -13,8 +13,8 @@ const STANDS: Record<string, Stands> = {
   'toy boat': 'water', 'cart': 'pushed',
 };
 export const standsAt = (what: string): Stands => STANDS[what] ?? 'side';
-/** Nothing to draw: these are there already, at a house or by the fire, and the string is in the kite's picture. */
-export const THERE: ReadonlySet<string> = new Set(['mailbox', 'cat', 'string', 'kettle']);
+/** Nothing to draw: these are there already, at a house, by the fire or at the Arcade, and the string is in the kite's picture. */
+export const THERE: ReadonlySet<string> = new Set(['mailbox', 'cat', 'string', 'kettle', 'game table']);
 /** In a group everybody has one of these. Of other things on the ground, and of these activities, there is only one. */
 const EACH = new Set(['easel', 'fishing rod', 'ball of wool']);
 const ONE = new Set(['thing_show', 'photo_together', 'portrait_draw', 'map_together']);

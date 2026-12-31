@@ -9,6 +9,8 @@ import type { Vec3 } from './math';
 import data from './portal.json';
 
 export const PORTAL_MODEL = 'gate';
+/** Its screen, bulbs and buttons change by the same table, in the rows below the Portal's. */
+export const ARCADE_MODEL = 'arcade';
 /** steps until it is as it was, and the width of the table */
 export const STEPS = data.steps;
 /** side of one part's cell in its picture */
@@ -22,12 +24,12 @@ const INDIGO = (0.25 - 0.045) * 510;
 
 export const stepAt = (seconds: number): number => Math.floor(seconds * data.perSecond) % STEPS;
 
-/** `marks`: per cube its row (and 128: shines), then per cube its column. */
+/** `marks`: per cube its row (and 128: shines), then per cube its column; without a row, 1 there: its colour is its own. */
 export function mark({ n, N, C, V }: Cloud, marks: Uint8Array): void {
   for (let i = 0; i < n; i++) {
     const o = i * 4, row = marks[i] & 127;
     if (marks[i] > 127) N[o + 3] |= SHINES;
-    if (!row) { if (C[o + 2] < INDIGO) N[o + 3] |= OWN; continue; }
+    if (!row) { if (C[o + 2] < INDIGO || marks[n + i]) N[o + 3] |= OWN; continue; }
     N[o + 3] |= MOVES;
     C[o] = row; C[o + 1] = marks[n + i]; C[o + 2] = 0;
     V[o] = V[o + 1] = V[o + 2] = 0;

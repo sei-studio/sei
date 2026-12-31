@@ -89,6 +89,13 @@ describe('a box about a building', () => {
     const p = freeSpot(town, { w: 380, h: 100 }, { x: 650, y: 420 }, 460, [stall, carrot], { over: { x: 460, y: 304 }, home: stall });
     expect(p).toMatchObject({ side: 'right', x: 714 });
   });
+  it('would sooner hide the neighbour than the building it is about', () => {
+    // The Arcade: high up, near the right edge, the guild to the left of it.
+    const arcade: Rect = { left: 975, top: 130, right: 1085, bottom: 295 }, guild: Rect = { left: 690, top: 80, right: 840, bottom: 300 }, box = { w: 305, h: 170 }, tip = { x: 1030, y: 125 };
+    const p = freeSpot(town, box, tip, 165, [arcade, guild], { over: overSpot(town, box, tip, MIN_TOP), home: arcade });
+    expect(p.side).toBe('left');
+    expect(p.x + box.w).toBeLessThan(arcade.left);
+  });
   it('stays over it when both sides are full too', () => {
     const row = [house, { left: 0, top: 80, right: 420, bottom: 600 }, { left: 580, top: 80, right: 1280, bottom: 600 }];
     expect(spot(head, row).side).toBe('over');

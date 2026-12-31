@@ -594,7 +594,7 @@ class Living implements IslandScene {
   /** The pan that holds the focused thing shift css pixels beside the middle, and not far above or below it. */
   private panAim(): [number, number] {
     const e = this.e, p = this.spotOf(this.focused!.on)!, k = e.k, half = e.ch / 2 / k, now = this.placeAt0(p);
-    return panFor(p, e.yaw, (this.focused!.shift * this.scale) / k, clamp(now, -half * 0.4, half * 0.5), e.origin);
+    return panFor(p, e.yaw, (this.focused!.shift * this.scale) / k, clamp(now + e.low, -half * 0.4, half * 0.5) - e.low, e.origin);
   }
   /** How far under the middle of the screen a spot lies when the island is not moved. */
   private placeAt0(p: Vec3): number { const [c, s, k] = camera(this.e.yaw), o = this.e.origin, x = p[0] - o[0], y = p[1] - o[1]; return (x * c - y * s + x * s + y * c) * 12 * k - p[2] * 29.3939 + 88; }

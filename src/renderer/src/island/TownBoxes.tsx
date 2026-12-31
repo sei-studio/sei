@@ -6,6 +6,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
 import type { HomeNextStep } from '@shared/homeNextStep';
+import type { TownBuilding } from '@shared/town';
 import {
   launchHomeNextStep,
   nameInSentence,
@@ -15,7 +16,7 @@ import {
 } from '../lib/homeNextStep';
 import { useT } from '../lib/i18n';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
-import { useIslandStore, type AskingPlace, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
+import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
@@ -35,7 +36,7 @@ const WHO_TITLE: Record<WhoAction, string> = {
 export interface WhoBoxProps {
   action: WhoAction;
   /** The building that asks, if one does. */
-  at?: AskingPlace;
+  at?: TownBuilding;
   party: readonly Character[];
   say: (note: string | null) => void;
 }

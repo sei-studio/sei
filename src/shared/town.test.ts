@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import { ACTS, sayAct, type TownChoice } from './townActs';
-import { placeList, plainTownName, resolveTown, rosterOf, townAround, townStamp, townText, townTool, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
+import { atPlace, placeKind, placeList, placeOfDoing, plainTownName, resolveTown, rosterOf, toPlace, townAround, townStamp, townText, townTool, type StampInput, type TownView, type TownDoing, type TownPlace, type TownStand } from './town';
 
 const SUI: string = DEFAULT_CHARACTER_UUIDS.sui;
 const party = [
@@ -54,10 +54,17 @@ describe('words into places', () => {
   });
 });
 
+it('the Arcade is a place like the others, and our own games are played there', () => {
+  for (const w of ['arcade', 'to the Arcade', 'the game hall', 'arcade machine']) expect(resolveTown(w, roster, SUI), w).toEqual({ place: 'arcade' });
+  expect([atPlace('arcade', roster, SUI), toPlace('arcade', roster, SUI), placeKind('arcade')]).toEqual(['at the Arcade', 'to the Arcade', 'arcade']);
+  const doings: TownDoing[] = [{ kind: 'chess' }, { kind: 'draw' }, { kind: 'game', game: 'Minecraft' }, { kind: 'share' }, { kind: 'call' }];
+  expect(doings.map(placeOfDoing)).toEqual(['arcade', 'arcade', 'portal', 'tower', 'campfire']);
+});
+
 describe('the fixed text', () => {
   it('is short and plain, and lets both have a life somewhere else', () => {
     expect(townText(roster, SUI)).toBe(
-      "You and the player also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. It has a campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty and a big tree. Each of you has a small house there, and every few days you add something to yours. The player's real life is outside it.",
+      "You and the player also meet on a small floating island in Sei, as small figures. You are on it right now, even without a game, and you can walk, wave, dance and look around there. It has a campfire, guild, portal, Arcade, lookout tower, Terminal, workshop, bridge, jetty and a big tree. Each of you has a small house there, and every few days you add something to yours. The player's real life is outside it.",
     );
     expect(townText(rosterOf(party, ''), SUI)).toBe(townText(roster, SUI));
     // A captain on a ship, somebody from a named city: nothing here says where she is from.
@@ -204,7 +211,7 @@ describe('the tool', () => {
     expect(t.description).toContain("Houses: your house, the player's house, Pip's house, Lyra's house.");
     expect(t.description).toContain('asks where you are and what you are doing, or who is there, look first');
     expect(JSON.stringify(t)).not.toMatch(/\bput\b|decor|roof|—|Mika/i);
-    expect(placeList(roster, SUI)).toBe("campfire, guild, portal, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, the player's house, Pip's house, Lyra's house");
+    expect(placeList(roster, SUI)).toBe("campfire, guild, portal, Arcade, lookout tower, Terminal, workshop, bridge, jetty, big tree, your house, the player's house, Pip's house, Lyra's house");
     for (const name of placeList(roster, SUI).split(', ')) expect(resolveTown(name, roster, SUI), name).not.toBeNull();
     expect(JSON.stringify(townTool(rosterOf([...party].reverse(), 'Mika'), SUI))).toBe(JSON.stringify(t));
   });

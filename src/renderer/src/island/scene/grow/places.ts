@@ -63,7 +63,7 @@ export const LANDS: Record<string, LandPlace> = {
     decor: stand(0.6, [['boulder', 21.4, 2.1, 0.1], ['boulder', 22.2, 2.1, 0.3], ['boulder', 22.4, 2.9, 0.1], ['boulder', 21.9, 2.4, 0.75], ['boulder', 20.6, 1.9, 0]]),
   },
 };
-/** Corners of the islets after them. Behind the pool, x 10 to 14.6 and y -6.8 to -1.3, stays free: a building may come there. */
+/** Corners of the islets after them. Behind the pool, x 10 to 14.6 and y -6.8 to -1.3, stands the Arcade. */
 const ISLETS: readonly Vec3[] = [[8.6, 17.7, -0.5], [19.3, 8.2, 0], [4.2, -5.4, 3], [-9, 11.6, 0.3], [18.9, -3.4, 0.8], [13.6, 17.6, 0.4], [3.4, 18.4, -0.4], [-9.7, 4.6, 1.2]];
 const TOPS: readonly string[][] = [['tree'], ['fir'], ['boulder', 'shrub'], ['pillar', 'shrub']];
 /** Where the houses hide the middle of an islet, the places on it that are seen. */

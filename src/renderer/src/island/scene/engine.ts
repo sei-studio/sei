@@ -303,9 +303,10 @@ export class Engine {
     k = Math.min(Math.max(Math.round(k), this.least), this.most);
     if (k === this.k) return false;
     const a = (x - this.cw / 2) * (1 / this.k - 1 / k), b = (y - this.ch / 2) * (1 / this.k - 1 / k);
+    const low = this.low;
     this.zoomed = k !== this.fit;
     this.applyK(k);
-    if (k > this.fit) this.pan = this.held(this.yaw, -a, -b); else this.pan = [0, 0];
+    if (k > this.fit) this.pan = this.held(this.yaw, -a, low - b); else this.pan = [0, 0];
     return true;
   }
 
@@ -318,10 +319,17 @@ export class Engine {
     return [X * c + Y * s, -X * s + Y * c];
   }
 
+  /** Art pixels the whole town stands lower than usual, so that a small window does not cut off the highest building. */
+  get low(): number {
+    if (this.k > this.fit) return 0;
+    if (this.lowFor[0] !== this.yaw || this.lowFor[1] !== this.ch / this.k) this.lowFor = [this.yaw, this.ch / this.k, lowerBy(this.items, this.yaw, this.ch / this.k)];
+    return this.lowFor[2];
+  }
+  private lowFor: [number, number, number] = [NaN, 0, 0];
   /** the picture pixel in the middle of the screen */
   private centre(): [number, number] {
     const [c, s] = this.cam, X = this.pan[0] * c - this.pan[1] * s, Y = this.pan[0] * s + this.pan[1] * c;
-    return [this.origin[2] + (X - Y) * 24, this.origin[3] + AXIS + (X + Y) * 12];
+    return [this.origin[2] + (X - Y) * 24, this.origin[3] + AXIS + (X + Y) * 12 - this.low];
   }
   /** whole picture pixels, then the rest in screen pixels, so nothing trembles by a whole picture pixel */
   offset(): [number, number, number, number] {
