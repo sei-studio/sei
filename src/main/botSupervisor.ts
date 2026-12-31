@@ -405,8 +405,9 @@ export interface BotSupervisorOptions {
    * The live game bot authored a chat message (a reply to a message routed in
    * from the in-app chat while it is in-game). Main persists it to the chat
    * transcript and pushes it to the renderer. Optional — undefined no-ops.
+   * `causedAt`: SpokenLineContext.causedAt.
    */
-  onBotChat?: (characterId: string, text: string) => void;
+  onBotChat?: (characterId: string, text: string, causedAt?: number) => void;
   /**
    * Party redesign §2/§5: the live game bot dispatched a world-acting tool
    * (`name` set) or drained back to idle (`name` null). Main forwards this to
@@ -1653,7 +1654,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // in-app chat (task 4). Deliver it to the chat transcript + renderer. Not
       // a BotStatus event, so return before lifecycleToStatus.
       if (data.type === 'chat') {
-        opts.onBotChat?.(characterId, (data as { text?: string }).text ?? '');
+        const line = data as { text?: string; causedAt?: number };
+        opts.onBotChat?.(characterId, line.text ?? '', line.causedAt);
         return;
       }
       // 261028 facepack pilot: say()'s `expression` (dev flag only). Not a

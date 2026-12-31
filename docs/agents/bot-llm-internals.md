@@ -776,6 +776,22 @@ stood still and said nothing on her own for two minutes. Now:
   whose words reached the cut companion; `interrupt_cuts` minus it is cuts
   whose words never became a turn). Pinned by `bargeInCut.test.js`.
 
+**The interrupt button (T888).** The button is a wish for quiet, not a stop
+order, so the session is not told of it and her work goes on. Every line she
+sends to a call carries `causedAt`, the time of the event it answers
+(`brain/causedAt.js`: the queue dates an event when it first comes in, and it
+keeps that date when it is sent again; `loop._causedAt` is the date of what the
+current turn answers). The renderer leaves out a line whose event is not newer
+than the press (`isHushed`), so nobody hears it or reacts to it. Any new place
+that sets `loop._currentIterationTrigger` for something NEW has to set
+`loop._causedAt`, too, or her line about it stays unheard after a press. A
+lookup (`lookupActions`) and an unanswered line brought back keep the old date.
+In her own history the line stands as said, as in the app. Known limit: a
+warning that was left out counts as heard there, so she does not say it again
+in the same words, and the prompt tells her not to repeat it. Chess and Draw!
+date their call lines the same way (chess.md, draw.md). Pinned by
+`orchestrator.interruptButton.test.js` and `useVoiceStore.leaving.test.ts`.
+
 **Memory.** Per-character memory directory.
 - **Writes are LLM-driven:** the model calls `remember()` / `forget()` to
   maintain an append-only `MEMORY.md`; `PLAYER.md` tracks the other player.

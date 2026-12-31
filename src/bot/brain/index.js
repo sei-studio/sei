@@ -18,6 +18,7 @@ import { playerLabel } from './convoMemory.js'
 import { createSessionState } from './sessionState.js'
 import { loadPlayer, savePlayer, formatPlayerSeedBlock } from './memory/player.js'
 import { Priority, createPriorityQueue, attackedPriority } from './fsm.js'
+import { dateEvent } from './causedAt.js'
 import { idleCadenceMs } from './prompts.js'
 import { sessionActionStats } from './actionStats.js'
 import { lineShape } from './lineShape.js'
@@ -50,13 +51,14 @@ export function createObserveWakeCoalescer(fire, debounceMs = 700) {
     pending = null
     if (!p) return
     clearTimeout(p.timer)
-    try { fire(p.from, p.lines.join(' ')) } catch {}
+    try { fire(p.from, p.lines.join(' '), p.at) } catch {}
   }
   return {
     push(from, line) {
       if (pending && pending.from !== from) flush()
       if (!pending) pending = { from, lines: [], timer: null }
       pending.lines.push(line)
+      pending.at = Date.now()
       clearTimeout(pending.timer)
       pending.timer = setTimeout(flush, debounceMs)
     },
@@ -180,9 +182,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
   // 260708: coalesced wake for observed call lines (see observeSeiChat below).
   // playerSpoke:false → never preempts an in-flight LLM call; voice:true →
   // the turn takes the teammate-voice framing (reply or end silently).
-  const _observeWake = createObserveWakeCoalescer((from, joined) => {
+  const _observeWake = createObserveWakeCoalescer((from, joined, at) => {
     try {
-      queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', {
+      const data = {
         username: from,
         message: joined,
         text: joined,
@@ -190,7 +192,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
         playerSpoke: false,
         seiChat: true,
         voice: true,
-      })
+      }
+      dateEvent(data, at) // when the line was said, not when the wait for more of it ended
+      queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', data)
     } catch (err) {
       logger.warn?.(`[sei/brain] observe wake enqueue failed: ${err.message}`)
     }
