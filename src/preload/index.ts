@@ -215,6 +215,17 @@ const api: RendererApi = {
       return () => ipcRenderer.off(IpcChannel.islandAccount.changed, handler);
     },
   },
+  quests: {
+    look: () => ipcRenderer.invoke(IpcChannel.quests.look),
+    reset: (quest) => ipcRenderer.invoke(IpcChannel.quests.reset, quest),
+    wear: (title) => ipcRenderer.invoke(IpcChannel.quests.wear, title),
+    iAm: (name) => ipcRenderer.invoke(IpcChannel.quests.iAm, name),
+    onDone(cb) {
+      const handler = (_e: Electron.IpcRendererEvent, d: Parameters<typeof cb>[0]) => cb(d);
+      ipcRenderer.on(IpcChannel.quests.done, handler);
+      return () => ipcRenderer.off(IpcChannel.quests.done, handler);
+    },
+  },
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void) {
     const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
     ipcRenderer.on(IpcChannel.chars.portraitRetried, handler);

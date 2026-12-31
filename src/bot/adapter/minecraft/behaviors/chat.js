@@ -20,6 +20,7 @@
 import { logChatIn } from '../../../brain/log.js'
 import { mentionsName } from '../../../names.js'
 import { noteOwner, resolveOwner } from '../observers/snapshot.js'
+import { parseAdvancement } from '../observers/advancements.js'
 
 const STOP_VERBS = new Set(['stop', 'halt', 'cancel', 'nevermind', 'never mind'])
 
@@ -123,6 +124,10 @@ export function lineAudience(bot, speaker, roster, addressed) {
   return { addressedKind, otherHumans }
 }
 
+/** At most this many in ADVANCEMENT_WINDOW_MS: a cheat gives all of them at once. */
+const ADVANCEMENT_MOST = 3
+const ADVANCEMENT_WINDOW_MS = 10_000
+
 export function startChat(bot, config, orchestrator = null) {
   // Mineflayer's high-level `chat` event is fired by a DEPRECATED catch-all
   // pattern (LEGACY_VANILLA_CHAT_REGEX) that runs against EVERY `messagestr` —
@@ -136,12 +141,40 @@ export function startChat(bot, config, orchestrator = null) {
   // BEFORE mineflayer's pattern matcher (also a `messagestr` listener) emits `chat`.
   let _lastMsgPosition = 'chat'
   // Set when the line we are about to see re-emitted as `chat` was already
-  // handled here as a death; the `chat` handler drops that duplicate.
-  let _deathHandled = null
+  // handled here (a death, an advancement); the `chat` handler drops that
+  // duplicate.
+  let _handled = null
+  const advancements = []
+  /**
+   * T904: "Kai has made the advancement [Diamonds!]". It came out of the
+   * `chat` handler below as "the player ran a command", whoever it was about.
+   * It is an event of the game: a "game:" line in her transcript, true and
+   * with the right name, and no turn of its own, as before.
+   */
+  const noteAdvancement = (a) => {
+    const now = Date.now()
+    while (advancements.length && now - advancements[0] > ADVANCEMENT_WINDOW_MS) advancements.shift()
+    if (!a.title || advancements.length >= ADVANCEMENT_MOST) return
+    advancements.push(now)
+    const mine = sameName(a.who, bot.username)
+    const roster = Array.isArray(config?._seiCompanions) ? config._seiCompanions : []
+    const isOwner = !mine && !roster.some((c) => sameName(a.who, c)) &&
+      (sameName(a.who, config.player_username) || sameName(a.who, resolveOwner(bot, config.player_username ?? null, roster)?.username))
+    const who = mine ? 'you' : isOwner ? (config.player_display_name || a.who) : a.who
+    const fact = `${who} just got the advancement "${a.title.slice(0, 60)}"`
+    logChatIn(mine ? bot.username : who, fact)
+    bot.emit('sei:chat_received', { username: mine ? bot.username : who, message: fact, eventFact: fact, gameEvent: true, addressed: false, playerSpoke: false, suppressInterrupt: true })
+  }
   const onMessageStr = (text, position, jsonMsg) => {
     _lastMsgPosition = position || 'chat'
-    _deathHandled = null
+    _handled = null
     if (_lastMsgPosition === 'chat') return
+    const advancement = parseAdvancement(jsonMsg, bot.players)
+    if (advancement) {
+      _handled = String(text ?? '').trim()
+      noteAdvancement(advancement)
+      return
+    }
     // Death detection sits HERE rather than in the `chat` handler below because
     // mineflayer's legacy catch-all is what re-emits system lines as `chat` at
     // all, and it is not guaranteed to match every death string. messagestr
@@ -155,7 +188,7 @@ export function startChat(bot, config, orchestrator = null) {
     // death turn (deathTracker.js): "Sui drowned while trying to escape
     // Drowned" is more exact than the last mob that hit her.
     if (sameName(death.subject, bot.username)) {
-      _deathHandled = death.text
+      _handled = death.text
       bot._seiOwnDeathText = { text: death.text, at: Date.now() }
       return
     }
@@ -174,7 +207,7 @@ export function startChat(bot, config, orchestrator = null) {
     if (isOwner) recordOwnerDeath(bot, death)
     const labeled = `just DIED in-game. This is the world's own death message, not something they said to you, and it names the cause: ${death.text}`
     logChatIn(who, labeled)
-    _deathHandled = death.text
+    _handled = death.text
     // playerSpoke:false — the player did not speak, so this must not preempt a
     // running action the way a real chat line does. suppressInterrupt is false:
     // it does wake a turn, because a companion that says nothing when its
@@ -208,12 +241,12 @@ export function startChat(bot, config, orchestrator = null) {
     // context, so the model knows it happened without mistaking it for an
     // instruction directed at it.
     if (_lastMsgPosition && _lastMsgPosition !== 'chat') {
-      // Already handled as a death line by the messagestr listener above (or
-      // deliberately dropped as the bot's own death).
+      // Already handled by the messagestr listener above (a death, an
+      // advancement), or deliberately dropped as the bot's own death.
       // (compared loosely: mineflayer's legacy pattern can hand the `chat`
       // handler a trimmed slice of the line it matched)
       const m = String(message).trim()
-      if (_deathHandled && m && (_deathHandled.includes(m) || m.includes(_deathHandled))) return
+      if (_handled && m && (_handled.includes(m) || m.includes(_handled))) return
       const who = config.player_display_name || (username && username !== bot.username ? username : null) || 'the player'
       const labeled = `ran a command (in-game, not a message or instruction to you): ${String(message).trim()}`
       logChatIn(who, labeled)

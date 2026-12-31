@@ -6,6 +6,7 @@ import { copyFile, mkdir, readFile, unlink } from 'node:fs/promises';
 import path from 'node:path';
 import { withFileLock } from '../../bot/brain/storage/fileLock.js';
 import { BOOK_VERSION, bookVersion, emptyBook, isId, readAnswer, readBook, readLetter, type Answer, type Book, type LetterRow } from '../../shared/islandAccount';
+import { emptyLocal, readLocal, type Local } from '../../shared/quests/local';
 import { writeFileDurable } from '../durableWrite';
 import { trackScopedWrite } from '../profile/scopeBarrier';
 
@@ -19,6 +20,8 @@ export interface Saved {
   known: { book: Known; growth: Known; picture: Known };
   /** Marks of the name, the figure and the picture in the settings when they were read last: another one now was chosen on this computer. */
   seen: { name?: string; look?: string; picture?: string };
+  /** What the quests keep on this computer only (shared/quests/local.ts). */
+  quests: Local;
 }
 export interface Inbox {
   letters: LetterRow[];
@@ -36,7 +39,7 @@ type What = keyof typeof FILES;
 const MAX_BYTES = 2 * 1024 * 1024;
 
 const nothing = (): Known => ({ rev: 0, mark: '' });
-export const emptySaved = (): Saved => ({ book: emptyBook(), known: { book: nothing(), growth: nothing(), picture: nothing() }, seen: {} });
+export const emptySaved = (): Saved => ({ book: emptyBook(), known: { book: nothing(), growth: nothing(), picture: nothing() }, seen: {}, quests: emptyLocal() });
 
 /** `undefined`: there is none, or it was broken and was put aside. Throws when it is there and cannot be read now. */
 async function read(dir: string, what: What): Promise<unknown> {
@@ -81,6 +84,7 @@ export async function readSaved(dir: string): Promise<Saved | null> {
     book,
     known: { book: knownOf(known.book), growth: knownOf(known.growth), picture: knownOf(known.picture) },
     seen: Object.fromEntries((['name', 'look', 'picture'] as const).flatMap((k) => (typeof seen[k] === 'string' ? [[k, seen[k]]] : []))),
+    quests: readLocal(raw?.quests),
   };
 }
 export const writeSaved = (dir: string, s: Saved): Promise<void> => write(dir, 'saved', s);

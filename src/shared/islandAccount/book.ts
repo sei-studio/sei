@@ -24,6 +24,7 @@ export interface Choice<T> {
 }
 export interface QuestDone {
   first: number;
+  /** When it was finished last. While it is open again: when it was opened, and only what is done after that finishes it. */
   last: number;
   /** How often it was opened again, and how often finished: it is finished now when `done` is more than `resets`. */
   resets: number;
@@ -57,7 +58,7 @@ export interface Book {
   today: Record<string, Months>;
   /** Days with something in the book. */
   here: Months;
-  /** Things that have to happen several times ("ten lost games"): the highest count. */
+  /** Things that have to happen several times: the highest count, or the minute something happened last ("saw this game with them"). At most 1000. */
   counts: Record<string, number>;
   keeps: Record<string, Keep>;
   letters: Record<string, { read?: number; took?: number }>;
@@ -147,7 +148,7 @@ export function readBook(raw: unknown): Book | null {
     }, 1000),
     titles: table(b.titles, (x) => int(x, TIME) || null, 1000),
     talk: table(b.talk, monthsOf, 500), today: table(b.today, monthsOf, 500), here: monthsOf(b.here) ?? {},
-    counts: table(b.counts, (x) => int(x, 1e9) || null, 500),
+    counts: table(b.counts, (x) => int(x, 1e9) || null, 1000),
     keeps: table(b.keeps, (x) => {
       const k = rec(x);
       if (!isId(k.item) || !int(k.at, TIME)) return null;
@@ -263,8 +264,10 @@ export type PlayerAction = z.infer<typeof playerActionSchema>;
 
 /** What the game found out. Only the main process says so. */
 export const gameActionSchema = z.discriminatedUnion('do', [
-  /** `points` for each who was there. What is finished already stays as it is. `day`: the player's calendar day. */
-  z.object({ do: z.literal('finish'), quest: Id, who: z.array(Id).max(20), points: Points, day: Day }),
+  /** `points` for each who was there. What is finished already stays as it is. `day`: the player's calendar day. `at`: when it was, if not now. */
+  z.object({ do: z.literal('finish'), quest: Id, who: z.array(Id).max(20), points: Points, day: Day, at: At.optional() }),
+  /** Somebody else was there too when it was finished. */
+  z.object({ do: z.literal('also'), quest: Id, who: z.array(Id).max(20), points: Points }),
   z.object({ do: z.literal('title'), title: Id }),
   /** Points for time together, or for a small idea of the day. They are added, up to the most of a day. */
   z.object({ do: z.enum(['talk', 'today']), who: Id, day: Day, points: Points }),
@@ -289,21 +292,38 @@ function onDay(m: Months | undefined, day: string, to: (was: number) => number):
   return next ? { ...m, [key]: next } : (m ?? {});
 }
 
+interface Did {
+  book: Book;
+  code: BookCode;
+}
 /** The book after it. The one before is left alone. */
-export function doInBook(b: Book, a: PlayerAction | GameAction, now: number): { book: Book; code: BookCode } {
-  const done = (book: Book): { book: Book; code: BookCode } => (stable(book) === stable(b) ? { book: b, code: 'same' } : { book, code: 'ok' });
+export function doInBook(b: Book, a: PlayerAction | GameAction, now: number): Did {
+  return step(b, a, now, (book) => (stable(book) === stable(b) ? { book: b, code: 'same' } : { book, code: 'ok' }));
+}
+/** Many at once, as years of days are: they are only looked over once. The book itself when none of them changed it. */
+export function doAllInBook(b: Book, all: Iterable<GameAction>, now: number): Book {
+  let book = b;
+  for (const a of all) book = step(book, a, now, (next) => ({ book: next, code: 'ok' })).book;
+  return stable(book) === stable(b) ? b : book;
+}
+function step(b: Book, a: PlayerAction | GameAction, now: number, done: (book: Book) => Did): Did {
   const here = (day: string): Months => onDay(b.here, day, () => 1);
   switch (a.do) {
     case 'finish': {
       if (isFinished(b, a.quest)) return { book: b, code: 'same' };
-      const q = b.quests[a.quest] ?? { first: now, last: now, resets: 0, done: 0, who: {} };
+      const at = Math.min(a.at ?? now, now);
+      const q = b.quests[a.quest] ?? { first: at, last: at, resets: 0, done: 0, who: {} };
       const who = { ...Object.fromEntries(a.who.map((id) => [id, a.points])), ...q.who };
-      return done({ ...b, here: here(a.day), quests: { ...b.quests, [a.quest]: { ...q, last: Math.max(q.last, now), done: q.resets + 1, who } } });
+      return done({ ...b, here: here(a.day), quests: { ...b.quests, [a.quest]: { ...q, last: Math.max(q.last, at), done: q.resets + 1, who } } });
+    }
+    case 'also': {
+      const q = b.quests[a.quest];
+      return q ? done({ ...b, quests: { ...b.quests, [a.quest]: { ...q, who: { ...Object.fromEntries(a.who.map((id) => [id, a.points])), ...q.who } } } }) : { book: b, code: 'not_finished' };
     }
     case 'reset': {
       if (!isFinished(b, a.quest)) return { book: b, code: 'not_finished' };
       const q = b.quests[a.quest];
-      return done({ ...b, quests: { ...b.quests, [a.quest]: { ...q, resets: q.done } } });
+      return done({ ...b, quests: { ...b.quests, [a.quest]: { ...q, resets: q.done, last: Math.max(q.last + 1, now) } } });
     }
     case 'title': return done(a.title in b.titles ? b : { ...b, titles: { ...b.titles, [a.title]: now } });
     case 'wear': return a.title !== null && !(a.title in b.titles) ? { book: b, code: 'not_owned' } : done({ ...b, worn: choose(b.worn, a.title, now) });

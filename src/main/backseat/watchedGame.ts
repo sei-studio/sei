@@ -167,3 +167,9 @@ export function watchedProps(tileGameId: string | null, watched: WatchedClass): 
   if (watched.kind === 'game' && watched.game) return { game: watched.game, game_source: 'title', watched_kind: 'game' };
   return { watched_kind: watched.kind };
 }
+
+/** What a session's row keeps for the quest book (T904). A tile's own name goes through the same list, so a game has one id however it was shown. */
+export function watchedInRow(tile: { id: string; name: string } | null, watched: WatchedClass): WatchedClass {
+  if (!tile) return watched;
+  return { kind: 'game', game: classifyWatched(tile.name).game ?? tile.id };
+}

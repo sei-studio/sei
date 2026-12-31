@@ -20,7 +20,7 @@ const WHO = ['a', 'b', 'c'], DAYS = ['2026-12-30', '2026-12-31', '2027-01-01', '
 function step(r: (n: number) => number): PlayerAction | GameAction {
   const who = WHO[r(3)], day = DAYS[r(4)], id = `x${r(4)}`;
   const all: (PlayerAction | GameAction)[] = [
-    { do: 'finish', quest: id, who: WHO.slice(0, r(4)), points: [10, 20, 40][r(3)], day }, { do: 'finish', quest: id, who: [who], points: 10, day }, { do: 'reset', quest: id }, { do: 'title', title: id },
+    { do: 'finish', quest: id, who: WHO.slice(0, r(4)), points: [10, 20, 40][r(3)], day }, { do: 'finish', quest: id, who: [who], points: 10, day }, { do: 'reset', quest: id }, { do: 'also', quest: id, who: [who], points: 10 }, { do: 'title', title: id },
     { do: 'wear', title: r(3) ? id : null }, { do: 'theme', theme: r(3) ? `t${r(3)}` : null }, { do: 'show', show: r(2) ? 'pixel' : 'picture' }, { do: 'talk', who, day, points: r(12) },
     { do: 'today', who, day, points: 5 }, { do: 'past', who, day, points: r(30) }, { do: 'here', day }, { do: 'count', what: id, to: 1 + r(9) }, { do: 'keep', keep: id, item: id, who },
     { do: 'take', keep: id }, { do: 'put', keep: id, place: r(2) ? `p${r(3)}` : null }, { do: 'since', at: T0 - r(1000) },

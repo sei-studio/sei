@@ -1,0 +1,147 @@
+// The game's message about an advancement (T904): the quest book's proof and
+// the companion's fact. The shapes are what a real server sends; the whole way
+// from the server is in scripts/quest-deeds-live.mjs.
+import { EventEmitter } from 'node:events'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { startChat } from '../behaviors/chat.js'
+import { parseAdvancement } from './advancements.js'
+import { SETTLE_MS, watchDeeds } from './deeds.js'
+
+/** As mineflayer hands it over: the raw component is in `json`. */
+const msg = (json, shown) => ({ json, translate: json.translate, with: [null, { toString: () => shown }] })
+const person = (name) => ({ insertion: name, text: name, hoverEvent: { action: 'show_entity' } })
+const title = (key) => ({ color: 'green', translate: 'chat.square_brackets', with: [{ translate: `advancements.${key}.title` }] })
+const made = (who, key, kind = 'task', shown = '[Diamonds!]') => msg({ translate: `chat.type.advancement.${kind}`, with: [person(who), title(key)] }, shown)
+
+describe('parseAdvancement', () => {
+  it('reads who and what from the codes, in any language', () => {
+    expect(parseAdvancement(made('Kai', 'story.mine_diamond', 'task', '[Diamanten!]'))).toEqual({ who: 'Kai', code: 'story.mine_diamond', deed: 'diamond', title: 'Diamanten!' })
+    expect(parseAdvancement(made('Kai', 'end.kill_dragon', 'goal')).deed).toBe('dragon')
+    expect(parseAdvancement(made('Kai', 'end.elytra', 'goal')).deed).toBe('wings')
+    expect(parseAdvancement(made('Kai', 'story.enter_the_end')).deed).toBe('end')
+    expect(parseAdvancement(made('Kai', 'end.root')).deed).toBe(null)
+  })
+  it('reads the achievements of before 1.12', () => {
+    const m = msg({ translate: 'chat.type.achievement', with: [{ insertion: 'Kai', clickEvent: { value: '/msg Kai ' }, text: 'Kai' }, { translate: 'chat.square_brackets', with: [{ translate: 'achievement.diamonds' }] }] }, '[DIAMONDS!]')
+    expect(parseAdvancement(m)).toMatchObject({ who: 'Kai', deed: 'diamond' })
+  })
+  it('finds the login behind a team or a rank', () => {
+    const m = msg({ translate: 'chat.type.advancement.task', with: [{ text: '', extra: [{ text: '[Admin] ' }, { text: 'Kai' }] }, title('story.iron_tools')] }, '[x]')
+    expect(parseAdvancement(m, { Kai: {} })).toMatchObject({ who: 'Kai', deed: 'iron_pick' })
+    expect(parseAdvancement(m, {})).toBe(null)
+  })
+  it('takes no words for it', () => {
+    expect(parseAdvancement(msg({ translate: 'chat.type.text', with: [person('Kai'), { text: 'Kai has made the advancement [Diamonds!]' }] }, 'x'))).toBe(null)
+    expect(parseAdvancement(msg({ text: 'Kai has made the advancement [Diamonds!]' }, 'x'))).toBe(null)
+    expect(parseAdvancement(null)).toBe(null)
+    expect(parseAdvancement(undefined)).toBe(null)
+  })
+})
+
+function world(players = ['Kai'], extra = {}) {
+  const bot = new EventEmitter()
+  bot.username = 'Sui'
+  bot.entity = { id: 1, position: { x: 0, y: 64, z: 0, distanceTo: () => 5 } }
+  bot.players = Object.fromEntries(['Sui', ...players].map((n) => [n, { username: n, gamemode: 0 }]))
+  const config = { player_username: 'Kai', player_display_name: 'Kailee', _seiCompanions: ['Marv'], ...extra }
+  return { bot, config }
+}
+const say = (bot, m, position = 'system') => {
+  bot.emit('messagestr', 'Kai has made the advancement [Diamonds!]', position, m)
+  bot.emit('chat', 'Kai', 'has made the advancement [Diamonds!]')
+}
+
+describe('what the companion is told', () => {
+  const heard = (o) => {
+    const { bot, config } = o ?? world()
+    const events = []
+    bot.on('sei:chat_received', (e) => events.push(e))
+    startChat(bot, config, null)
+    return { bot, events }
+  }
+  it('is the fact, once, by name, and it is no turn of its own', () => {
+    const { bot, events } = heard()
+    say(bot, made('Kai', 'story.mine_diamond'))
+    expect(events).toEqual([expect.objectContaining({ gameEvent: true, suppressInterrupt: true, playerSpoke: false, eventFact: 'Kailee just got the advancement "Diamonds!"' })])
+    expect(JSON.stringify(events)).not.toContain('ran a command')
+  })
+  it('names herself, another companion and another person as who they are', () => {
+    const { bot, events } = heard(world(['Kai', 'Marv', 'Tom']))
+    for (const who of ['Sui', 'Marv', 'Tom']) say(bot, made(who, 'story.mine_diamond'))
+    expect(events.map((e) => e.eventFact.split(' just')[0])).toEqual(['you', 'Marv', 'Tom'])
+  })
+  it('does not fill her head when a cheat gives all of them', () => {
+    const { bot, events } = heard()
+    for (let i = 0; i < 100; i++) say(bot, made('Kai', 'story.mine_diamond'))
+    expect(events).toHaveLength(3)
+  })
+  it('still knows a command', () => {
+    const { bot, events } = heard()
+    bot.emit('messagestr', 'Set own game mode to Creative Mode', 'system', { translate: 'commands.gamemode.success.self', with: [] })
+    bot.emit('chat', 'Kai', 'Set own game mode to Creative Mode')
+    expect(events[0].message).toContain('ran a command')
+    expect(events[0].gameEvent).toBeUndefined()
+  })
+})
+
+describe('what the quest book is told', () => {
+  beforeEach(() => void vi.useFakeTimers())
+  afterEach(() => void vi.useRealTimers())
+  const watched = (o = world()) => {
+    const posts = []
+    watchDeeds(o.bot, o.config, (p) => posts.push(p))
+    return { bot: o.bot, posts }
+  }
+  it('is who did it and who else is there, never a companion', () => {
+    const { bot, posts } = watched(world(['Kai', 'Tom', 'Marv']))
+    for (const who of ['Kai', 'Sui', 'Marv', 'Gone']) say(bot, made(who, 'story.mine_diamond'))
+    say(bot, made('Kai', 'story.mine_diamond'))
+    say(bot, made('Kai', 'story.root'))
+    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'diamond', by: 'Kai', people: ['Kai', 'Tom'], how: 'said' }])
+  })
+  it('is not what a player typed', () => {
+    const { bot, posts } = watched()
+    say(bot, made('Kai', 'story.mine_diamond'), 'chat')
+    expect(posts).toEqual([])
+  })
+  it('sees a diamond picked up, unless somebody threw it', () => {
+    const { bot, posts } = watched()
+    bot._seiItemSources = { tags: new Map([[8, { toss: { kind: 'player', name: 'Kai' } }]]) }
+    const item = (id, name = 'diamond') => ({ id, name: 'item', getDroppedItem: () => ({ name, count: 1 }) })
+    const kai = { id: 2, username: 'Kai' }
+    bot.emit('playerCollect', kai, item(8))
+    bot.emit('playerCollect', kai, item(9, 'dirt'))
+    // Her own, from her hands.
+    bot.emit('entitySpawn', { id: 7, name: 'item', position: { x: 0.1, y: 65.3, z: 0 } })
+    bot.emit('playerCollect', kai, item(7))
+    bot.emit('playerCollect', { id: 1, username: 'Sui' }, item(5))
+    expect(posts).toEqual([])
+    bot.emit('playerCollect', kai, item(6))
+    bot.emit('playerCollect', kai, item(4))
+    expect(posts).toHaveLength(1)
+    expect(posts[0]).toMatchObject({ deed: 'diamond', by: 'Kai', how: 'seen' })
+  })
+  it('sees an iron pickaxe and wings, and says when the game was in creative', () => {
+    const { bot, posts } = watched()
+    bot.players.Kai.gamemode = 1
+    bot.emit('entityEquip', { username: 'Kai', heldItem: { name: 'iron_pickaxe' }, equipment: [{ name: 'iron_pickaxe' }] })
+    bot.players.Kai.gamemode = 0
+    bot.emit('entityEquip', { username: 'Kai', equipment: [{ name: 'elytra' }] })
+    bot.emit('entityEquip', { username: 'Kai', equipment: [null, null, null, null, { name: 'elytra' }] })
+    expect(posts.map((p) => [p.deed, p.creative ?? false])).toEqual([['iron_pick', true], ['wings', false]])
+  })
+  it('notes who was alone here once the others had time to show up', () => {
+    const { bot, posts } = watched(world([]))
+    bot.players.Kai = { username: 'Kai' }
+    bot.emit('playerJoined', bot.players.Kai)
+    vi.advanceTimersByTime(SETTLE_MS - 1)
+    bot.players.Tom = { username: 'Tom' }
+    bot.emit('playerJoined', bot.players.Tom)
+    vi.advanceTimersByTime(SETTLE_MS + 1)
+    expect(posts).toEqual([])
+    delete bot.players.Tom
+    bot.emit('playerLeft', {})
+    vi.advanceTimersByTime(SETTLE_MS + 1)
+    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'alone', by: 'Kai' }])
+  })
+})

@@ -16,6 +16,7 @@ import { act, advance, DAY, factsSince, newGrowth, PARTS, type Action, type Code
 import type { ChatMessage } from '../../shared/ipc';
 import { DEFAULT_CHARACTER_UUIDS } from '../../shared/defaultCharacters';
 import { paths } from '../paths';
+import { questsBeforeWipe } from '../quests/current';
 import { factsInPieces } from './growFacts';
 import { numbersOf } from './growNumbers';
 import { readGrowthFile, writeGrowthFile, type GrowthProblem } from './growStore';
@@ -206,4 +207,5 @@ export async function growBeforeWipe(): Promise<void> {
   } catch {
     /* no island yet, or not now */
   }
+  await questsBeforeWipe();
 }

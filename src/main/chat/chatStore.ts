@@ -9,6 +9,7 @@ import { appendFile, readFile, mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { paths } from '../paths';
 import { scopedTurnCurrent } from '../profile/scopeBarrier';
+import { questsRow } from '../quests/current';
 import { readRow, readRows } from './chatRows';
 import { nothingSaid } from '../../shared/greetingFailure';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
@@ -29,6 +30,7 @@ export async function appendMessage(characterId: string, msg: ChatMessage): Prom
   await mkdir(path.dirname(p), { recursive: true });
   await appendFile(p, JSON.stringify(msg) + '\n', 'utf8');
   if (!nothingSaid([msg])) await rm(greetingOwedPath(characterId), { force: true }).catch(() => {});
+  questsRow(msg);
 }
 
 /** The rows a refused turn keeps from her, by row id (ChatMessage.refused). */

@@ -127,7 +127,7 @@ import { actFlagFromEnv, CONTROL_TOOL, controlCall, controlEventNote } from '../
 import { ControlGate, type ControlOrigin } from '../computerUse/controlPolicy';
 import type { ActOutcome } from '../computerUse/actLoop';
 import { loadAnalytics } from '../lazyAnalytics';
-import { WatchedTally, classifyWatched, watchedProps } from './watchedGame';
+import { WatchedTally, classifyWatched, watchedInRow, watchedProps } from './watchedGame';
 
 /**
  * Tick priority. Strictly ordered: a tick preempts an in-flight turn only when
@@ -831,7 +831,7 @@ async function endBackseatSession(
           ? 'zh'
           : undefined,
       ),
-      event: { kind: 'play', game: played, durationMs },
+      event: { kind: 'play', game: played, durationMs, watched: watchedInRow(s.game?.def ?? null, s.watched.top()) },
     };
     await chatStore.appendMessage(characterId, row);
     requireDeps().pushChatMessage(characterId, row);

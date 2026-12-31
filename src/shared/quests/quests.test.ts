@@ -1,0 +1,356 @@
+import { describe, expect, it } from 'vitest';
+import { dateOf, HOUR } from '../grow';
+import { doInBook, emptyBook, mergeBooks, pointsWith, readBook, stable, type Book } from '../islandAccount';
+import {
+  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, winterCame, winterWent, diedIn,
+  type Facts, type Local, type Proven, type Sit,
+} from '.';
+
+const MIN = 60_000, DAY = 24 * HOUR;
+/** A Monday, noon, UTC. */
+const T = Date.UTC(2026, 10, 16, 12);
+const utc = (): Local => ({ ...emptyLocal(), zones: [[0, 0]] });
+const sit = (who: string, kind: Sit['kind'], from: number, minutes: number, more: Partial<Sit> = {}): Sit => ({ who, kind, from, at: from + minutes * MIN, counts: true, ...more });
+const live = (id: string, who: string[], at: number): Proven => ({ id, who, from: at, at });
+const none: Facts = { sits: [], typed: [] };
+
+/** One computer. */
+class Pc {
+  book: Book = emptyBook();
+  local: Local = utc();
+  look(facts: Partial<Facts>, now: number, more: Partial<Parameters<typeof solve>[2]> = {}) {
+    const r = solve(this.book, this.local, { facts: { ...none, ...facts }, island: null, now, ...more });
+    this.book = r.book;
+    this.local = r.local;
+    return r;
+  }
+  do(a: Parameters<typeof doInBook>[1], now: number) {
+    const r = doInBook(this.book, a, now);
+    this.book = r.book;
+    return r.code;
+  }
+  finished(id: string): boolean {
+    return questView(this.book, this.local).quests.find((q) => q.id === id)!.state === 'done';
+  }
+}
+
+describe('what there is', () => {
+  it('has 86 quests with names, each once, and titles that somebody can earn or that say why not', () => {
+    expect(QUESTS).toHaveLength(86);
+    expect(new Set(QUESTS.map((q) => q.id)).size).toBe(86);
+    expect(Object.keys(QUEST_NAMES).sort()).toEqual(QUESTS.map((q) => q.id).sort());
+    expect(Object.keys(TITLE_NAMES).sort()).toEqual(TITLES.map((t) => t.id).sort());
+    expect(QUESTS.filter((q) => q.needs === 'stardew_mod')).toHaveLength(6);
+    expect(QUESTS.filter((q) => q.needs === 'game_missing')).toHaveLength(16);
+  });
+  it('never says of something it cannot prove that it is open', () => {
+    const v = questView(emptyBook(), utc());
+    for (const q of v.quests) expect(q.state === 'needs').toBe(!!questDef(q.id)!.needs);
+    for (const t of v.titles) expect(t.state === 'needs').toBe(!!titleNeeds(TITLES.find((x) => x.id === t.id)!));
+    // Not enough of the farm can be proven for its titles.
+    expect(v.titles.find((t) => t.id === 'stardew.star')!.state).toBe('needs');
+    const pc = new Pc();
+    pc.look({}, T, { live: [live('stardew.fish', ['a'], T), live('star.no_death', ['a'], T)] });
+    expect(pc.book.quests).toEqual({});
+    expect(pc.book.titles).toEqual({});
+  });
+});
+
+describe('a quest', () => {
+  it('counts once, for everybody who was there, however often it is seen', () => {
+    const pc = new Pc();
+    const world = [sit('a', 'world', T, 30), sit('b', 'world', T + MIN, 29)];
+    const first = pc.look({ sits: world }, T + HOUR);
+    expect(first.done.map((d) => d.quest).sort()).toEqual(['company.met', 'company.world', 'first.play', 'minecraft.world']);
+    expect(Object.keys(pc.book.quests['company.world'].who).sort()).toEqual(['a', 'b']);
+    const was = stable(pc.book);
+    expect(pc.look({ sits: world }, T + 2 * HOUR).done).toEqual([]);
+    expect(stable(pc.book)).toBe(was);
+    // Another day with somebody new: the book is not touched for this quest.
+    pc.look({ sits: [...world, sit('c', 'world', T + DAY, 30)] }, T + DAY + HOUR);
+    expect(pc.book.quests['minecraft.world'].who.c).toBeUndefined();
+  });
+  it('gives the points to the one whose session was written down a moment later, too', () => {
+    const pc = new Pc();
+    pc.look({}, T, { live: [live('minecraft.diamond', ['a'], T)] });
+    pc.look({}, T + 2000, { live: [live('minecraft.diamond', ['b'], T + 2000)] });
+    pc.look({}, T + 10 * MIN, { live: [live('minecraft.diamond', ['c'], T + 10 * MIN)] });
+    expect(pc.book.quests['minecraft.diamond'].who).toEqual({ a: 20, b: 20 });
+    expect(pc.book.quests['minecraft.diamond'].last).toBe(T);
+  });
+  it('opened again counts what comes after, and pays only who has not had it', () => {
+    const pc = new Pc();
+    const old = [sit('a', 'world', T, 30)];
+    pc.look({ sits: old }, T + HOUR);
+    const had = pointsWith(pc.book, 'a');
+    expect(pc.do({ do: 'reset', quest: 'minecraft.world' }, T + 2 * HOUR)).toBe('ok');
+    pc.look({ sits: old }, T + 3 * HOUR);
+    expect(pc.finished('minecraft.world')).toBe(false);
+    // Begun before it was opened again: not that one either.
+    pc.look({ sits: [...old, sit('a', 'world', T + 2 * HOUR - 5 * MIN, 20)] }, T + 3 * HOUR);
+    expect(pc.finished('minecraft.world')).toBe(false);
+    const again = [...old, sit('a', 'world', T + 4 * HOUR, 30), sit('b', 'world', T + 4 * HOUR, 30)];
+    pc.look({ sits: again }, T + 5 * HOUR);
+    expect(pc.finished('minecraft.world')).toBe(true);
+    expect(pc.book.quests['minecraft.world'].who).toEqual({ a: 10, b: 10 });
+    // Ten times more: nothing more for either.
+    const quest = (who: string): number => Object.values(pc.book.quests).reduce((n, q) => n + (q.who[who] ?? 0), 0);
+    const [a, b] = [quest('a'), quest('b')];
+    for (let i = 1; i <= 10; i++) {
+      const at = T + i * DAY;
+      pc.do({ do: 'reset', quest: 'minecraft.world' }, at);
+      pc.look({ sits: [sit('a', 'world', at + MIN, 30), sit('b', 'world', at + MIN, 30)] }, at + HOUR);
+      expect(pc.finished('minecraft.world')).toBe(true);
+    }
+    expect([quest('a'), quest('b')]).toEqual([a, b]);
+    expect(pointsWith(pc.book, 'a')).toBeGreaterThanOrEqual(had);
+  });
+  it('leaves titles where they are when it is opened again', () => {
+    const pc = new Pc();
+    pc.look({}, T, { live: ['sleep', 'iron_pick', 'tame', 'diamond', 'nether', 'end', 'dragon'].map((id) => live(`minecraft.${id}`, ['a'], T)) });
+    const titles = { ...pc.book.titles };
+    expect(Object.keys(titles)).toContain('minecraft.silver');
+    pc.do({ do: 'reset', quest: 'minecraft.dragon' }, T + HOUR);
+    pc.do({ do: 'reset', quest: 'minecraft.end' }, T + HOUR);
+    pc.look({}, T + 2 * HOUR);
+    expect(pc.book.titles).toEqual(titles);
+    expect(questView(pc.book, pc.local).titles.find((t) => t.id === 'minecraft.silver')!.state).toBe('won');
+    expect(questView(pc.book, pc.local).quests.find((q) => q.id === 'minecraft.end')).toMatchObject({ state: 'open', again: true, canReset: false });
+  });
+  it('of the days together cannot be opened again', () => expect(QUESTS.filter((q) => !canDoAgain(q)).every((q) => q.chapter === 'days')).toBe(true));
+});
+
+describe('several at once', () => {
+  it('needs them together long enough', () => {
+    const pc = new Pc();
+    pc.look({ sits: [sit('a', 'world', T, 30), sit('b', 'world', T + 27 * MIN, 30), sit('c', 'farm', T, 30)] }, T + 2 * HOUR);
+    expect(pc.finished('company.world')).toBe(false);
+    expect(pc.finished('company.met')).toBe(false);
+    pc.look({ sits: [sit('a', 'call', T, 10), sit('b', 'call', T + 5 * MIN, 10, { counts: false })] }, T + 2 * HOUR);
+    expect(pc.finished('company.call')).toBe(true);
+  });
+  it('knows a full party, five people, and three on one day', () => {
+    const pc = new Pc();
+    pc.look({ sits: ['a', 'b', 'c'].map((w) => sit(w, 'world', T, 30)) }, T + HOUR);
+    expect(pc.finished('company.full_party')).toBe(false);
+    expect(questView(pc.book, pc.local).quests.find((q) => q.id === 'company.five_people')!.progress).toEqual({ have: 3, of: 5 });
+    pc.look({ sits: ['a', 'b', 'c', 'd'].map((w) => sit(w, 'world', T + DAY, 30)) }, T + DAY + HOUR);
+    expect(pc.finished('company.full_party')).toBe(true);
+    pc.look({ sits: [sit('e', 'draw', T + 2 * DAY, 10)] }, T + 2 * DAY + HOUR);
+    expect(pc.finished('company.five_people')).toBe(true);
+    const typed = ['a', 'b'].map((who) => ({ who, date: '2026-11-20', times: [1, 2, 3].map((i) => T + 4 * DAY + i * MIN) }));
+    pc.look({ typed }, T + 4 * DAY + HOUR);
+    expect(pc.finished('company.three_a_day')).toBe(false);
+    pc.look({ typed, sits: [sit('c', 'call', T + 4 * DAY + HOUR, 5)] }, T + 4 * DAY + 2 * HOUR);
+    expect(pc.book.quests['company.three_a_day'].who).toEqual({ a: 10, b: 10, c: 10 });
+  });
+  it('tells what they watched from what they had seen before', () => {
+    const pc = new Pc();
+    const watch = (who: string, at: number, game: string): Sit => sit(who, 'watch', at, 20, { game });
+    const all = [watch('a', T, 'elden_ring')];
+    pc.look({ sits: all }, T + HOUR);
+    expect(pc.finished('backseat.new_game')).toBe(true);
+    all.push(watch('a', T + 2 * HOUR, 'elden_ring'));
+    pc.look({ sits: all }, T + 3 * HOUR);
+    expect(pc.finished('backseat.come_back')).toBe(false);
+    all.push(watch('b', T + DAY, 'elden_ring'));
+    pc.look({ sits: all }, T + DAY + HOUR);
+    expect(pc.finished('backseat.come_back')).toBe(false);
+    all.push(watch('a', T + 2 * DAY, 'elden_ring'), watch('a', T + 2 * DAY + HOUR, 'hades'), watch('a', T + 2 * DAY + 2 * HOUR, 'celeste'));
+    pc.look({ sits: all }, T + 3 * DAY);
+    expect(pc.finished('backseat.come_back')).toBe(true);
+    expect(pc.finished('backseat.three_games')).toBe(true);
+    expect(questView(pc.book, pc.local).quests.find((q) => q.id === 'backseat.ten_games')!.progress).toEqual({ have: 3, of: 10 });
+    pc.look({ sits: [sit('a', 'watch', T + 5 * DAY, 20), sit('a', 'call', T + 5 * DAY + 5 * MIN, 10), sit('a', 'chess', T + 5 * DAY + 30 * MIN, 10)] }, T + 6 * DAY);
+    expect(pc.finished('backseat.talking')).toBe(true);
+    expect(pc.finished('backseat.then_play')).toBe(true);
+  });
+});
+
+describe('chess and Draw!', () => {
+  const uci = (list: string): { san: string; uci: string }[] => list.split(' ').map((m) => ({ uci: m, san: m === 'e1g1' || m === 'e8g8' ? 'O-O' : m }));
+  it('reads the moves', () => {
+    const c = chessDone({ moves: uci('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7 e8f7 g1f3 d8e7 e1g1 e7c5'), playerColor: 'w', result: { winner: 'w', reason: 'resignation' }, aiElo: 2100 });
+    expect(c).toMatchObject({ finished: true, won: true, moves: 6, castled: true, queenLost: true, promoted: false, black: false, elo: 2100 });
+    expect(chessDone({ moves: uci('a7a8q h7h6 a8b8 c7b8'), playerColor: 'w', result: null })).toMatchObject({ finished: false, won: null, promoted: true, queenLost: true });
+    expect(chessDone({ moves: uci('e2e4 d8h4 g2g3 h4e4'), playerColor: 'b', result: { winner: null, reason: 'draw' } })).toMatchObject({ black: true, won: null, queenLost: false, moves: 2 });
+  });
+  it('counts each thing that was in the game', () => {
+    const pc = new Pc();
+    const c = { finished: true, won: false as boolean | null, moves: 20, black: false, castled: false, promoted: false, queenLost: false, elo: 1200 };
+    pc.look({ sits: [sit('a', 'chess', T, 10, { chess: c }), sit('a', 'chess', T + 12 * MIN, 1, { counts: false, chess: { ...c, finished: false, won: null, moves: 1 } })] }, T + HOUR);
+    expect(Object.keys(pc.book.quests).filter((q) => q.startsWith('chess')).sort()).toEqual(['chess.again', 'chess.end']);
+    pc.look({ sits: [sit('a', 'chess', T + DAY, 10, { chess: { ...c, won: true, black: true, castled: true, promoted: true, queenLost: true, elo: 2000 } })] }, T + DAY + HOUR);
+    pc.look({ sits: [sit('a', 'chess', T + 2 * DAY, 10, { chess: { ...c, won: null } })] }, T + 2 * DAY + HOUR);
+    expect(QUESTS.filter((q) => q.chapter === 'chess').every((q) => pc.finished(q.id))).toBe(true);
+    for (const t of ['chess.bronze', 'chess.silver', 'chess.gold', 'chess.star']) expect(pc.book.titles[t]).toBeGreaterThan(0);
+  });
+  it('adds the turns up over games, once each', () => {
+    const pc = new Pc();
+    const game = (at: number, guess: string, shown: string, more = {}): Sit => sit('a', 'draw', at, 5, { draw: { done: true, won: false, guess, shown, ...more } });
+    const all = [game(T, '10', '10')];
+    for (let i = 0; i < 3; i++) pc.look({ sits: all }, T + HOUR);
+    expect(pc.local.draw.guess3.n).toBe(1);
+    expect(pc.finished('draw.riddle')).toBe(true);
+    all.push(game(T + HOUR, '11', '1-', { fast: true, line: true, won: true }));
+    pc.look({ sits: all }, T + 2 * HOUR);
+    expect(pc.finished('draw.guess3')).toBe(true);
+    expect(pc.finished('draw.shown3')).toBe(false);
+    expect(pc.finished('draw.all')).toBe(false);
+    pc.do({ do: 'reset', quest: 'draw.guess3' }, T + 3 * HOUR);
+    all.push(game(T + 4 * HOUR, '11', '11'));
+    pc.look({ sits: all }, T + 5 * HOUR);
+    expect(pc.local.draw.guess3.n).toBe(2);
+    expect(pc.finished('draw.guess3')).toBe(false);
+    expect(pc.finished('draw.all')).toBe(true);
+    all.push(game(T + 6 * HOUR, '111111', '11'));
+    pc.look({ sits: all }, T + 7 * HOUR);
+    expect(pc.book.titles['draw.star']).toBeGreaterThan(0);
+  });
+});
+
+describe('a point a minute', () => {
+  const zero = (): number => 0;
+  it('stops at 20 a day for each, and counts things done at once once', () => {
+    const p = dayPoints({ sits: [sit('a', 'call', T, 12), sit('a', 'world', T + 5 * MIN, 10), sit('b', 'watch', T, 300)], typed: [] }, zero);
+    expect(p).toEqual([{ who: 'a', day: '2026-11-16', points: 15 }, { who: 'b', day: '2026-11-16', points: 20 }]);
+  });
+  it('gives each side of midnight its own minutes', () => {
+    const midnight = Date.UTC(2026, 10, 17);
+    const p = dayPoints({ sits: [sit('a', 'call', midnight - 7 * MIN, 20)], typed: [] }, zero);
+    expect(p).toEqual([{ who: 'a', day: '2026-11-16', points: 7 }, { who: 'a', day: '2026-11-17', points: 13 }]);
+  });
+  it('gives nothing twice when it is asked again, and nothing for two lines', () => {
+    const pc = new Pc();
+    const facts: Facts = { sits: [sit('a', 'call', T, 8)], typed: [{ who: 'a', date: '2026-11-16', times: [T, T + 1, T + 2, T + 3] }, { who: 'b', date: '2026-11-16', times: [T, T + 1] }] };
+    for (let i = 0; i < 5; i++) pc.look(facts, T + HOUR);
+    const talk = pointsWith(pc.book, 'a') - Object.values(pc.book.quests).reduce((n, q) => n + (q.who.a ?? 0), 0);
+    expect(talk).toBe(12);
+    expect(pointsWith(pc.book, 'b')).toBe(0);
+  });
+  it('does not make two days out of one evening when the player travels or the clock is changed', () => {
+    const pc = new Pc();
+    const evening = Date.UTC(2026, 10, 16, 22), facts: Facts = { sits: [sit('a', 'call', evening, 60)], typed: [] };
+    pc.look(facts, evening + 2 * HOUR);
+    const was = pointsWith(pc.book, 'a');
+    // In Tokyo it is already the 17th. What was yesterday evening at home stays that.
+    pc.local = noteZone(pc.local, evening + 10 * HOUR, 540);
+    pc.look(facts, evening + 11 * HOUR);
+    expect(pointsWith(pc.book, 'a')).toBe(was);
+    expect(Object.keys(pc.book.quests)).not.toContain('days.d3');
+    pc.look({ sits: [...facts.sits, sit('a', 'call', evening + 17 * HOUR, 60)] }, evening + 19 * HOUR);
+    expect(pointsWith(pc.book, 'a')).toBe(was + 20);
+    // Summer time ends: the day has 25 hours and is still one.
+    const [on, off] = [120, 60];
+    const change = Date.UTC(2026, 9, 25, 1);
+    const p = dayPoints({ sits: [sit('b', 'call', Date.UTC(2026, 9, 25, 0, 50), 20)], typed: [] }, (ms) => (ms < change ? on : off));
+    expect(p).toEqual([{ who: 'b', day: '2026-10-25', points: 20 }]);
+    // A clock that ran ahead and was put right: the same day never has more than its 20, and no day from the future is written.
+    const wrong = new Pc();
+    wrong.look({ sits: [sit('a', 'call', T, 60), sit('a', 'call', T + 400 * DAY, 60)] }, T + HOUR);
+    expect(Object.values(wrong.book.today).every((d) => Object.keys(d).every((day) => day <= '2026-11-16'))).toBe(true);
+    expect(wrong.book.quests['first.call'].last).toBeLessThanOrEqual(T + HOUR);
+  });
+  it('finishes the days together from what is in the book', () => {
+    const pc = new Pc();
+    for (let i = 0; i < 7; i++) pc.look({ sits: [sit('a', 'call', T + 2 * i * DAY, 5)] }, T + 2 * i * DAY + HOUR);
+    // Every other day: a missed one costs nothing.
+    expect(pc.finished('days.d7')).toBe(true);
+    expect(pc.finished('days.d14')).toBe(false);
+    expect(dateOf(T, 0)).toBe('2026-11-16');
+  });
+});
+
+describe('two computers', () => {
+  it('have the same afterwards, and nothing twice', () => {
+    const one = new Pc(), two = new Pc();
+    one.look({ sits: [sit('a', 'world', T, 30)] }, T + HOUR);
+    two.look({ sits: [sit('a', 'call', T, 5), sit('b', 'world', T + DAY, 30)] }, T + DAY + HOUR);
+    const both = mergeBooks(one.book, two.book);
+    expect(stable(mergeBooks(two.book, one.book))).toBe(stable(both));
+    expect(stable(mergeBooks(both, one.book))).toBe(stable(both));
+    // The same quest on both: each companion's points once. The day has its 20.
+    expect(both.quests['minecraft.world']).toMatchObject({ first: T + 30 * MIN, done: 1, who: { a: 10, b: 10 } });
+    one.book = both;
+    const points = pointsWith(both, 'a');
+    one.look({ sits: [sit('a', 'world', T, 30)] }, T + 2 * DAY);
+    expect(pointsWith(one.book, 'a')).toBe(points);
+    // Opened again there: here it is open too, and what this computer saw before does not finish it.
+    two.book = both;
+    two.do({ do: 'reset', quest: 'minecraft.world' }, T + 3 * DAY);
+    one.book = mergeBooks(one.book, two.book);
+    one.look({ sits: [sit('a', 'world', T, 30)] }, T + 4 * DAY);
+    expect(one.finished('minecraft.world')).toBe(false);
+  });
+  it('survives being written down', () => {
+    const pc = new Pc();
+    pc.look({ sits: ['a', 'b', 'c', 'd'].flatMap((w) => [sit(w, 'world', T, 30), sit(w, 'watch', T + HOUR, 30, { game: 'hades' })]) }, T + 3 * HOUR);
+    pc.local = waitForName(noteAlone(pc.local, 'Kai'), ['Kai', 'Tom'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T });
+    pc.local = winterCame(pc.local, 'w1', 21, T);
+    expect(stable(readBook(JSON.parse(JSON.stringify(pc.book))))).toBe(stable(pc.book));
+    expect(readLocal(JSON.parse(JSON.stringify(pc.local)))).toEqual(pc.local);
+    for (const broken of [null, 1, 'x', [], { zones: 'x', ask: { names: [1] }, names: 3, winters: { a: 1 }, draw: [] }]) expect(readLocal(broken)).toEqual(emptyLocal());
+  });
+  it('keeps the book small however many games there were', () => {
+    const pc = new Pc();
+    pc.look({ sits: Array.from({ length: 2000 }, (_, i) => sit(`c${i % 40}`, 'watch', T + i * HOUR, 20, { game: `g${i}` })) }, T + 3000 * HOUR);
+    expect(Object.keys(pc.book.counts).length).toBeLessThanOrEqual(900);
+    expect(readBook(JSON.parse(JSON.stringify(pc.book)))!.counts).toEqual(pc.book.counts);
+  });
+});
+
+describe('the island', () => {
+  const p = { id: 'a', own: true, created: T - DAY, housed: true, given: false };
+  it('counts what stands there', () => {
+    const pc = new Pc();
+    pc.do({ do: 'since', at: T }, T);
+    pc.look({}, T + HOUR, { island: { people: [p, { ...p, id: 'd', own: false, given: true }], look: true, ideas: 0 } });
+    expect(['first.companion', 'first.house', 'first.give', 'first.look'].map((q) => Object.keys(pc.book.quests[q].who).sort())).toEqual([['a'], ['a', 'd'], ['d'], []]);
+    // Opened again: what stands there already is not done again.
+    for (const quest of ['first.companion', 'first.house', 'first.give', 'first.look']) pc.do({ do: 'reset', quest }, T + 2 * HOUR);
+    pc.look({}, T + 3 * HOUR, { island: { people: [{ ...p, given: true }], look: true, ideas: 0 } });
+    expect(['first.companion', 'first.house', 'first.give', 'first.look'].some((q) => pc.finished(q))).toBe(false);
+    pc.look({}, T + 5 * HOUR, { island: { people: [{ ...p, id: 'n', created: T + 4 * HOUR }], look: true, ideas: 0 }, live: [live('first.give', ['a'], T + 4 * HOUR)] });
+    expect(['first.companion', 'first.house', 'first.give'].every((q) => pc.finished(q))).toBe(true);
+  });
+});
+
+describe('which one is you', () => {
+  it('is the only person there', () => {
+    const l = emptyLocal();
+    expect(whoIs(l, 'Kai', ['Kai'])).toEqual({ is: 'you' });
+    expect(whoIs(l, 'Kai', ['Kai', 'Tom'])).toEqual({ is: 'ask', names: ['Kai', 'Tom'] });
+    // Alone with the companions before: that was the player.
+    const known = noteAlone(l, 'Kai');
+    expect(whoIs(known, 'kai', ['Kai', 'Tom'])).toEqual({ is: 'you' });
+    expect(whoIs(known, 'Tom', ['Kai', 'Tom'])).toEqual({ is: 'stranger' });
+    // Both were alone there once (a computer two people use): it has to be asked.
+    expect(whoIs(noteAlone(known, 'Tom'), 'Tom', ['Kai', 'Tom']).is).toBe('ask');
+  });
+  it('is asked once, and what waited counts for the right one', () => {
+    let l = waitForName(emptyLocal(), ['Kai', 'Tom'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T });
+    l = waitForName(l, ['Kai', 'Tom'], { by: 'Tom', id: 'minecraft.nether', who: 'a', at: T + 1 });
+    expect(answerName(l, 'Ben')).toBeNull();
+    const me = answerName(l, 'Kai')!;
+    expect(me.proven).toEqual([{ id: 'minecraft.diamond', who: ['a'], from: T, at: T }]);
+    expect(whoIs(me.local, 'Kai', ['Kai', 'Tom', 'Ben'])).toEqual({ is: 'you' });
+    expect(whoIs(me.local, 'Ben', ['Kai', 'Tom', 'Ben'])).toEqual({ is: 'stranger' });
+    expect(whoIs(me.local, 'Tom', ['Tom'])).toEqual({ is: 'stranger' });
+    // Somebody else is there without them: nobody knows whether that is a second account.
+    expect(whoIs(me.local, 'Ben', ['Ben']).is).toBe('ask');
+    const nobody = answerName(l, null)!;
+    expect(nobody.proven).toEqual([]);
+    expect(whoIs(nobody.local, 'Kai', ['Kai', 'Tom'])).toEqual({ is: 'stranger' });
+  });
+});
+
+describe('a winter', () => {
+  it('is whole when it was seen from its beginning, without dying', () => {
+    const l = winterCame(emptyLocal(), 'w', 21, T);
+    expect(winterWent(l, 'w', 36).whole).toBe(true);
+    expect(winterWent(winterWent(l, 'w', 36).local, 'w', 36).whole).toBe(false);
+    expect(winterWent(diedIn(l, 'w'), 'w', 36).whole).toBe(false);
+    expect(winterWent(l, 'other', 36).whole).toBe(false);
+    expect(winterWent(l, 'w', 106).whole).toBe(false);
+  });
+});

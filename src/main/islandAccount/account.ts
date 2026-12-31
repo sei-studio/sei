@@ -78,7 +78,8 @@ export interface AccountWorld {
   /** 0 to 1. */
   random(): number;
 }
-interface Turn {
+/** Whose island it is right now. */
+export interface Turn {
   scope: string;
   turn: number;
   dir: string;
@@ -210,6 +211,26 @@ export class IslandAccount {
     if (r.changed) this.pushSoon(t);
     const view = await this.view(t, r.book);
     return view && { code: r.code, view };
+  }
+
+  /** The account that is open now, for something that has to be read before `quests` can be asked. Null: not while it changes. */
+  moment(): Turn | null {
+    return this.w.switching() ? null : this.here();
+  }
+  /** The quests look at the book and change it, together with what only this computer keeps for them. Null: another account is open by now, or a newer Sei wrote it. */
+  async quests<T>(t: Turn, fn: (s: Saved) => T): Promise<{ out: T; book: Book; local: Saved['quests'] } | null> {
+    let changed = false;
+    const r = await this.withBook(t, (s) => {
+      const was = s.book;
+      const out = fn(s);
+      changed = s.book !== was;
+      return { out, book: s.book, local: s.quests };
+    });
+    if (r && changed) {
+      this.pushSoon(t);
+      this.w.changed({ growth: false, card: false });
+    }
+    return r;
   }
 
   // ── the inbox ─────────────────────────────────────────────────────────

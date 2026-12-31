@@ -47,6 +47,7 @@ import { isDarknessHit } from './darkness.js'
 import { lightFacts } from './danger.js'
 import { createRespawnPolicy, describeDeathCause, sanitizeDeathCause, MAX_RESPAWNS, QUICK_DEATH_MS } from './respawn.js'
 import { createWorldPause } from './worldPause.js'
+import { watchDstDeeds } from './deeds.js'
 
 const MAX_BODY_BYTES = 65_536
 const REPORT_MARGIN_MS = 3_000
@@ -686,6 +687,8 @@ export async function createRuntime(config, hooks) {
     else if (edge === 'release') holdBrain(false)
   })
   link.events.on('attacked', (p) => { if (isDarknessHit(p, link.state)) _lastDarkHitAt = Date.now() })
+  // T904: for the quest book.
+  if (typeof postPortMessage === 'function') watchDstDeeds(link, postPortMessage)
   // T767: the death event arrives after the body dropped everything, so the
   // last living observation is what she had on her.
   link.events.on('obs', () => {

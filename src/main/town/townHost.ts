@@ -20,6 +20,7 @@ import { paths } from '../paths';
 import { isCallActive } from '../voice/callState';
 import { initGrow, lookFor } from './grow';
 import { rowsSince } from './growRows';
+import type { QuestPerson } from '../quests/quests';
 import { partyCards, type PartyCard } from './partyCards';
 import { traitsOf } from './islandFacts';
 import { growsFor, initTown, townBuilt, townReport } from './town';
@@ -35,7 +36,7 @@ export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; dr
   return o.call ? { kind: 'call' } : null;
 }
 
-export function wireTown(deps: { statusOf(characterId: string): BotStatus | undefined; send(channel: string, payload: unknown): void }): void {
+export function wireTown(deps: { statusOf(characterId: string): BotStatus | undefined; send(channel: string, payload: unknown): void }): { people(): Promise<QuestPerson[]> } {
   const cards = partyCards({ dir: () => paths.charactersDir(), read: getCharacter });
   const party = async (cfg: Pick<UserConfig, 'added_default_ids' | 'added_world_ids'>): Promise<PartyCard[]> => {
     const auth = getCurrentAuthState();
@@ -69,4 +70,16 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
     changed: (s) => deps.send(IpcChannel.town.changed, s),
     gesture: (e) => deps.send(IpcChannel.town.gesture, e),
   });
+  // For the quest book (main/quests).
+  return {
+    people: async () => {
+      const cfg = await loadConfig();
+      const all = await party(cfg), auth = getCurrentAuthState();
+      const me = auth.kind === 'signed_in' ? auth.user.id : null, housed = new Set([...housesOf(all).values()].map((c) => c.id));
+      return all.map((c) => ({
+        id: c.id, name: c.name, housed: housed.has(c.id), created: Date.parse(c.created ?? '') || 0,
+        own: !c.is_default && !(cfg.added_world_ids ?? []).includes(c.id) && (!c.owner || !me || c.owner === me),
+      }));
+    },
+  };
 }

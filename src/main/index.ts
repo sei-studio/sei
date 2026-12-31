@@ -79,6 +79,7 @@ import { takeCallVoiceProps } from './voice/callVoiceRoute';
 import { endCallsForAccountSwitch } from './voice/accountSwitchCalls';
 import { gameEndRoute, mainClosedCallRoute } from './nextStepReach';
 import type { GoodbyeNote } from './sessionGoodbye';
+import { questsDeed } from './quests/current';
 import {
   bindPlayerEndRuntime,
   clearSessionDigest,
@@ -1616,6 +1617,7 @@ async function bootstrap(): Promise<void> {
     // on snapshot.game (Minecraft → mcDashboardService → mcdash:snapshot;
     // other games → gamedash:snapshot). Validated before the renderer sees it.
     onDashboard: publishGameDashboardSnapshot,
+    onDeed: questsDeed,
     onActionStats: (characterId, stats) => mcSessionReporter.stats(characterId, stats),
     onOllamaNotice: (characterId, raw) => void ollamaGameNotice.note(characterId, raw),
     onDstLives: (characterId, raw) => dstLivesReporter.note(characterId, raw),
@@ -1926,14 +1928,20 @@ async function bootstrap(): Promise<void> {
   // T845: the town of the island home; only in a build that has it.
   if (import.meta.env.VITE_SEI_ISLAND === '1') {
     void import('./town/townHost')
-      .then((m) =>
-        m.wireTown({
+      .then(async (m) => {
+        const town = m.wireTown({
           statusOf: (id) => currentStatuses.get(id),
           send: (channel, payload) => {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
           },
-        }),
-      )
+        });
+        (await import('./quests/host')).wireQuests({
+          people: town.people,
+          send: (channel, payload) => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+          },
+        });
+      })
       .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`));
     void import('./islandAccount/host')
       .then((m) =>

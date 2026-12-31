@@ -98,7 +98,7 @@ export function spawnErrorMessage(code, detail) {
 export async function createRuntime(config, hooks) {
   const {
     logger, summonDeadlineAt, createBrain, onBrainReady, onBrainLost,
-    onConnected, onDisconnected, onError, onDashboard,
+    onConnected, onDisconnected, onError, onDashboard, postPortMessage,
     // Test seams: a fake client factory / hello probe.
     createClient = createStardewClient,
     fetchHello: hello = fetchHello,
@@ -161,6 +161,11 @@ export async function createRuntime(config, hooks) {
     const client = createClient({ port: sd.port, host: sd.host, token: sd.token, logger })
     _client = client
 
+    // T904: a season gone by together, for the quest book. The first day of
+    // the first spring is the start of a farm, not the end of a season.
+    client.on('day_started', (f) => {
+      if (f?.day === 1 && !(f.season === 'spring' && (f.year ?? 1) <= 1)) postPortMessage?.({ type: 'deed', game: 'stardew', deed: 'season' })
+    })
     client.on('close', (info) => {
       if (_stopped || client !== _client) return
       onConnectionLost(info?.reason ? `connection closed: ${info.reason}` : 'connection closed')
