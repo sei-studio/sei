@@ -77,7 +77,7 @@ export function tourSpot(town: Size, box: Size, lit: readonly Rect[], taken: rea
   let least = Infinity;
   sides.forEach(([side, p], i) => {
     const r = { left: p.x, top: p.y, right: p.x + box.w, bottom: p.y + box.h };
-    const hidden = lit.reduce((n, b) => n + 4 * over(r, b), 0) + taken.reduce((n, b) => n + 2 * over(r, b), 0);
+    const hidden = lit.reduce((n, b) => n + 4 * over(r, b), 0) + taken.reduce((n, b) => n + 4 * over(r, b), 0);
     const away = i < far ? i * 0.01 : far * 0.01 + (Math.abs(p.x - sides[0][1].x) + Math.abs(p.y - sides[0][1].y)) / 10_000;
     const cost = hidden / (box.w * box.h) + away - (side === before ? 0.06 : 0);
     if (cost < least) [best, least] = [[side, p], cost];

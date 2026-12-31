@@ -64,6 +64,7 @@ const model = await startModel();
 const start = async (o = {}) => {
   const a = await launch({ faces, size: [1440, 900], hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), args: SOFT_GL, ...o, config: { home_view: 'island', preferred_name: 'Mika', ...localModel(model), ...o.config } });
   await townReady(a.page);
+  await a.page.mouse.move(4, 500); // the pointer of the made-up screen may lie on a button
   return a;
 };
 const shot = async (page, name) => {
