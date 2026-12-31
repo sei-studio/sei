@@ -307,14 +307,19 @@ async function workshop() {
 async function backseat() {
   const a = await start({ args: [...SOFT_GL, '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] });
   const { page } = a;
-  await key(page, 'call');
-  await page.locator('[data-call-backseat]').click();
-  await page.locator('[data-island-call]').click();
   const dialog = page.getByRole('dialog');
-  await dialog.getByRole('tab').nth(1).click();
-  await page.waitForTimeout(3000);
+  const tile = dialog.locator('[class*="tile"]').first();
+  for (let i = 0; i < 4; i++) { // without a real screen the list of screens sometimes never comes
+    await key(page, 'call');
+    if ((await page.locator('[data-call-backseat]').getAttribute('aria-checked')) !== 'true') await page.locator('[data-call-backseat]').click();
+    await page.locator('[data-island-call]').click();
+    await dialog.getByRole('tab').nth(1).click();
+    if (await tile.waitFor({ timeout: 25_000 }).then(() => true, () => false)) break;
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.waitForTimeout(1000);
+  }
   await shot(page, 'b-choose-screen');
-  await dialog.locator('[class*="tile"]').first().click();
+  await tile.click();
   await dialog.locator('[data-kind="primary"], button').last().click();
   const install = page.getByRole('button', { name: 'Install', exact: true });
   if (await install.waitFor({ timeout: 12_000 }).then(() => true, () => false)) {
