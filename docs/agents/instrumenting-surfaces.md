@@ -151,6 +151,34 @@ known. In 14 days to 261205 every drop without a kick was followed by a
 dead ping and the world stayed away 17 s or more, so these fields are what
 tells a player leaving the world from a Minecraft crash or hang.
 
+**A model on the player's own computer (261231, T891).** Only on
+`provider_kind = ollama`; how it works is in bot-llm-internals.md ("Ollama in
+a game"). Every field is Ollama's own number (`/api/ps`, `/api/version`, the
+timings in each answer), and one it did not report is absent, never 0.
+- `mc_session_actions`: `ollama_num_ctx` (context of the session),
+  `ollama_ctx_grows` (each one reloaded the model), `ollama_ctx_over` (requests
+  that could not fit and were not answered), `ollama_vram_pct` (share of the
+  model in graphics memory), `ollama_model_mb` (in memory, context included),
+  `ollama_params_m` (millions of parameters), `ollama_version`,
+  `ollama_warmup` (`ok|timeout|error|cancelled|too_small`; absent = the session
+  ended before it did), `ollama_warmup_ms`, `ollama_load_ms`,
+  `ollama_read_tps`, `ollama_write_tps`, `ollama_turn_est_ms`, `ollama_slow`
+  (`no|once|yes|unknown`; `yes` = the player was told, unless they already
+  had been about this model), `ollama_unfinished` (lines with no finished
+  model call after 45 s), `ollama_late_replies` (answered 20 s or more after
+  the line: missed the `unanswered` window, still reached the player).
+- `reply_latency`, bot samples: `ollama_load_ms`, `ollama_prompt_tokens`,
+  `ollama_cached_tokens` (not read again; needs an Ollama of 2026-09 or
+  newer), `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms`, all
+  of the one call that carried the reply. Silent lines have none.
+- `ollama_game_notice` `{character_id, reason: slow|unfinished|too_small|loading,
+  seconds}`: the player was told. Then `no_key_back_to_sei` with reason
+  `ollama_<reason>` = they switched.
+- Did it help: `unanswered / player_msgs` and `ollama_late_replies` on ollama
+  sessions, split by `ollama_slow`; `ollama_load_ms` on the first replies of a
+  session should be near 0. Stardew and DST have the warm-up and the notices
+  but no `mc_session_actions`, so only `ollama_game_notice` there.
+
 **Trend counters for the repeat complaint classes (261216, T701).** Three
 complaint classes kept coming back after "fixed" ("she doesn't answer",
 "she ignores what I ask", "she says she did it but didn't"), so each now has

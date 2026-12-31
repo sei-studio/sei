@@ -85,6 +85,23 @@ describe('composer start() against a fake stardew runtime', () => {
     handle.setDashboardWatch(true)
     expect(seen.watch).toBe(true)
 
+    // Between two bodies there is no brain: the next one is given the switch. The
+    // config stays as it is, so a switch without a key cannot stop it being built.
+    const live = { ...config, anthropic: {}, llm: { provider: 'ollama', providers: { ollama: { model: 'qwen3:14b' } } } }
+    const two = fakeRuntime()
+    const other = await start(live, { runtime: two.mod })
+    two.seen.hooks.onBrainLost()
+    other.setBackend({ api_key: '', llm: { provider: 'ollama', model: 'qwen3:4b' } })
+    const noKey = { api_key: '', llm: { provider: 'openai', api_key: '' } }
+    other.setBackend(noKey)
+    expect(two.brain.setBackend).not.toHaveBeenCalled()
+    expect(live.llm).toEqual({ provider: 'ollama', providers: { ollama: { model: 'qwen3:14b' } } })
+    two.seen.hooks.onBrainReady(two.brain)
+    expect(two.brain.setBackend.mock.calls).toEqual([[noKey]])
+    two.seen.hooks.onBrainLost()
+    two.seen.hooks.onBrainReady(two.brain)
+    expect(two.brain.setBackend).toHaveBeenCalledTimes(1)
+
     await handle.stop()
     expect(seen.stopped).toBe(1)
     // After the body is gone nothing is forwarded (no throw either).

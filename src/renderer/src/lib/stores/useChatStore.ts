@@ -15,6 +15,7 @@
 import { providerFromRegionMessage } from '@shared/providerRegion';
 import { byokQuotaLine } from '@shared/byokQuota';
 import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
+import { OLLAMA_ANSWERED, ollamaGameLine } from '@shared/ollamaGame';
 import { BACKSEAT_FAIL_COPY, isBackseatFailReason, type BackseatFailReason } from '@shared/backseatFailure';
 import { OWN_KEY_COPY, OWN_KEY_NAMED_AFTER, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
 import { GREETING_ROW_PREFIX, greetingFailReason, greetingFixedOutside, greetingRowReason, nothingSaid } from '@shared/greetingFailure';
@@ -210,8 +211,10 @@ export function isChatgptPlanError(err: unknown): boolean {
  * puts "Switch to Sei" under the newest one.
  */
 export const OWN_KEY_ROW_PREFIX = 'local-err-ownkey-';
+/** A model on their computer that is still loading (T891). */
+const LOADING_ROW_PREFIX = 'local-err-ollamaload-';
 /** Other standing reasons that are shown one at a time, without the button. */
-const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', GREETING_ROW_PREFIX];
+const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', LOADING_ROW_PREFIX, GREETING_ROW_PREFIX];
 
 /** The reason in an own-key row's id, or null for any other row. */
 export function ownKeyRowReason(id: string): string | null {
@@ -219,9 +222,9 @@ export function ownKeyRowReason(id: string): string | null {
   return id.slice(OWN_KEY_ROW_PREFIX.length).replace(/-[^-]*$/, '');
 }
 
-/** Her words arrived (or a newer failure): the greeting's line is over. */
-function withoutGreetingRow(list: ChatMessage[] | undefined): ChatMessage[] {
-  return (list ?? []).filter((m) => greetingRowReason(m.id) === null);
+/** Her words arrived (or a newer failure): the greeting's line is over, and so is "still loading". */
+function withoutWaitingRows(list: ChatMessage[] | undefined): ChatMessage[] {
+  return (list ?? []).filter((m) => greetingRowReason(m.id) === null && !m.id.startsWith(LOADING_ROW_PREFIX));
 }
 
 /** Characters whose first greeting failed and is still owed → when it failed. */
@@ -373,6 +376,13 @@ function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice'
     if (reason) notifyCallNotice(characterId, greetingLine(notice.error, reason, allowanceSpentLine), { untilSpoken: true });
     return null;
   }
+  if (notice.code === 'OLLAMA_GAME') {
+    if (notice.reason === OLLAMA_ANSWERED) return null;
+    const line = ollamaGameLine(t, notice.reason, notice.seconds);
+    notifyCallNotice(characterId, line, { untilSpoken: true });
+    // Still loading is no failure of theirs: no "Switch to Sei" under it.
+    return failureRow(notice.reason === 'loading' ? 'ollamaload' : `ownkey-ollama_${notice.reason}`, line);
+  }
   if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
   const line = t(BACKSEAT_FAIL_COPY[notice.reason]);
   // Until she next speaks: a look that failed can start working again.
@@ -467,7 +477,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         return {
           messages: {
             ...s.messages,
-            [characterId]: [...(message.role === 'companion' ? withoutGreetingRow(list) : list), message],
+            [characterId]: [...(message.role === 'companion' ? withoutWaitingRows(list) : list), message],
           },
           // Stay "typing" while more of this burst is still queued behind us,
           // or while the turn that pushed it is still running (sei#62).
@@ -480,6 +490,13 @@ export const useChatStore = create<ChatState>((set, get) => {
     offChatMessage = sei.onChatMessage?.(({ characterId, message, speech }) => {
       // 261220 (T727, T730): why a screen look failed.
       if (message.notice) {
+        // T891: she answered in the game, so her model is loaded.
+        if (message.notice.code === 'OLLAMA_GAME' && message.notice.reason === OLLAMA_ANSWERED) {
+          set((s) => ({
+            messages: { ...s.messages, [characterId]: (s.messages[characterId] ?? []).filter((m) => !m.id.startsWith(LOADING_ROW_PREFIX)) },
+          }));
+          return;
+        }
         const row = noticeRow(characterId, message.notice);
         if (row) {
           set((s) => ({
@@ -605,7 +622,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           await delay(waitMs);
         }
         put((s) => ({
-          messages: { ...s.messages, [characterId]: [...withoutGreetingRow(s.messages[characterId]), fresh[i]] },
+          messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fresh[i]] },
           ...typing(i < fresh.length - 1)(s),
         }));
         // T630: a greeting is a new reply, generated just now (history was
@@ -617,7 +634,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       }
       if (fresh.length === 0 && !overtaken()) {
         put((s) => ({
-          ...(waits ? {} : { messages: { ...s.messages, [characterId]: withoutGreetingRow(s.messages[characterId]) } }),
+          ...(waits ? {} : { messages: { ...s.messages, [characterId]: withoutWaitingRows(s.messages[characterId]) } }),
           ...typing(false)(s),
         }));
       }
@@ -938,7 +955,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           if (!isCurrent()) return result;
         }
         put((s) => ({
-          messages: { ...s.messages, [characterId]: [...withoutGreetingRow(s.messages[characterId]), replies[i]] },
+          messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), replies[i]] },
           awaiting: { ...s.awaiting, [characterId]: !inCall && i < replies.length - 1 },
         }));
         // Voice calls (260705): speak each reply bubble as it lands. The TTS
@@ -1023,7 +1040,7 @@ export const useChatStore = create<ChatState>((set, get) => {
         ts: Date.now(),
       };
       put((s) => ({
-        messages: { ...s.messages, [characterId]: [...withoutGreetingRow(s.messages[characterId]), fallback] },
+        messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fallback] },
         awaiting: { ...s.awaiting, [characterId]: false },
       }));
       return null;

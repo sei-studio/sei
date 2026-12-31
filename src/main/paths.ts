@@ -119,6 +119,9 @@ export const paths = {
   // announcement to the INSTALL, delivered on the same cadence as the update
   // check, and must not re-announce itself on every account switch.
   noticesStatePath: () => path.join(userDataRoot(), 'notices.json'),
+  // 261231 (T891): the last Ollama model the player was told is too slow for
+  // games (ollamaGameNotice.ts). Device-global: it is about this computer.
+  ollamaNoticePath: () => path.join(userDataRoot(), 'ollama-notice.json'),
   // 260603: one-shot marker that the global→profile partition has run for
   // this install. Device-global (the partition is a one-time layout upgrade).
   partitionMarkerPath: () => path.join(userDataRoot(), 'profiles-partitioned.json'),

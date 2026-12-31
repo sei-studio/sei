@@ -3,6 +3,7 @@
  * silently drops the FRONT of a longer prompt (the system prompt). Every
  * request now carries a num_ctx sized to the prompt.
  */
+import { readFileSync } from 'node:fs';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   chooseOllamaContext,
@@ -29,7 +30,7 @@ function psResponse(models: unknown[]): Response {
 }
 
 describe('estimateOllamaPromptTokens', () => {
-  it('over-counts English JSON a little (measured 4.5 chars/token, counted at 3.5)', () => {
+  it('counts plain English at 4.1 characters a token', () => {
     const text = 'x'.repeat(45_000);
     const est = estimateOllamaPromptTokens({ messages: [{ role: 'system', content: text }] });
     expect(est).toBeGreaterThan(45_000 / 4.5);
@@ -49,8 +50,34 @@ describe('estimateOllamaPromptTokens', () => {
   });
 
   it('counts the tools array', () => {
-    const tools = [{ type: 'function', function: { name: 'say', description: 'd'.repeat(3500), parameters: {} } }];
+    const tools = [{ type: 'function', function: { name: 'say', description: 'd'.repeat(4100), parameters: {} } }];
     expect(estimateOllamaPromptTokens({ messages: [], tools })).toBeGreaterThanOrEqual(1000);
+  });
+});
+
+/**
+ * 261231 (T891): against real counts. The fixture holds parts of a Minecraft
+ * prompt and a chat text in six languages, counted with the tokenizers of
+ * Qwen3, Llama 3.1, Gemma 3 and Mistral Nemo. The old rule was 18 to 25% too
+ * high on a game prompt, which made every session a step bigger than it needed.
+ */
+describe('the estimate against real tokenizers (T891)', () => {
+  type Row = { name: string; counts: Record<string, number>; text: string };
+  const rows = JSON.parse(readFileSync(new URL('./__fixtures__/ollamaTokenCounts.json', import.meta.url), 'utf8')) as Row[];
+  const GAME = ['system', 'tools', 'user', 'snapshot'];
+  const est = (text: string) => estimateOllamaPromptTokens({ messages: [{ role: 'user', content: text }] });
+  const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
+
+  it.each(['qwen3', 'llama31', 'gemma3', 'nemo'])('a game prompt: not short, and at most 12 percent over: %s', (model) => {
+    const game = rows.filter((r) => GAME.includes(r.name));
+    expect(game).toHaveLength(4);
+    const ratio = sum(game.map((r) => est(r.text))) / sum(game.map((r) => r.counts[model]));
+    expect(ratio).toBeGreaterThan(0.98);
+    expect(ratio).toBeLessThan(1.12);
+  });
+
+  it.each(rows.filter((r) => !GAME.includes(r.name)).map((r) => [r.name, r] as const))('never short for %s', (_name, r) => {
+    expect(est(r.text)).toBeGreaterThanOrEqual(Math.max(...Object.values(r.counts)));
   });
 });
 
@@ -58,10 +85,10 @@ describe('estimateOllamaPromptSections (sei#64)', () => {
   it('splits the estimate into system, messages, tools and an image count', () => {
     const req = {
       messages: [
-        { role: 'system', content: 's'.repeat(3500) },
-        { role: 'user', content: 'u'.repeat(700), images: ['A'.repeat(90_000)] },
+        { role: 'system', content: 's'.repeat(4100) },
+        { role: 'user', content: 'u'.repeat(820), images: ['A'.repeat(90_000)] },
       ],
-      tools: [{ type: 'function', function: { name: 'say', description: 'd'.repeat(350), parameters: {} } }],
+      tools: [{ type: 'function', function: { name: 'say', description: 'd'.repeat(410), parameters: {} } }],
     };
     const parts = estimateOllamaPromptSections(req);
     expect(parts.images).toBe(1);

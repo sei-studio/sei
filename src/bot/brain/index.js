@@ -445,6 +445,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       })
     },
     onSpawn: () => {
+      try { orchestrator.startLocalModel?.() } catch {}
       // D-57: deferred player-presence check after spawn settles.
       sessionState.onSpawn().catch(err =>
         logger.warn?.(`[sei/brain] sessionState.onSpawn failed: ${err.message}`))
@@ -643,6 +644,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // completion and the stop only took effect once bot.quit() dropped the
       // connection (the stop-button lag).
       try { orchestrator.abortActive?.() } catch {}
+      try { orchestrator.leaveLocalModel?.() } catch {}
       try { await adapter.closeAnySessions() } catch {}
     },
     /**
