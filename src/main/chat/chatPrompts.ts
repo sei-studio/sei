@@ -38,7 +38,7 @@ import { FACE_PROMPT } from '../../bot/brain/faceExpressions.js';
 import { renderGamesDirective, GAME_CATALOG, type GameCatalogEntry } from '../../shared/games';
 import { LOOK_TOOL } from '../seilink/roomContext';
 import { renderCharacterLife, type CharacterLife } from '../../shared/characterLife';
-import type { CallLineOrder } from '../../shared/ipc';
+import type { CallLineOrder, OpenCallLine } from '../../shared/ipc';
 
 export interface BuildSystemArgs {
   persona: Persona;
@@ -339,18 +339,38 @@ export function groupCallNote(peers: string[]): string {
  * T871: under a group-call line that has one companion's name in it. Who the
  * line is for is a guess (pfcSteer namedFirst), so this says only what is
  * certain: whose name is in it, who was asked first, and what came of that.
+ *
+ * A line with HER name in it that she has said nothing to yet is quoted, and
+ * then silence is not offered: "if that line asked something of you" let her
+ * take a goodbye, a thank you or a piece of news as settled. An open line
+ * without her name may have been for anybody, so it keeps that condition.
  */
 export function callLineOrderNote(order: CallLineOrder | undefined): string {
   if (order?.asked === 'first') return '[This line has your name in it, so you are asked first.]';
   if (!order?.first) return '';
-  const { first } = order;
+  const { first, open = [] } = order;
+  const hers = open.some((l) => l.named && !l.begun);
   return (
     `[The player's last line has the name ${first} in it, so ${first} was asked first. ` +
     (order.answered ? `What ${first} said is above. ` : order.answered === false ? `${first} has not said anything so far. ` : '') +
-    (order.unfinished
+    (hers ? waitingForHer(open, first) : open.length
       ? 'You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now. '
       : '') +
-    'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]'
+    (hers ? '' : 'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]')
+  );
+}
+
+function waitingForHer(open: OpenCallLine[], first: string): string {
+  const one = open.length === 1;
+  const said = open.map((l) => `"${l.text}"`).join(' and then ');
+  const yet = open.some((l) => l.begun) ? 'not finished answering' : 'not answered';
+  return (
+    `Before the last line the player said ${said}` +
+    (open.every((l) => l.named)
+      ? `, with your name in ${one ? 'it' : 'them'}. You have ${yet} ${one ? 'that yet, so it is' : 'those yet, so they are'} still waiting for you. `
+      : `. You have ${yet} those yet. What has your name in it is still waiting for you, and so is anything there that asks something of you. `) +
+    `It is your turn now: answer the player on ${one ? 'that, and if it asks' : 'those, and if they ask'} you to do something, do it. ` +
+    `Leave the last line to ${first} unless it asks something of you too.]`
   );
 }
 

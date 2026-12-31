@@ -19,6 +19,7 @@ import {
 } from './chatPrompts';
 import { VOICE_CALL_PRIMER, VOICE_CALL_PRIMER_BASE, VOICE_CALL_SAY_FIRST } from '../../bot/brain/promptLibrary.js';
 import { savedNoteMarker } from './transcript';
+import type { OpenCallLine } from '../../shared/ipc';
 
 const WEB = [{ name: 'search' }];
 
@@ -199,8 +200,54 @@ describe('groupCallNote (T871)', () => {
     expect(open).toBeGreaterThan(-1);
     expect(silent).toBeGreaterThan(open);
     // The turn's own note says the same of it.
-    const note = callLineOrderNote({ asked: 'after', first: 'Sui', answered: true, unfinished: true });
+    const note = callLineOrderNote({ asked: 'after', first: 'Sui', answered: true, open: [{ text: 'come over here' }] });
     expect(note).toContain('You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now.');
+  });
+
+  describe('the note of a turn that waited (T871)', () => {
+    const START = "[The player's last line has the name Natsu in it, so Natsu was asked first. What Natsu said is above. ";
+    const CHOICE = 'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]';
+    const note = (open?: OpenCallLine[]): string => callLineOrderNote({ asked: 'after', first: 'Natsu', answered: true, ...(open ? { open } : {}) });
+    const bye = { text: 'Bye Sui, talk later.', named: true };
+    const job = { text: 'Sui, I got the job!', named: true };
+    const rain = { text: "ugh, it's raining again" };
+
+    it('nothing open: silence is a choice', () => {
+      expect(note()).toBe(START + CHOICE);
+      expect(note([])).toBe(START + CHOICE);
+      expect(callLineOrderNote({ asked: 'first' })).toBe('[This line has your name in it, so you are asked first.]');
+    });
+
+    it('one line with her name open: it is quoted, and silence is not offered', () => {
+      expect(note([bye])).toBe(
+        START +
+          'Before the last line the player said "Bye Sui, talk later.", with your name in it. You have not answered that yet, so it is still waiting for you. ' +
+          'It is your turn now: answer the player on that, and if it asks you to do something, do it. Leave the last line to Natsu unless it asks something of you too.]',
+      );
+    });
+
+    it('two of them: both, in order', () => {
+      expect(note([bye, job])).toBe(
+        START +
+          'Before the last line the player said "Bye Sui, talk later." and then "Sui, I got the job!", with your name in them. You have not answered those yet, so they are still waiting for you. ' +
+          'It is your turn now: answer the player on those, and if they ask you to do something, do it. Leave the last line to Natsu unless it asks something of you too.]',
+      );
+      expect(note([{ ...bye, begun: true }, job])).toContain('You have not finished answering those yet, so they');
+    });
+
+    it('open, but without her name or answered in part: a condition, and silence stays a choice', () => {
+      const text = START + 'You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now. ' + CHOICE;
+      expect(note([rain])).toBe(text);
+      expect(note([{ ...bye, begun: true }])).toBe(text);
+    });
+
+    it('one of each: both, and only hers is waiting for sure', () => {
+      expect(note([rain, job])).toContain(
+        'Before the last line the player said "ugh, it\'s raining again" and then "Sui, I got the job!". You have not answered those yet. ' +
+          'What has your name in it is still waiting for you, and so is anything there that asks something of you. It is your turn now: ',
+      );
+      expect(note([rain, job])).not.toContain('(silence)');
+    });
   });
 
   it('is absent on a call with one companion', () => {

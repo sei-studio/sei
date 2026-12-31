@@ -130,7 +130,7 @@ async function call(names: string[], inGame: string[] = []): Promise<(line: stri
     await vi.advanceTimersByTimeAsync(100);
   };
 }
-type Sent = { characterId: string; text: string; voicePeers?: string[]; order?: { asked: string; first?: string; answered?: boolean; unfinished?: boolean } };
+type Sent = { characterId: string; text: string; voicePeers?: string[]; order?: { asked: string; first?: string; answered?: boolean; open?: Array<{ text: string; named?: boolean; begun?: boolean }> } };
 const sends = (): Sent[] => chatSend.mock.calls.map((c) => c[0] as Sent);
 const asked = (): string[] => sends().map((c) => c.characterId);
 const orderOf = (id: string): Sent['order'] => sends().filter((c) => c.characterId === id).at(-1)?.order;
@@ -428,7 +428,7 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
     await finish('sui', 'good!');
     await later(300);
     expect(asked()).toEqual(['marv', 'sui', 'marv']);
-    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true, unfinished: true });
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true, open: [{ text: request, named: true }] });
   });
 
   it('is still open when a third line comes before his turn', async () => {
@@ -439,14 +439,126 @@ describe('an answer cut short by a line with another name', { timeout: 120_000 }
     await say('Lyra, and yours?');
     await finish('lyra', 'fine');
     await later(300);
-    expect(orderOf('marv')).toMatchObject({ asked: 'after', first: 'Lyra', unfinished: true });
-    expect(orderOf('sui')).toMatchObject({ asked: 'after', first: 'Lyra', unfinished: true });
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Lyra', answered: true, open: [{ text: 'Marv, join my world', named: true }] });
+    expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Lyra', answered: true, open: [{ text: 'Sui, how was your day?', named: true }] });
     await finish('marv', 'joining');
     await finish('sui');
     await say('Sui, tell me more');
     await finish('sui', 'well');
     await later(300);
     expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
+  it('two lines to him: both are open, in order', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('Thanks Marv, that was fun.');
+    await say('Marv, I got the job!');
+    await say('Sui, how was your day?');
+    await finish('sui', 'good!');
+    await later(300);
+    expect(asked()).toEqual(['marv', 'marv', 'sui', 'marv']);
+    expect(orderOf('marv')?.open).toEqual([{ text: 'Thanks Marv, that was fun.', named: true }, { text: 'Marv, I got the job!', named: true }]);
+    // Through with them: the next one finds nothing open.
+    await finish('marv', 'congrats');
+    await say('Sui, tell me more');
+    await finish('sui', 'well');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
+  it('two lines to him, and he is through with both before the next one: nothing is open', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('Thanks Marv, that was fun.');
+    await say('Marv, I got the job!');
+    await finish('marv', 'congrats');
+    await say('Sui, how was your day?');
+    await finish('sui', 'good!');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Sui', answered: true });
+  });
+
+  it('a line to nobody is open for everybody, and says that no name was in it; a line to another one is not', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say("ugh, it's raining again");
+    await say('Sui, how was your day?');
+    await finish('sui', 'good!');
+    await later(300);
+    for (const id of ['marv', 'lyra']) expect(orderOf(id)?.open).toEqual([{ text: "ugh, it's raining again" }]);
+    await finish('marv');
+    await finish('lyra');
+    await say('Sui, tell me more');
+    await finish('sui', 'well');
+    await later(300); // marv and lyra are on Sui's line now
+    await say('Lyra, and you?');
+    await finish('lyra', 'fine');
+    await later(300);
+    expect(orderOf('marv')).toEqual({ asked: 'after', first: 'Lyra', answered: true });
+  });
+
+  it('that he has said something to it already goes along', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    await say('Marv, what is the weather like?');
+    speak('marv', 'let me check');
+    await say('Sui, how was your day?');
+    await finish('sui', 'good!');
+    await later(300);
+    expect(orderOf('marv')?.open).toEqual([{ text: 'Marv, what is the weather like?', named: true, begun: true }]);
+    // The same when it was his waiting turn that said something.
+    await finish('marv');
+    await say('Bye Marv, talk later');
+    await say('Sui, still there?');
+    await finish('sui', 'yes');
+    await later(300);
+    expect(orderOf('marv')?.open).toEqual([{ text: 'Bye Marv, talk later', named: true }]);
+    speak('marv', 'bye!');
+    await later(50);
+    await say('Lyra, and you?');
+    await finish('lyra', 'fine');
+    await later(300);
+    expect(orderOf('marv')?.open).toEqual([{ text: 'Bye Marv, talk later', named: true, begun: true }]);
+  });
+
+  it('a goodbye he only gets to in his waiting turn: he hangs up, once, and the call goes on', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    await say('Bye Marv, talk later.');
+    await say('Sui, how was your day?');
+    await finish('sui', 'good!');
+    await later(300);
+    await finish('lyra');
+    expect(asked()).toEqual(['marv', 'sui', 'marv', 'lyra']);
+    await finish('marv', 'bye, talk later', { endCall: true });
+    await later(12_000);
+    expect(useVoiceStore.getState().participants).toEqual(['sui', 'lyra']);
+    expect(useVoiceStore.getState().status).toBe('live');
+    expect(asked()).toEqual(['marv', 'sui', 'marv', 'lyra']);
+  });
+
+  it('a line the button stopped does not come back as open, also when its turn is still running', async () => {
+    const say = await call(['Sui', 'Marv', 'Lyra']);
+    const finish = slowAnswers();
+    const { useVoiceStore } = await import('./useVoiceStore');
+    for (const line of ['Bye Marv, talk later.', "ugh, it's raining again"]) {
+      await say(line);
+      useVoiceStore.getState().interrupt();
+      await say('Sui, how was your day?');
+      await finish('sui', `good! (${line})`);
+      await later(300);
+      for (const id of ['marv', 'lyra']) expect(orderOf(id)).toEqual({ asked: 'after', first: 'Sui', answered: true });
+      await finish('marv');
+      await finish('lyra');
+    }
+    // A line after the button counts again.
+    await say('Marv, I got the job!');
+    await say('Sui, still there?');
+    await finish('sui', 'yes');
+    await later(300);
+    expect(orderOf('marv')?.open).toEqual([{ text: 'Marv, I got the job!', named: true }]);
   });
 
   it('is not brought up again after the player pressed the button', async () => {

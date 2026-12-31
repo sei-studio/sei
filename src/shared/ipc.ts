@@ -2435,8 +2435,16 @@ export interface CallLineOrder {
   first?: string;
   /** With `first`: that one has said something to it. Absent when that may have changed since it was noted. */
   answered?: boolean;
-  /** With `first`: she was still answering an older line when this one came. */
-  unfinished?: boolean;
+  /** With `first`: the older lines she has not finished answering, oldest first. */
+  open?: OpenCallLine[];
+}
+/** A player line that the next one overtook before she was through with it (T871). */
+export interface OpenCallLine {
+  text: string;
+  /** It has her name in it, set apart the way a line to her would (pfcSteer namedFirst). */
+  named?: boolean;
+  /** She had said something to it already. */
+  begun?: boolean;
 }
 /** A companion's name as the call routes carry it. As long as she is named: characters have no limit, and a line must not get lost over it. */
 export const CallNameSchema = z.string();
@@ -2444,7 +2452,7 @@ export const CallLineOrderSchema = z.object({
   asked: z.enum(['first', 'after']),
   first: CallNameSchema.optional(),
   answered: z.boolean().optional(),
-  unfinished: z.boolean().optional(),
+  open: z.array(z.object({ text: z.string(), named: z.boolean().optional(), begun: z.boolean().optional() })).optional(),
 });
 
 /**

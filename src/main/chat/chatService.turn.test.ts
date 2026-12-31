@@ -1027,7 +1027,7 @@ describe('observeVoiceLine (T871)', () => {
       .mockResolvedValue({ content: [{ type: 'text', text: 'sure thing' }] });
     const n = createSpy.mock.calls.length;
     const result = await sendChatMessage(
-      { characterId: CHAR, text: next, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'after', first: 'Sui', answered: true, unfinished: true } },
+      { characterId: CHAR, text: next, voiceCall: true, voicePeers: ['Sui'], order: { asked: 'after', first: 'Sui', answered: true, open: [{ text: request, named: true }] } },
       d,
     );
     const req = createSpy.mock.calls[n][0] as { messages: unknown[]; tools: Array<{ name: string }> };
@@ -1035,6 +1035,7 @@ describe('observeVoiceLine (T871)', () => {
     expect(said.indexOf(request)).toBeGreaterThan(-1);
     expect(said.indexOf(next)).toBeGreaterThan(said.indexOf(request));
     expect(said.indexOf('good!')).toBeGreaterThan(said.indexOf(next));
+    expect(said.indexOf('still waiting for you')).toBeGreaterThan(said.indexOf('good!'));
     expect(req.tools.map((x) => x.name)).toEqual(expect.arrayContaining(['launch', 'end_call', 'remember']));
     if (tool === 'launch') expect(result.launch).toMatchObject({ game: 'minecraft' });
     if (tool === 'end_call') expect(result.endCall).toBe(true);
@@ -1665,6 +1666,8 @@ describe('a companion with a very long name on a group call (T871)', () => {
     const first = 'Ottilie '.repeat(20).trim();
     expect(first.length).toBeGreaterThan(80);
     expect(CallLineOrderSchema.parse({ asked: 'after', first, answered: true })).toEqual({ asked: 'after', first, answered: true });
+    const open = [{ text: `Bye ${first}`, named: true }, { text: 'hm', begun: true }];
+    expect(CallLineOrderSchema.parse({ asked: 'after', first, open })).toEqual({ asked: 'after', first, open });
     expect(CallNameSchema.parse(first)).toBe(first);
   });
 });
@@ -1682,7 +1685,7 @@ describe('the order a group-call line is asked in (T871)', () => {
     const after = await sent({ asked: 'after', first: 'Sui', answered: true });
     expect(after).toContain('Sui was asked first. What Sui said is above.');
     expect(after).not.toContain('still open');
-    expect(await sent({ asked: 'after', first: 'Sui', answered: false, unfinished: true })).toMatch(/Sui has not said anything so far\. .*still open/);
+    expect(await sent({ asked: 'after', first: 'Sui', answered: false, open: [{ text: 'come here' }] })).toMatch(/Sui has not said anything so far\. .*still open/);
     // Whether that one spoke is not known on a second try, so it is not said.
     expect(await sent({ asked: 'after', first: 'Sui' })).not.toMatch(/is above|so far/);
     for (const order of [undefined, { asked: 'after' } as const]) expect(await sent(order)).not.toContain('asked first');

@@ -55,7 +55,7 @@ import { createStaleGate } from '../backseat/staleGate';
 import type { UserTickStage } from '../backseat/captureController';
 import { setAnswerProbe } from '../backseat/answerProbe';
 import { voicePitchRate } from '@shared/voicePitch';
-import type { CallLineOrder, VoiceTtsNoticePush } from '@shared/ipc';
+import type { CallLineOrder, OpenCallLine, VoiceTtsNoticePush } from '@shared/ipc';
 import type { FishFailureReason } from '@shared/fishVoices';
 import { createAudioQueue, type AudioQueue, type TtsStreamHandle } from '../voice/audioQueue';
 import { createSentenceTts, sentenceRequests } from '../voice/sentenceTts';
@@ -911,11 +911,15 @@ function endNamedLine(n: NamedLine | null): void {
  * her waits for it, since main would drop the turn for the reaction. */
 const playerTurns = new Map<string, PlayerTurn>();
 interface PlayerTurn {
+  /** The player's line. */
+  text: string;
   spoke: boolean;
   /** She was asked after the one who was named. */
   waited: boolean;
   /** Where her lines go instead of being spoken: the player cut in while it ran (holdBack). */
   held: HeldLine[] | null;
+  /** Nothing more is owed on it: the player pressed the interrupt button, or it is in cutShort by now. */
+  closed: boolean;
   done: Promise<void>;
 }
 interface HeldLine {
@@ -924,9 +928,9 @@ interface HeldLine {
   seq: number;
   ctx: SpokenLineContext;
 }
-/** Who was still answering a line of the player when the next one, with another
- * name in it, stopped her (T871). Her waiting turn says so, until one runs to its end. */
-const cutShort = new Set<string>();
+/** The lines of the player each companion was still answering when the next one
+ * stopped her, oldest first (T871). Her waiting turn says so, until one runs to its end. */
+const cutShort = new Map<string, OpenCallLine[]>();
 /** The newest line each busy companion may react to once her own turn is over (T871). */
 const nextReaction = new Map<string, object>();
 /** Greetings on their way, by companion (T871): she is asked nothing until it is out. */
@@ -2117,7 +2121,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     let done = (): void => {};
     const own: PlayerTurn | null =
       incoming.from === 'player'
-        ? { spoke: false, waited: incoming.order?.asked === 'after', held: null, done: new Promise<void>((r) => { done = r; }) }
+        ? { text: incoming.text, spoke: false, waited: incoming.order?.asked === 'after', held: null, closed: false, done: new Promise<void>((r) => { done = r; }) }
         : null;
     if (own) {
       playerTurns.set(speakerId, own);
@@ -2402,6 +2406,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       playerLines += 1;
       endNamedLine(named);
       cutShort.clear();
+      for (const turn of playerTurns.values()) turn.closed = true;
       for (const id of get().participants) hushed.set(id, { turn: chatTurnSince(id), greeting: greetings.get(id) });
       replyClock.stopped();
     }
@@ -2539,10 +2544,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         if (n.cuts !== cuts) goingOn.add(id);
         // Held up here, a silent one may have spoken since: then nothing is said about it.
         const known = n.answered || Date.now() - since < NAMED_GRACE_MS;
+        const open = cutShort.get(id);
         const order: CallLineOrder =
           n.typed !== typedLines
             ? { asked: 'after' }
-            : { asked: 'after', first: nameOf(n.firstId), ...(known ? { answered: n.answered } : {}), ...(cutShort.has(id) ? { unfinished: true } : {}) };
+            : { asked: 'after', first: nameOf(n.firstId), ...(known ? { answered: n.answered } : {}), ...(open ? { open: open.map((l) => ({ ...l })) } : {}) };
         await runCompanionTurn(n.seq, id, { from: 'player', text: n.text, order }, 0, { capture: n.waiting.length === 1 });
       }),
     );
@@ -2645,12 +2651,20 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       companions: parts.length,
       askedFirst: waiting.length ? 'named' : 'everyone',
     });
+    for (const id of parts) {
+      const turn = playerTurns.get(id);
+      if (!turn || turn.closed) continue;
+      turn.closed = true;
+      const open = cutShort.get(id) ?? [];
+      // A turn she waited for was on a line with another name.
+      if (!turn.waited) open.push({ text: turn.text, ...(namedFirst(turn.text, asParticipants([id])) ? { named: true } : {}) });
+      if (turn.spoke) for (const l of open) l.begun = true;
+      if (open.length) cutShort.set(id, open);
+    }
     const directTurns: Promise<void>[] = [];
     if (firstId !== null && waiting.length) {
       let over = (): void => {};
       const firstDone = new Promise<void>((r) => { over = r; });
-      // Asked at once she has a turn on both lines anyway; a turn she waited for was on a line with another name.
-      for (const id of waiting) if (playerTurns.get(id)?.waited === false) cutShort.add(id);
       const mine: NamedLine = {
         line,
         seq: mySeq,
@@ -2758,8 +2772,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         leadTurn.spoke = true;
       }
       const own = playerTurns.get(characterId);
-      if (own) own.spoke = true;
-      else goingOn.delete(characterId); // something newer
+      if (own) {
+        own.spoke = true;
+        // It was on its way when the player's next line came.
+        if (own.closed) for (const l of cutShort.get(characterId) ?? []) l.begun = true;
+      } else goingOn.delete(characterId); // something newer
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (see speakerOriginSeq). No record = no turn of
       // hers is under way, so the line is current by definition.

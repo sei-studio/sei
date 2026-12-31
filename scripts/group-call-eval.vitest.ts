@@ -15,13 +15,16 @@
  *           private, so this file and GC_OUT lie outside the repo.
  * GC_ARM    a label for the results. To compare with another version, run this
  *           same file in a worktree of that version.
- * GC_ONLY   scene ids, comma separated. GC_REPS repeats (1). GC_LEADS: which
+ * GC_ONLY   scene ids or numbers (11, 11b, 11b-bye), comma separated. GC_REPS repeats (1). GC_LEADS: which
  *           characters lead a scene, as indexes (all).
  *
  * Scenes 11 and 12 (two and three on the call): the player asks companion 1 for
  * something and says a line to companion 0 before the answer is out. `did` in
  * the results is whether companion 1 still did it: joined, hung up or said
- * goodbye, saved it to memory.
+ * goodbye, saved it to memory. 13 and 14 are the same moment with a first line
+ * that asks nothing: a thank you and news, both to companion 1 (`did`: whether
+ * she answered), and a remark to nobody (`did`: who besides companion 0 spoke;
+ * nobody has to).
  *
  * Key: ANTHROPIC_API_KEY, else ~/.sei-dev/anthropic-test-key; never printed.
  */
@@ -150,10 +153,10 @@ interface Scene {
   owed: number[];
   /** The player's next line, before companion 1 has answered the first. */
   then?: (c: Char[]) => string;
-  /** What the first line asks companion 1 to do. */
+  /** What the first line asks companion 1 to do; 'nothing' = it is not to her. */
   asks?: Ask;
 }
-type Ask = 'join' | 'bye' | 'remember';
+type Ask = 'join' | 'bye' | 'remember' | 'answer' | 'nothing';
 /** The next line comes this long after the first: inside the wait for the first words of an answer, so it stops them. */
 const THEN_MS = 300;
 const OPEN: Before[] = [['player', 'hey, i just got home'], [0, 'Hey, there you are.'], [1, 'Took you long enough.'], ['player', 'yeah, traffic was awful'], [1, 'Ugh, the worst. Go sit down for a bit.'], [0, 'And get something to drink.']];
@@ -186,6 +189,21 @@ const SCENES: Scene[] = [
       owed: [0, 1],
     })),
   ),
+  ...([['13', 2], ['14', 3]] as const).flatMap(([n, size]) =>
+    ([
+      ['a-thanks', 'answer', (c) => `Thanks ${c[1].name}, that was fun.`],
+      ['b-news', 'answer', (c) => `${c[1].name}, I got the job!`],
+      ['c-remark', 'nothing', () => "ugh, it's raining again"],
+    ] as Array<[string, Ask, Scene['line']]>).map(([id, asks, line]): Scene => ({
+      id: `${n}${id}`,
+      size,
+      by: 'player',
+      line,
+      then: (c) => `${c[0].name}, how was your day?`,
+      asks,
+      owed: asks === 'nothing' ? [0] : [0, 1],
+    })),
+  ),
   // Alone with the player (s...): plain talk, and lines that make her reach for a tool.
   { id: 's1-where', size: 1, by: 'player', line: () => "where are you right now? who's around?", owed: [0] },
   { id: 's2-remember', size: 1, by: 'player', line: () => 'My dog Biscuit turned three today, we got him a little cake.', owed: [0] },
@@ -197,7 +215,7 @@ const SCENES: Scene[] = [
   { id: 's8-search', size: 1, by: 'player', line: () => 'can you look up what the weather in Lisbon is like today?', owed: [0] },
   { id: 's9-room-where', size: 1, room: true, by: 'player', line: () => "where are you right now? who's around?", owed: [0] },
   { id: 's10-room-look', size: 1, room: true, by: 'player', line: () => 'what do you have in your room?', owed: [0] },
-].filter((s) => !ONLY.length || ONLY.some((o) => s.id.split('-')[0] === o || s.id === o)) as Scene[];
+].filter((s) => !ONLY.length || ONLY.some((o) => s.id.split('-')[0] === o || s.id === o || s.id.match(/^\d+/)?.[0] === o)) as Scene[];
 
 let spent = 0;
 let calls = 0;
@@ -365,8 +383,11 @@ it('group call eval', { timeout: 60 * 60_000 }, async () => {
         let did: string | undefined;
         if (scene.asks) {
           const memory = await readFile(path.join(paths.memoryDir(asked), 'MEMORY.md'), 'utf8').catch(() => '');
+          const answers = (c: Char): boolean => heard.some((h) => h.who === c.name && h.via === 'answer');
           did =
-            scene.asks === 'join' ? (joined.has(asked) ? 'joined' : 'no')
+            scene.asks === 'answer' ? (answers(on[1]) ? 'answered' : 'no')
+            : scene.asks === 'nothing' ? on.slice(1).filter(answers).map((c) => c.name).join(' and ') || 'nobody'
+            : scene.asks === 'join' ? (joined.has(asked) ? 'joined' : 'no')
             : scene.asks === 'remember' ? (/exam/i.test(memory) ? 'saved' : 'no')
             : hungUp.has(asked) ? 'hung up' : heard.some((h) => h.who === on[1].name) ? 'said something' : 'no';
           // Asked of companion 1 alone, so nobody else should come along or hang up.
