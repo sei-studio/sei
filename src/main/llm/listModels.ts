@@ -27,7 +27,8 @@ import { byokQuotaVerdict } from '../../bot/brain/llm/quotaRefusal.js';
 import { BYOK_QUOTA_TOKEN } from '../../shared/byokQuota';
 import { isRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import { MODEL_NOT_FOUND_CODE } from '../../bot/brain/llm/modelRefusal.js';
-import { MODEL_NOT_FOUND_TOKEN } from '../../shared/modelUnavailable';
+import { MODEL_NOT_FOUND_TOKEN, MODEL_REFUSED_TOKEN } from '../../shared/modelUnavailable';
+import { refusesEveryRequest } from '../../bot/brain/llm/openaiRoute.js';
 import { isKeyRefusedError } from '../../bot/brain/llm/keyRefusal.js';
 import { surfaceErrorClass } from '../surfaceErrorClass';
 import { isWebPageAnswer, webPageError } from './webPage';
@@ -234,6 +235,7 @@ export async function testProvider(provider: ProviderKind, model: string, typedK
   } catch (err) {
     const msg = String((err as Error)?.message ?? err ?? '');
     if (msg.includes('LOCAL_NO_API_KEY')) return { ok: false, error: 'no_api_key' };
+    if (provider === 'openai' && refusesEveryRequest(err)) return { ok: false, error: MODEL_REFUSED_TOKEN };
     return { ok: false, error: typedError(err), ...(isWebPageAnswer(err) ? { page: true as const } : {}) };
   }
 }

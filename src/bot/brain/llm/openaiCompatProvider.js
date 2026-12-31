@@ -94,9 +94,9 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
   if (!baseURL) throw new Error(`openai-compat provider '${kind}': baseURL missing`)
   if (!apiKey)  throw new Error(`openai-compat provider '${kind}': api_key missing in llm.providers.${kind}.api_key`)
 
-  const call = (p) => alongOpenAIRoute(kind, baseURL, model, (route) => (route.api === 'responses' ? callResponses(p, route.effort) : callChat(p, route.effort)))
+  const call = (p) => alongOpenAIRoute(kind, baseURL, model, (route) => (route.api === 'responses' ? callResponses(p, route) : callChat(p, route.effort)))
 
-  async function callResponses({ systemBlocks, tools, messages, signal, timeoutMs = defaultTimeoutMs, maxTokens = 1024 }, effort) {
+  async function callResponses({ systemBlocks, tools, messages, signal, timeoutMs = defaultTimeoutMs, maxTokens = 1024 }, { effort, noStream }) {
     const controller = new AbortController()
     const onParentAbort = () => controller.abort()
     if (signal?.aborted) controller.abort()
@@ -112,7 +112,7 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     try {
       return await streamOwnKeyResponses(baseURL, apiKey, {
         fetchImpl,
-        body: buildOwnKeyResponsesBody({ model, system: systemBlocks, messages, tools, effort, maxTokens }),
+        body: buildOwnKeyResponsesBody({ model, system: systemBlocks, messages, tools, effort, noStream, maxTokens }),
         signal: controller.signal,
         onChunk: arm,
       })
@@ -206,10 +206,14 @@ export function createOpenAICompatProvider(config, { kind, defaultBaseURL, fetch
     get model() { return model },
     // A getter: a refusal can move the model to the Responses API mid-session.
     // The two flags are the ChatGPT-plan provider's, for the same models and
-    // the same API (chatgptProvider.js says what they are for).
+    // the same API (chatgptProvider.js says what they are for). `streams` keeps
+    // the orchestrator's normal time limit; a model that may think for long
+    // first, or answers in one piece, gets the longer one.
     get capabilities() {
       const c = CAPABILITIES_BY_KIND[kind] ?? { vision: false, cached: false, local: false }
-      return openaiRoute(kind, baseURL, model).api === 'responses' ? { ...c, toolSteps: true, streams: true } : c
+      const { api, effort, noStream } = openaiRoute(kind, baseURL, model)
+      if (api !== 'responses') return c
+      return { ...c, toolSteps: true, streams: !noStream && (effort === 'none' || effort === 'low') }
     },
     kind,
   }

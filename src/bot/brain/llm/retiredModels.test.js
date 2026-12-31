@@ -84,10 +84,12 @@ describe('retired ids of the OpenAI-compatible providers', () => {
     // Cerebras names no replacement for this one.
     expect(to('cerebras', 'zai-glm-4.7')).toBe('zai-glm-4.7')
     const gateway = { ...at('2026-12-31'), baseURL: 'https://gateway.test/v1' }
-    for (const [kind, m] of [['openai', 'gpt-5-mini'], ['groq', 'llama-3.3-70b-versatile'], ['gemini', 'gemini-2.5-flash'], ['anthropic', 'claude-3-haiku-20240307']]) {
+    for (const [kind, m] of [['openai', 'gpt-5-mini'], ['groq', 'llama-3.3-70b-versatile'], ['gemini', 'gemini-2.5-flash']]) {
       expect(to(kind, m)).not.toBe(m)
       expect(to(kind, m, gateway)).toBe(m)
     }
+    // Anthropic is always asked at its own address: one left in the config is not used.
+    expect(to('anthropic', 'claude-3-haiku-20240307', gateway)).toBe(to('anthropic', 'claude-3-haiku-20240307'))
     expect(to('openai', 'gpt-5-mini', { ...gateway, baseURL: 'https://api.openai.com.evil.test/v1' })).toBe('gpt-5-mini')
     for (const baseURL of ['https://api.openai.com/v1/', 'https://eu.api.openai.com/v1']) {
       expect(to('openai', 'gpt-5-mini', { ...gateway, baseURL })).toBe('gpt-6-luna')

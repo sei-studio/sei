@@ -20,13 +20,15 @@
 //   OpenAI:   /chat/completions -> /responses low -> no effort
 //             /responses none -> low -> no effort
 //   gateway:  effort as before -> none -> no effort
+// An organisation OpenAI has not verified may not stream some models (400,
+// param "stream"): the same request then goes without streaming, at any step.
 //
 // Shared by the bot (openaiCompatProvider.js) and main (openaiCompat.ts);
 // each process learns for itself.
 
 import { bareModel, isOpenAIReasoningModel, openaiReasoningEffort } from './openaiReasoning.js'
 
-/** @typedef {{ api: 'chat' | 'responses', effort: string | null }} OpenAIRoute */
+/** @typedef {{ api: 'chat' | 'responses', effort: string | null, noStream?: boolean }} OpenAIRoute */
 
 /** OpenAI's own address, regional ones (eu.api.openai.com) included. */
 export function isOpenAIAddress(baseURL) {
@@ -76,21 +78,45 @@ export function openaiRoute(kind, baseURL, model) {
     : { api: 'chat', effort: openaiReasoningEffort(kind, model) }
 }
 
-/** The route to try after this refusal, or null when another request would not help. */
-export function nextOpenAIRoute(route, baseURL, err) {
+const REFUSED = '(?:unsupported|unrecognized|not support|only supported)'
+/** A refusal's wording close to `what`: the body can quote our whole request, which names these fields too. */
+const refusedNear = (text, what) => new RegExp(`${REFUSED}[^{}]{0,120}${what}|${what}[^{}]{0,120}${REFUSED}`, 'i').test(text)
+
+/** What a 400/404 refused about the way we asked. `param` decides when it is there; the text only without one. */
+function whatWasRefused(err) {
   const status = err?.httpStatus
   if (status !== 400 && status !== 404) return null
   const param = String(err.param ?? '')
   const text = String(err.message ?? '')
-  const effort = status === 400 && (/^reasoning([._]effort)?$/.test(param) || /reasoning[._]effort/.test(text))
-  if (route.api === 'responses' || !isOpenAIAddress(baseURL)) {
-    if (!effort || !route.effort) return null
-    if (route.api === 'chat') return { api: 'chat', effort: route.effort === 'none' ? null : 'none' }
-    return { api: 'responses', effort: route.effort === 'none' ? 'low' : null }
+  if (status === 400) {
+    if (param ? param === 'stream' : /must be verified to stream/i.test(text)) return 'stream'
+    if (param ? /^reasoning([._]effort)?$/.test(param) : refusedNear(text, 'reasoning[._]effort')) return 'effort'
+    // A reasoning model we took for an older one: it refuses these two fields.
+    if (/^(max_tokens|stop)$/.test(param) && /unsupported|not supported/i.test(text)) return 'endpoint'
   }
-  // A reasoning model we took for an older one: it refuses these two fields.
-  const oldShape = status === 400 && /^(max_tokens|stop)$/.test(param) && /unsupported|not supported/i.test(text)
-  return effort || oldShape || /v1\/responses/.test(text) ? { api: 'responses', effort: 'low' } : null
+  return (!param || /^(model|tools)$/.test(param)) && refusedNear(text, 'v1/responses') ? 'endpoint' : null
+}
+
+/** The route to try after this refusal, or null when another request would not help. */
+export function nextOpenAIRoute(route, baseURL, err) {
+  const refused = whatWasRefused(err)
+  if (!refused) return null
+  if (refused === 'stream') return route.noStream ? null : { ...route, noStream: true }
+  if (route.api === 'responses' || !isOpenAIAddress(baseURL)) {
+    if (refused !== 'effort' || !route.effort) return null
+    if (route.api === 'chat') return { ...route, effort: route.effort === 'none' ? null : 'none' }
+    return { ...route, effort: route.effort === 'none' ? 'low' : null }
+  }
+  return { ...route, api: 'responses', effort: 'low' }
+}
+
+/**
+ * True when what alongOpenAIRoute threw is the model refusing every way we can
+ * ask, so no message would get an answer either.
+ */
+export function refusesEveryRequest(err) {
+  const refused = whatWasRefused(err)
+  return refused === 'stream' || refused === 'effort'
 }
 
 /**
@@ -112,11 +138,12 @@ export async function alongOpenAIRoute(kind, baseURL, model, send) {
       if (kind !== 'openai') throw err
       const now = openaiRoute(kind, baseURL, model)
       // A request sent at the same time may have learned it already.
-      if (now.api === route.api && now.effort === route.effort) {
+      if (now.api === route.api && now.effort === route.effort && now.noStream === route.noStream) {
         const next = nextOpenAIRoute(route, baseURL, err)
         if (!next) throw err
         learned.set(`${baseURL}|${model}`, next)
-        console.warn(`[sei] openai model=${model} refused ${route.api}/${route.effort ?? 'default'}, now ${next.api}/${next.effort ?? 'default'}`)
+        const name = (r) => `${r.api}/${r.effort ?? 'default'}${r.noStream ? '/no stream' : ''}`
+        console.warn(`[sei] openai model=${model} refused ${name(route)}, now ${name(next)}`)
       } else if (!nextOpenAIRoute(route, baseURL, err)) throw err
     }
   }

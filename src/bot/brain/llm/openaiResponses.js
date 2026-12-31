@@ -17,10 +17,10 @@ import { ownKeyHttpError } from './openaiRoute.js'
 
 /**
  * @param {{model: string, system?: any, messages: any[], tools?: any[],
- *   toolChoice?: {name: string} | null, effort: string | null, maxTokens?: number}} p
+ *   toolChoice?: {name: string} | null, effort: string | null, noStream?: boolean, maxTokens?: number}} p
  * @returns {Record<string, any>}
  */
-export function buildOwnKeyResponsesBody({ model, system, messages, tools, toolChoice, effort, maxTokens }) {
+export function buildOwnKeyResponsesBody({ model, system, messages, tools, toolChoice, effort, noStream, maxTokens }) {
   const text = flattenInstructions(system) + (toolChoice ? forcedToolNote(toolChoice.name) : '')
   const visible = typeof maxTokens === 'number' && maxTokens > 0 ? maxTokens : 1024
   const fns = Array.isArray(tools) ? functionTools(tools) : []
@@ -31,7 +31,7 @@ export function buildOwnKeyResponsesBody({ model, system, messages, tools, toolC
       ...anthropicToResponsesInput(messages, { namespace: null }),
     ],
     store: false,
-    stream: true,
+    stream: !noStream,
     max_output_tokens: visible + reasoningHeadroom(effort),
     ...(effort ? { reasoning: { effort } } : {}),
     ...(fns.length ? { tools: fns } : {}),

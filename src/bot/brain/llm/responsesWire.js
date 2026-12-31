@@ -726,7 +726,8 @@ const PLAN_DIALECT = {
 }
 
 /**
- * Run one streamed request body through `fetchImpl` and fold it. Shared
+ * Run one request body through `fetchImpl` and fold it (a stream, or with
+ * `stream: false` the finished answer, delivered the same way). Shared
  * transport for both layers: `onChunk` fires on every received network chunk
  * (both layers re-arm their idle timers there), `onEvent` sees every parsed
  * event, `onTextDelta` gets text deltas, and
@@ -753,7 +754,7 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
       method: 'POST',
       headers: {
         'content-type': 'application/json',
-        accept: 'text/event-stream',
+        accept: body.stream === false ? 'application/json' : 'text/event-stream',
         authorization: `Bearer ${token}`,
       },
       body: JSON.stringify(body),
@@ -776,7 +777,16 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
       }
     }
   }
-  if (!resp.body) {
+  if (body.stream === false) {
+    let text
+    try {
+      text = await resp.text()
+    } catch (err) {
+      throw transportError(err, signal, dialect)
+    }
+    if (signal?.aborted) throw abortError()
+    await handle(eventsOfAnswer(text))
+  } else if (!resp.body) {
     // No stream body (test doubles, odd proxies): parse the whole text.
     await handle(parser.push(await resp.text()))
   } else {
@@ -808,6 +818,19 @@ export async function streamResponses({ fetchImpl, url, token, body, signal, onC
   if (signal?.aborted) throw abortError()
   await handle(parser.flush())
   return finalizeResponses(acc, dialect)
+}
+
+/** A whole Response object (not streamed) as the events a stream would have carried. */
+function eventsOfAnswer(text) {
+  let response
+  try { response = JSON.parse(text) } catch { return [] }
+  const events = []
+  for (const [i, item] of (Array.isArray(response?.output) ? response.output : []).entries()) {
+    if (item?.type === 'message') events.push({ type: 'response.output_text.delta', output_index: i, delta: textOfMessageItem(item) })
+    events.push({ type: 'response.output_item.done', output_index: i, item })
+  }
+  events.push({ type: `response.${response?.status}`, response })
+  return events
 }
 
 function abortError() {

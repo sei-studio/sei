@@ -12,6 +12,9 @@ export const MODEL_NOT_FOUND_CODE = 'MODEL_NOT_FOUND';
 /** llm:test token (Playtime's Test button) for the answer. */
 export const MODEL_NOT_FOUND_TOKEN = 'model_not_found';
 
+/** llm:test token for a model that refuses every request made with this key (OpenAI: an organisation it has not verified). */
+export const MODEL_REFUSED_TOKEN = 'model_refused';
+
 /** i18n key of the Playtime Test result line. */
 export const MODEL_NOT_FOUND_TEST_COPY = "This model isn't available with your key. Pick another one.";
 

@@ -9,7 +9,7 @@ vi.mock('../log.js', () => ({ logHaikuQuery: () => {}, logHaikuResponse: () => {
 
 const { createOpenAICompatProvider } = await import('./openaiCompatProvider.js')
 const { _resetOpenAIRoutesForTests, isOpenAIAddress, needsResponsesApi, responsesEffort } = await import('./openaiRoute.js')
-const { startFakeOpenAI, responseEvents } = await import('./__fixtures__/fakeOpenAI.js')
+const { startFakeOpenAI, responseEvents, NOT_VERIFIED } = await import('./__fixtures__/fakeOpenAI.js')
 const { isKeyRefusedError } = await import('./keyRefusal.js')
 const { isByokQuotaError } = await import('./quotaRefusal.js')
 const { isModelUnavailableError } = await import('./modelRefusal.js')
@@ -160,6 +160,36 @@ describe('a refused effort', () => {
     expect(fake.requests).toHaveLength(2)
   })
 
+  it('goes by `param`, not by what the refusal quotes from the request', async () => {
+    const echo = (error) => () => ({ status: 400, body: { error } })
+    // Too long, with our own request in the text.
+    for (const param of ['input', null]) {
+      fake.respond = echo({ message: `This request is too long. Request: {"model":"x","reasoning_effort":"low","url":"/v1/responses","reasoning.effort":"low"}`, param })
+      for (const m of ['gpt-5.2', 'gpt-6.2-sol']) await expect(ask(provider(m)), m).rejects.toMatchObject({ status: 400 })
+    }
+    expect(fake.requests).toHaveLength(4)
+    fake.respond = null
+    await ask(provider('gpt-6.2-sol'))
+    expect(fake.requests[4].body.reasoning).toEqual({ effort: 'low' })
+  })
+
+  it('without `param`, the wording still says it', async () => {
+    const texts = [
+      "Unsupported parameter: 'reasoning_effort' is not supported with this model.",
+      'Unrecognized request argument supplied: reasoning_effort',
+      "Function tools with reasoning_effort are not supported for chat-latest in /v1/chat/completions. To use function tools, use /v1/responses or set reasoning_effort to 'none'.",
+      'This model is only supported in v1/responses and not in v1/chat/completions.',
+    ]
+    for (const message of texts) {
+      _resetOpenAIRoutesForTests()
+      fake.requests = []
+      fake.respond = (r) => (r.path.endsWith('/responses') ? null : { status: 400, body: { error: { message, param: null } } })
+      fake.models['gpt-5-new'] = { efforts: ['low'], chatTools: 'never' }
+      await ask(provider('gpt-5-new'))
+      expect(paths(), message).toEqual(['/v1/chat/completions', '/v1/responses'])
+    }
+  })
+
   it('learns once when two requests are refused together', async () => {
     fake.models['gpt-5.4-new'] = { efforts: ['low'], chatTools: 'never' }
     const p = provider('gpt-5.4-new')
@@ -176,6 +206,67 @@ describe('a refused effort', () => {
     expect(fake.requests.map(r => [r.path, r.body.reasoning_effort])).toEqual([
       ['/v1/chat/completions', 'low'], ['/v1/chat/completions', 'none'], ['/v1/chat/completions', 'none'],
     ])
+  })
+})
+
+describe('an organisation OpenAI has not verified', () => {
+  beforeEach(() => { fake.noStream = true })
+
+  it('gets the whole answer in one piece, asked for once', async () => {
+    const p = provider('gpt-6.2-sol')
+    const r = await ask(p)
+    expect(r.toolUses).toEqual([expect.objectContaining({ name: 'say', input: { text: 'on my way' } })])
+    expect(r.usage).toEqual({ input_tokens: 10, output_tokens: 20, cache_read_input_tokens: 60, cache_creation_input_tokens: 30 })
+    expect((await ask(p, { messages: later })).text).toContain('one two')
+    expect(fake.requests.map(q => q.body.stream)).toEqual([true, false, false])
+    // The rest of the request is what it was.
+    expect({ ...fake.requests[1].body, stream: true }).toEqual(fake.requests[0].body)
+    // Another model has to be refused first.
+    await ask(provider('gpt-6-luna'))
+    expect(fake.requests.slice(3).map(q => q.body.stream)).toEqual([true, false])
+  })
+
+  it('keeps it through a refused effort', async () => {
+    fake.models['gpt-5.4-new'] = { efforts: ['high'], chatTools: 'never' }
+    await ask(provider('gpt-5.4-new'))
+    expect(fake.requests.map(q => [q.body.stream, q.body.reasoning?.effort])).toEqual([[true, 'none'], [false, 'none'], [false, 'low'], [false, undefined]])
+  })
+
+  it('a model that refuses both ways gives its error, and is asked once from then on', async () => {
+    fake.respond = () => ({ status: 400, body: { error: { message: NOT_VERIFIED, param: 'stream' } } })
+    await expect(ask(provider('gpt-6.2-sol'))).rejects.toMatchObject({ status: 400 })
+    expect(fake.requests).toHaveLength(2)
+    await expect(ask(provider('gpt-6.2-sol'))).rejects.toMatchObject({ status: 400 })
+    expect(fake.requests).toHaveLength(3)
+  })
+
+  it('a failed, a cut and an unreadable answer are not a finished turn', async () => {
+    const p = provider('gpt-6.2-sol')
+    await ask(p)
+    fake.respond = () => ({ status: 200, body: { status: 'failed', error: { code: 'rate_limit_exceeded', message: 'slow down' } } })
+    await expect(ask(p)).rejects.toMatchObject({ status: 429 })
+    for (const body of [{ status: 'in_progress', output: [] }, {}, 'not json']) {
+      fake.respond = () => ({ status: 200, body })
+      await expect(ask(p), JSON.stringify(body)).rejects.toThrow(/connection error/)
+    }
+    fake.respond = () => ({ status: 200, body: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, output: [], usage: {} } })
+    expect((await ask(p)).stop_reason ?? (await ask(p)).stopReason).toBe('max_tokens')
+  })
+})
+
+describe('how long the game waits', () => {
+  it('a model that may think for long before it speaks is not one that streams', async () => {
+    const streams = (m) => provider(m).capabilities.streams === true
+    expect(['gpt-6-luna', 'gpt-6.2-sol'].map(streams)).toEqual([true, true])
+    expect(streams('gpt-5.5-pro')).toBe(false)
+    // The model's own default effort, unknown to us.
+    fake.models['gpt-5.4-new'] = { efforts: ['high'], chatTools: 'never' }
+    await ask(provider('gpt-5.4-new'))
+    expect(streams('gpt-5.4-new')).toBe(false)
+    expect(provider('gpt-5.4-new').capabilities.toolSteps).toBe(true)
+    fake.noStream = true
+    await ask(provider('gpt-6.2-sol'))
+    expect(streams('gpt-6.2-sol')).toBe(false)
   })
 })
 
@@ -221,8 +312,11 @@ describe('failures on /v1/responses', () => {
     const slow = await fail(provider('gpt-6.2-sol', { defaultTimeoutMs: 150 }))
     expect(slow).toMatchObject({ isTimeout: true, message: 'openai call exceeded 150ms budget' })
     const c = new AbortController()
-    setTimeout(() => c.abort(), 100)
-    const cancelled = await fail(provider('gpt-6.2-sol'), { signal: c.signal })
+    const cut = fail(provider('gpt-6.2-sol'), { signal: c.signal })
+    // Both requests have arrived, so neither turns up in the next test.
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(2), { timeout: 4000 })
+    c.abort()
+    const cancelled = await cut
     expect(cancelled.name).toBe('AbortError')
     expect(cancelled.isTimeout).toBeUndefined()
     expect((await fail(provider('gpt-6.2-sol'), { signal: AbortSignal.abort() })).name).toBe('AbortError')

@@ -126,6 +126,8 @@ describe('model unavailable recognition', () => {
     expect(isModelUnavailableError(new Error('gemini API 400: {"error":{"code":400,"message":"API key not valid.","status":"INVALID_ARGUMENT"}}'))).toBe(false)
     expect(isModelUnavailableError(new Error('gemini API 404: Not Found'))).toBe(false)
     expect(isModelUnavailableError(null)).toBe(false)
+    // A server error may pass, whatever it says about the model.
+    for (const s of [500, 502, 503, 529]) expect(isModelUnavailableError(new Error(`openai API ${s}: {"error":{"message":"No available channel for model x","code":"model_not_found"}}`)), String(s)).toBe(false)
   })
 
   it("the bot's MC telemetry class is 'model' (was 'other')", () => {

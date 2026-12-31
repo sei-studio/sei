@@ -457,6 +457,9 @@ describe('daily play limit (daily_dollar 429)', () => {
       expect(noAnswer).toHaveBeenCalledTimes(1)
       expect(noAnswer.mock.calls[0][0]).toMatchObject({ error: 'MODEL_NOT_FOUND', message: expect.stringMatching(/^MODEL_NOT_FOUND\[groq\]/) })
       expect(await run('groq', [[0, gone], [500, gone], [500, gone], [500, fine]])).not.toHaveBeenCalled()
+      // A server error in the same words passes: a gateway with no free channel.
+      const busy = failing('openai API 503: {"error":{"message":"No available channel for model x","code":"model_not_found"}}')
+      expect(await run('openai', [[0, busy], [40_000, busy], [40_000, busy], [40_000, busy]])).not.toHaveBeenCalled()
       // The model is not allowed: not about the key.
       expect(await run('anthropic', [[0, noModel], [40_000, noModel], [40_000, noModel], [40_000, noModel]])).not.toHaveBeenCalled()
     } finally {

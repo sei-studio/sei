@@ -61,6 +61,13 @@ describe('a saved retired model', () => {
     expect(surfaceModelProps('local', true, cfg.value as never, DEFAULT_MODELS).model_remapped).toBe(false);
   });
 
+  it('Anthropic: an address left in the config is not used, so it does not keep a retired model either', () => {
+    cfg.value = saved('anthropic', 'claude-3-haiku-20240307', GATEWAY);
+    expect(resolveLocalModel(cfg.value as never, 'anthropic')).toBe('claude-haiku-5-5');
+    expect(buildLlmInitSection(cfg.value as never, 'k').model).toBe('claude-haiku-5-5');
+    expect(surfaceModelProps('local', true, cfg.value as never, DEFAULT_MODELS).model_remapped).toBe(true);
+  });
+
   it('gpt-4o-mini moves on its shutdown date', async () => {
     vi.setSystemTime(new Date('2027-01-14T00:00:00Z'));
     cfg.value = saved('openai', 'gpt-4o-mini');

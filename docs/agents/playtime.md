@@ -38,14 +38,15 @@ stays in Settings > Account because it is an account setting).
     saved for it. It stops the switch on `rejected`, `region`, `no_credit`,
     `maybe_rejected` (a 401 that is a web page: Perplexity or a firewall) and
     `unreachable` (no connection, nothing in 10 s, a web page, or 403 for both
-    requests); every other answer (a list this key may not read, 404, 429,
+    requests) and `model_refused` (OpenAI refuses every way we can ask the
+    picked model, e.g. an organisation it has not verified); every other answer (a list this key may not read, 404, 429,
     5xx) means `ok`. The chat asks the picked model, which a working key may
     not have, so a 401/403 there is `ok` when the list worked (never on
     OpenRouter for a 401: it lists for anyone). A 403 counts as a refused key
     only when its body says the key is dead (`keyRefusal.js`). The setup says
     why in one line (`keyNotTakenText`), and "Switch anyway" (`mayGoAnyway`)
     goes on for `no_credit`, `maybe_rejected` and `unreachable`, which the
-    check can get wrong. A key typed for those is kept for its provider when
+    check can get wrong, and for `model_refused`, where another model answers. A key typed for those is kept for its provider when
     no other key is saved.
   - Cancel, another tab or leaving the page drops a running check (`attempt`
     in PlaytimeScreen); it then switches nothing.
@@ -197,7 +198,9 @@ stays in Settings > Account because it is an account setting).
   `/v1/responses` (`openaiRoute.js` picks endpoint and effort,
   `openaiResponses.js` builds the request; the events are read by the same
   wire as the ChatGPT plan). A 400 that names the effort moves the model one
-  step on for the session, so an unknown id is not dead. A custom base URL
+  step on for the session, so an unknown id is not dead. A 400 with `param`
+  `stream` (an organisation OpenAI has not verified) sends the same request
+  without streaming from then on, also on `/chat/completions`. A custom base URL
   stays on `/chat/completions`. New model: check its page for the lowest
   effort and add it to `responsesEffort` and `MODEL_PRICES`, then run
   `scripts/openai-own-key-check.ts` with a key.
@@ -414,7 +417,7 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 |---|---|---|
 | `playtime_tab_viewed` | `tab`, `is_active_setup` | a tab is shown (once per tab and setup) |
 | `playtime_backend_switch` | `from`, `to`, `result` (`ok` / `failed` / `cancelled`) | a switch finishes or the confirm is cancelled |
-| `own_key_setup` | `step` (`opened` / `refused` / `anyway` / `left`), `reason` (refused: `rejected` / `region` / `no_credit` / `maybe_rejected` / `unreachable`; anyway: the last three) | the My keys key setup (T822, T823). `anyway` = switched despite the check. `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
+| `own_key_setup` | `step` (`opened` / `refused` / `anyway` / `left`), `reason` (refused: `rejected` / `region` / `no_credit` / `maybe_rejected` / `unreachable` / `model_refused`; anyway: the last four) | the My keys key setup (T822, T823). `anyway` = switched despite the check. `left` = Cancel, another tab or page; an app quit sends nothing, so "left without a key" = `opened` with no later `playtime_backend_switch {to: mykeys, result: ok}` |
 | `no_key_back_to_sei` | `surface` (`chat` / `game`), `reason` (`OwnKeyReason`: `no_key` / `no_credit` / `refused` / `web_page` / `model` / `not_found` / `bad_request` / `rate_limited` / `timeout` / `server_error` / `ollama` / `region`, or since T891 `ollama_slow` / `ollama_unfinished` / `ollama_too_small`, a model that cannot keep up with a game; absent before T823, when it was always no key), `result` (`ok` / `failed`) | the way back was tapped after any own-key failure (T823). Out of: `surface_error` of the matching class and `summon_failed` |
 | `chatgpt_usage_link_clicked` | | Manage usage on the ChatGPT tab |
 | `chatgpt_plan_connected` | `renewal`, `enable_plan`, `plan_enabled`, `prior_failures` (0-5, this run), `retried_issued_client`, `via` (`account_link` / `plain`) | main: a plan connect (`chatgpt:sign-in`) succeeded |

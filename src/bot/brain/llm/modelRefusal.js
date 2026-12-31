@@ -92,6 +92,10 @@ export function isModelUnavailableError(err) {
   if (err == null) return false
   const msg = messageOf(err)
   if (msg.includes(MODEL_NOT_FOUND_CODE) || asObj(err)?.code === MODEL_NOT_FOUND_CODE) return true
+  // A server error can pass, even one that names the model (a gateway with no
+  // free channel says model_not_found in a 503).
+  const status = statusOf(err, msg)
+  if (status !== null && status >= 500) return false
   const body = providerErrorBody(err, msg)
   // Structural first: OpenAI's code, Gemini's NOT_FOUND status on a model call.
   if (body) {
@@ -101,7 +105,6 @@ export function isModelUnavailableError(err) {
     const bodyMsg = typeof body.message === 'string' ? body.message.toLowerCase() : ''
     if (bodyStatus === 'NOT_FOUND' && /\bmodels?\b/.test(bodyMsg)) return true
   }
-  const status = statusOf(err, msg)
   const text = msg.toLowerCase()
   if (status === 404 || status === 410) return MODEL_TEXT_RE.test(text)
   // A retired model can come back as a 400 on some gateways; only its exact

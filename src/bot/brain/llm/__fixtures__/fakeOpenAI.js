@@ -9,6 +9,9 @@
 //     gpt-6-astra; changelog for gpt-6.2-astra and gpt-6.2-sol)
 //   - the reasoning efforts each model page lists
 //   - reasoning models refuse `max_tokens` and `stop` on Chat Completions
+//
+// `noStream` plays an organisation OpenAI has not verified: it refuses
+// `stream: true` with the 400 people have reported for o3 and gpt-5.
 
 import http from 'node:http'
 
@@ -82,6 +85,8 @@ function checkResponses(b, m) {
   return null
 }
 
+export const NOT_VERIFIED = 'Your organization must be verified to stream this model. Please go to: https://platform.openai.com/settings/organization/general and click on Verify Organization.'
+
 /** Exactly what a fake model answers: the forced tool, else the first tool, else a line once it has a tool result. */
 function answer(tools, forced, sawResult) {
   const tool = forced ?? (sawResult ? null : tools[0]) ?? null
@@ -114,6 +119,7 @@ export function responseEvents(parts, usage = { input_tokens: 100, output_tokens
 }
 
 /**
+ * `noStream` refuses every request that asks for a stream.
  * `requests` holds {url, path, headers, body, raw} of everything that came in.
  * `respond(request)` may take a request over: {status, body, headers} for an
  * answer, {events, end: 'close' | 'drop' | 'stall'} for a stream.
@@ -121,7 +127,7 @@ export function responseEvents(parts, usage = { input_tokens: 100, output_tokens
  */
 export async function startFakeOpenAI() {
   /** @type {any} */
-  const fake = { requests: [], respond: null, key: 'sk-good', models: { ...FAKE_MODELS } }
+  const fake = { requests: [], respond: null, noStream: false, key: 'sk-good', models: { ...FAKE_MODELS } }
   const server = http.createServer((req, res) => {
     let raw = ''
     req.on('data', d => { raw += d })
@@ -148,12 +154,14 @@ export async function startFakeOpenAI() {
       if (req.headers.authorization !== `Bearer ${fake.key}`) return json(401, { error: { message: 'Incorrect API key provided: sk-bad.', type: 'invalid_request_error', param: null, code: 'invalid_api_key' } })
       const m = fake.models[body.model.replace(/^openai\//, '')]
       if (!m) return json(404, { error: { message: `The model \`${body.model}\` does not exist or you do not have access to it.`, type: 'invalid_request_error', param: null, code: 'model_not_found' } })
+      if (fake.noStream && body.stream) return json(400, { error: { message: NOT_VERIFIED, type: 'invalid_request_error', param: 'stream', code: 'unsupported_value' } })
       if (path.endsWith('/responses')) {
         const no = checkResponses(body, m)
         if (no) return json(no.status, no.body)
         const sawResult = body.input.some(i => i.type === 'function_call_output')
         const a = answer((body.tools ?? []).map(t => t.name), body.tool_choice?.name, sawResult)
-        return stream(responseEvents([a]))
+        const events = responseEvents([a])
+        return body.stream ? stream(events) : json(200, events.at(-1).response)
       }
       const no = checkChat(body, m)
       if (no) return json(no.status, no.body)
@@ -168,7 +176,7 @@ export async function startFakeOpenAI() {
   await new Promise(r => server.listen(0, '127.0.0.1', () => r()))
   const { port } = /** @type {import('node:net').AddressInfo} */ (server.address())
   fake.fetchImpl = (url, init) => fetch(`http://127.0.0.1:${port}/`, { ...init, headers: { ...init.headers, 'x-real-url': String(url) } })
-  fake.reset = () => { fake.requests = []; fake.respond = null; fake.models = { ...FAKE_MODELS } }
+  fake.reset = () => { fake.requests = []; fake.respond = null; fake.noStream = false; fake.models = { ...FAKE_MODELS } }
   fake.close = async () => {
     server.closeAllConnections()
     await new Promise(r => server.close(() => r()))

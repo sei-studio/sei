@@ -30,7 +30,7 @@ import type { LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types'
 import { webPageError } from './webPage';
 import { requestDeadline, timeoutOr } from './timeout';
 import { openaiTokenFields } from '../../bot/brain/llm/openaiReasoning.js';
-import { alongOpenAIRoute, ownKeyHttpError } from '../../bot/brain/llm/openaiRoute.js';
+import { alongOpenAIRoute, ownKeyHttpError, type OpenAIRoute } from '../../bot/brain/llm/openaiRoute.js';
 import { buildOwnKeyResponsesBody, ownKeyResponsesUsage, streamOwnKeyResponses } from '../../bot/brain/llm/openaiResponses.js';
 import { applyStopSequences, charCapFor, createStreamGate, runResponses } from './chatgptResponses';
 import {
@@ -149,10 +149,10 @@ export function createOpenAICompatProvider(opts: {
 
   const call = (p: LlmCallParams): Promise<LlmResult> =>
     alongOpenAIRoute(kind, baseUrl, model, (route) =>
-      route.api === 'responses' ? callResponses(p, route.effort) : callChat(p, route.effort),
+      route.api === 'responses' ? callResponses(p, route) : callChat(p, route),
     );
 
-  async function callResponses(p: LlmCallParams, effort: string | null): Promise<LlmResult> {
+  async function callResponses(p: LlmCallParams, { effort, noStream }: OpenAIRoute): Promise<LlmResult> {
     const timeoutMs = effectiveTimeoutMs(kind, p.timeoutMs);
     const controller = new AbortController();
     const onParentAbort = (): void => controller.abort();
@@ -165,7 +165,7 @@ export function createOpenAICompatProvider(opts: {
           streamOwnKeyResponses(baseUrl, apiKey, {
             ...sinks,
             fetchImpl,
-            body: buildOwnKeyResponsesBody({ ...p, model, effort }),
+            body: buildOwnKeyResponsesBody({ ...p, model, effort, noStream }),
             onChunk: () => deadline.rearm(),
             onResponse: (resp: Response) => {
               if (/^text\/html\b/i.test(resp.headers?.get?.('content-type') ?? '')) throw webPageError();
@@ -183,8 +183,8 @@ export function createOpenAICompatProvider(opts: {
     }
   }
 
-  async function callChat(p: LlmCallParams, effort: string | null): Promise<LlmResult> {
-    const wantStream = typeof p.onTextDelta === 'function';
+  async function callChat(p: LlmCallParams, { effort, noStream }: OpenAIRoute): Promise<LlmResult> {
+    const wantStream = typeof p.onTextDelta === 'function' && !noStream;
     const body = buildRequestBody(kind, model, p, wantStream, effort);
     // A reasoning model (or any Grok model) got no `stop`, and a model we send
     // an effort to a budget above maxTokens (its reasoning headroom): cut
@@ -288,9 +288,11 @@ export function createOpenAICompatProvider(opts: {
         usage = normalizeOpenAIUsage(data?.usage);
         // A refusal has its own field and finish_reason 'stop'.
         stopReason = msg.refusal ? 'refusal' : normalizeOpenAIStopReason(choice?.finish_reason);
-        // Non-streaming with a delta sink (should not happen here, but keep
-        // the contract: the sink always sees the text).
-        if (p.onTextDelta && text) await p.onTextDelta(text);
+        // A delta sink still sees the text when the route may not stream.
+        if (p.onTextDelta && text) {
+          p.onFirstToken?.();
+          await p.onTextDelta(text);
+        }
       }
 
       // Forced-tool fallback: the provider accepted tool_choice but answered

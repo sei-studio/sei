@@ -120,7 +120,6 @@ for (const [kind, rows] of Object.entries(SHUTDOWNS)) {
 
 /** The providers' own API hosts (regional ones such as eu.api.openai.com end the same). */
 const OWN_HOSTS = {
-  anthropic: 'api.anthropic.com',
   gemini: 'generativelanguage.googleapis.com',
   openai: 'api.openai.com',
   groq: 'api.groq.com',
@@ -131,7 +130,8 @@ const OWN_HOSTS = {
 }
 
 function isCustomAddress(kind, baseURL) {
-  if (!baseURL) return false
+  // No request to Anthropic uses the config's address, so one left there counts for nothing.
+  if (!baseURL || kind === 'anthropic') return false
   try {
     const host = new URL(baseURL).hostname
     const own = OWN_HOSTS[kind]

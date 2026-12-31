@@ -100,8 +100,11 @@ describe('own-key OpenAI models on /v1/responses', () => {
     fake.respond = () => ({ events: responseEvents([{ text: 'x' }]).slice(0, 2), end: 'stall' });
     await expect(make('gpt-6.2-sol').call({ ...base, timeoutMs: 150 })).rejects.toMatchObject({ code: 'LLM_TIMEOUT' });
     const c = new AbortController();
-    setTimeout(() => c.abort(), 100);
-    await expect(make('gpt-6.2-sol').call({ ...base, signal: c.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    const cut = expect(make('gpt-6.2-sol').call({ ...base, signal: c.signal })).rejects.toMatchObject({ name: 'AbortError' });
+    // Both requests have arrived, so neither turns up in the next test.
+    await vi.waitFor(() => expect(fake.requests).toHaveLength(2), { timeout: 4000 });
+    c.abort();
+    await cut;
   });
 
   it('a streamed request to a model we took for an older one is changed once', async () => {
@@ -111,6 +114,27 @@ describe('own-key OpenAI models on /v1/responses', () => {
     await llm.call(base);
     expect(paths()).toEqual(['/v1/chat/completions', '/v1/responses', '/v1/responses']);
   });
+
+  it.each([['gpt-6.2-sol', '/v1/responses'], ['gpt-5.2', '/v1/chat/completions']])(
+    'an unverified organisation gets %s in one piece: the sinks see the same turn', async (model, path) => {
+      const run = async (over: object) => {
+        const seen: string[] = [];
+        const r = await make(model).call({
+          ...base, ...over, onTextDelta: (d: string) => { seen.push(d); }, onFirstToken: () => { seen.push('<first>'); },
+        } as unknown as LlmCallParams);
+        return { r: { ...r, toolUses: r.toolUses.map((u) => [u.name, u.input]), content: null }, seen: seen.join('') };
+      };
+      const text = { tools: undefined, stopSequences: ['\nAlex:'] };
+      const [tool, line] = [await run({}), await run(text)];
+      expect(line.seen).toBe('<first>one two');
+      _resetOpenAIRoutesForTests();
+      fake.requests = [];
+      fake.noStream = true;
+      expect(await run({})).toEqual(tool);
+      expect(await run(text)).toEqual(line);
+      expect(bodies().map((b) => b.stream === (true as never))).toEqual([true, false, false]);
+      expect(new Set(paths())).toEqual(new Set([path]));
+    });
 
   it('a gateway never gets /responses', async () => {
     const llm = make('openai/gpt-5.4-mini', { baseUrl: 'https://gateway.test/v1' });
