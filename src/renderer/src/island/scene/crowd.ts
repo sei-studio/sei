@@ -91,7 +91,19 @@ export class Crowd {
   /** ms, the clock the activities run by. For tests. */
   clock = (): number => Date.now();
 
-  constructor(readonly map: WalkMap, private readonly reduced = false) {}
+  constructor(readonly map: WalkMap, private reduced = false) {}
+
+  /** Whoever jumps or turns in place right now stands still at once. */
+  setReduced(b: boolean): void {
+    this.reduced = b;
+    if (!b) return;
+    for (const w of this.all.values()) {
+      if (w.pose !== 'stand' || w.hop || w.going || !(w.act || w.own)) continue;
+      w.act = null;
+      w.z = this.map.heightAt(w.x, w.y);
+      if (w.own) this.face(w); else this.settle(w);
+    }
+  }
 
   /** The people who should be here now. `unseen`: nobody is looking, so whoever changes place is simply there. */
   set(people: Person[], unseen = false): void {

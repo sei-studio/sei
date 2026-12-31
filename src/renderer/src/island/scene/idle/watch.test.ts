@@ -72,6 +72,17 @@ describe('when it starts', () => {
     open = true; vi.advanceTimersByTime(1100);
     expect(stop).toHaveBeenCalledTimes(1);
   });
+  it('the camera ended by itself: the player is back, and five minutes later it starts again', () => {
+    w.ended();
+    expect(stop).not.toHaveBeenCalled(); // it did not run
+    min(5.1); w.ended();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(w.active).toBe(false);
+    min(4.9);
+    expect(start).toHaveBeenCalledTimes(1);
+    min(0.2);
+    expect(start).toHaveBeenCalledTimes(2);
+  });
   it('again five minutes after it was ended', () => {
     min(5.1); win.send('keydown', { code: 'KeyA' }); win.send('keyup', { code: 'KeyA' }); min(4.9);
     expect(start).toHaveBeenCalledTimes(1);
@@ -135,6 +146,24 @@ describe('the first touch', () => {
     expect(win.heard).toEqual([]);
     for (const t of ['pointerdown', 'pointerup', 'click']) win.send(t);
     expect(win.heard).toEqual(['pointerdown', 'pointerup', 'click']);
+  });
+  it.each<[string, () => void]>([
+    ['Enter', () => { win.send('keydown', { code: 'Enter' }); win.send('click', { detail: 0 }); win.send('keyup', { code: 'Enter' }); }],
+    ['Space', () => { win.send('keydown', { code: 'Space' }); win.send('keyup', { code: 'Space' }); win.send('click', { detail: 0 }); }],
+    ['a screen reader', () => win.send('click', { detail: 0 })],
+  ])('after a click that woke the town, a click made by %s counts', (_, press) => {
+    for (const t of ['pointerdown', 'pointerup', 'click']) win.send(t, { detail: 1 });
+    expect(win.heard).toEqual([]);
+    press(); press();
+    expect(win.heard.filter((t) => t === 'click')).toHaveLength(2);
+  });
+  it('and when the waking press never became a click: dragged away, or the right button', () => {
+    for (const t of ['pointerdown', 'pointerup', 'auxclick', 'contextmenu']) win.send(t, { detail: 1 });
+    expect(win.heard).toEqual([]);
+    win.send('click', { detail: 0 });
+    expect(win.heard).toEqual(['click']);
+    win.send('click', { detail: 1 }); // nothing is left over from the press either
+    expect(win.heard).toEqual(['click', 'click']);
   });
   it('a click comes with a small move of the mouse: that click is taken too, a later one is not', () => {
     win.move(2);

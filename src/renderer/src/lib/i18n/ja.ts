@@ -2745,6 +2745,7 @@ export const JA: Record<string, string> = {
   "The island's file was damaged, so it starts anew. The old file was kept.": "島のファイルが壊れていたため、最初から始まります。古いファイルは残してあります。",
   "Flat or diagonal view": "正面または斜めの表示",
   "Guild": "ギルド",
+  "Arcade": "ゲームセンター",
   "Workshop": "工房",
   "When you plan something with a companion, it shows up here.": "コンパニオンと何かを計画すると、ここに表示されます。",
   "Building on the island comes later.": "島での建築は今後追加されます。",

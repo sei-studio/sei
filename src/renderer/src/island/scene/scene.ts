@@ -154,10 +154,11 @@ class Living implements IslandScene {
   private mouse: [number, number] | null = null;
   /** The camera moves by itself (idle/). */
   private idle: IdleShow | null = null;
+  private idleEnded: (() => void) | undefined;
   /** Places of what grew. */
   private spots: Vec3[] = [];
 
-  constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private readonly reduced: boolean, private readonly free: () => void) {
+  constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private reduced: boolean, private readonly free: () => void) {
     this.crowd = new Crowd(new WalkMap(items), reduced);
     this.crowd.onRest = (id, r) => { for (const f of [...this.resters]) f(id, r); };
     this.stats = { frames: 0, last: 0, engine: e, crowd: this.crowd };
@@ -304,6 +305,7 @@ class Living implements IslandScene {
     if (this.gone || this.reduced || this.paused || this.lost || document.hidden || this.focused || this.turning || this.fingers.size || this.e.cw < 2) return false;
     this.glide = null;
     this.idle = new IdleShow({ canvas: this.canvas, engine: this.e, crowd: this.crowd, grown: () => this.spots, paint: () => { this.paint(); } }, o);
+    this.idleEnded = o.ended;
     this.wake();
     return true;
   }
@@ -314,12 +316,25 @@ class Living implements IslandScene {
     this.idle = null;
     i.end(seen);
     this.stale = true;
+    this.idleEnded?.();
     if (!seen) return;
     // The first picture is the one they had, with what is see-through in it.
     if (e.dirty) e.drawStill();
     if (e.prepareGhost()) e.ghost = 1;
     this.fadeFrom = -FADE;
     this.paint();
+    this.wake();
+  }
+
+  setReducedMotion(b: boolean): void {
+    if (this.gone || b === this.reduced) return;
+    this.reduced = b;
+    this.crowd.setReduced(b);
+    if (b) {
+      this.endIdle();
+      if (this.turning) this.settle(this.turning.to);
+    }
+    this.stale = true;
     this.wake();
   }
 

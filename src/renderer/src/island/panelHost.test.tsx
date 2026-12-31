@@ -24,7 +24,7 @@ vi.mock('./sceneFactory', () => ({
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
-      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setPaused: none, dispose: none,
+      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setPaused: none, setReducedMotion: none, dispose: none,
       walk: async () => 'arrived',
       view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
@@ -330,6 +330,92 @@ describe('the other view', () => {
     await page.key('Escape');
     await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
     expect(view()).toBeNull();
+  });
+});
+
+describe('a new companion that is half written', () => {
+  /** The form as the frame knows it: its own Back, and what would be lost. */
+  async function creating(): Promise<{ s: Stores; write(v: string): Promise<void>; formBack(): Promise<void>; close(): Promise<void>; dialog(): MiniElement | null; choose(n: number): Promise<void> }> {
+    const { usePanelFrame } = await import('../lib/panelFrame');
+    function Create(): React.ReactElement {
+      const frame = usePanelFrame();
+      const [text, setText] = React.useState('');
+      React.useEffect(() => { frame?.setUnsaved(text !== ''); return () => frame?.setUnsaved(false); }, [frame, text]);
+      return <><input data-form="true" value={text} onChange={(e) => setText(e.target.value)} /><button data-form-back="true" onClick={() => frame?.back()} /></>;
+    }
+    const s = await open({ 'add-character': <Create /> });
+    await page.act(() => s.ui.getState().navigate({ kind: 'awaken' }));
+    await page.act(() => s.ui.getState().navigate({ kind: 'add-character' }));
+    const dialog = (): MiniElement | null => page.find('[aria-modal="true"]');
+    return {
+      s, dialog, write: (v) => page.type(page.find('[data-form]'), v), formBack: () => page.click(page.find('[data-form-back]')), close: () => page.click(page.find('[data-island-close]')),
+      choose: (n) => page.click(dialog()!.querySelectorAll('button')[n]),
+    };
+  }
+  it('has one way back, that of the form; a page before it keeps the arrow', async () => {
+    const { s } = await creating();
+    expect(page.find('[data-island-back]')).toBeNull();
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'a' }));
+    await page.act(() => s.ui.getState().navigate({ kind: 'character', id: 'a' }));
+    expect(page.find('[data-island-back]')).not.toBeNull();
+  });
+  it('Close asks first, and staying keeps every word', async () => {
+    const f = await creating();
+    await f.write('A pirate who hates the sea');
+    await f.close();
+    expect(f.dialog()).not.toBeNull();
+    await f.choose(0);
+    expect([f.dialog(), panel(), page.find('[data-form]')?.value]).toEqual([null, 'add-character', 'A pirate who hates the sea']);
+    await f.close();
+    await f.choose(1);
+    expect([f.dialog(), panel()]).toEqual([null, null]);
+  });
+  it('so does its Back when that leaves the form, to where the player came from', async () => {
+    const f = await creating();
+    await f.write('x');
+    await f.formBack();
+    await f.choose(1);
+    expect(panel()).toBe('awaken');
+  });
+  it('nothing is asked when nothing was typed', async () => {
+    const f = await creating();
+    await f.close();
+    expect([f.dialog(), panel()]).toEqual([null, null]);
+  });
+});
+
+describe('quick chat', () => {
+  it('goes when she is removed from elsewhere, and the corner buttons are back', async () => {
+    const s = await open();
+    await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
+    expect(page.find('[data-key="menu"]')).toBeNull();
+    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
+    expect(s.island.getState().box).toBeNull();
+    expect(page.find('[data-key="menu"]')).not.toBeNull();
+  });
+  it('stays when somebody else is removed', async () => {
+    const s = await open();
+    await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
+    await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
+    expect(s.island.getState().box).toEqual({ kind: 'quick-chat', characterId: 'a' });
+  });
+});
+
+describe('the buildings with games', () => {
+  it.each(['portal', 'arcade'] as const)('the %s opens the picker with its own games, also after "who?"', async (id) => {
+    const s = await open({}, [PARTY[0]]);
+    await page.act(() => scenes.hit({ kind: 'building', id }));
+    expect(s.ui.getState().modal).toEqual({ kind: 'games-picker', characterId: 'a', shown: id });
+    await page.act(() => { s.ui.setState({ modal: null }); s.data.setState({ characters: PARTY } as never); });
+    await page.act(() => scenes.hit({ kind: 'building', id }));
+    expect(s.island.getState().box).toEqual({ kind: 'who', action: 'play', at: id });
+    await page.click(page.find('[data-island-who]')!.querySelectorAll('button')[0]);
+    expect(s.ui.getState().modal).toMatchObject({ kind: 'games-picker', shown: id });
+  });
+  it('Play in the corner has all of them', async () => {
+    const s = await open({}, [PARTY[0]]);
+    await page.click(page.find('[data-key="play"]'));
+    expect(s.ui.getState().modal).toMatchObject({ kind: 'games-picker', shown: 'all' });
   });
 });
 

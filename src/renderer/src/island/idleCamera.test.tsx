@@ -6,7 +6,7 @@ import React from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { openPage, type Page } from '../lib/miniDom.testutil';
 
-const seen = vi.hoisted(() => ({ idle: [] as unknown[], moves: true, watch: null as null | { isOff: boolean; o: { start(): void; stop(): void; busy(): boolean; after?: number }; away: 0 | 1 | 2 }, shown: null as null | ((v: boolean) => void) }));
+const seen = vi.hoisted(() => ({ idle: [] as unknown[], still: [] as boolean[], note: null as null | ((n: string) => void), moves: true, watch: null as null | { isOff: boolean; o: { start(): void; stop(): void; busy(): boolean; after?: number }; away: 0 | 1 | 2 }, shown: null as null | ((v: boolean) => void) }));
 vi.mock('./scene/idle/watch', () => ({
   IdleWatch: class {
     isOff = true;
@@ -14,6 +14,7 @@ vi.mock('./scene/idle/watch', () => ({
     constructor(_: unknown, readonly o: { start(): void; stop(): void; busy(): boolean }) { seen.watch = this; }
     off(b: boolean): void { this.isOff = b; }
     quiet(): 0 | 1 | 2 { return this.away; }
+    ended(): void { this.o.stop(); }
     dispose(): void {}
   },
 }));
@@ -21,12 +22,13 @@ vi.mock('./sceneFactory', () => ({
   createIslandScene: async () => {
     const none = (): void => {};
     return {
-      setPeople: none, where: () => null, placeAt: () => null, gesture: none, iconOf: () => null, stride: none, turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none,
+      setPeople: none, where: () => null, placeAt: () => null, gesture: none, iconOf: () => null, stride: none, turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none, setReducedMotion: (b: boolean) => { seen.still.push(b); },
       setGrowth: async () => {}, walk: async () => 'arrived', view: () => 'diagonal', screenPos: () => ({ x: 640, y: 300 }), buildingRects: () => [], on: () => none,
       setIdle: (o: unknown) => { seen.idle.push(o); return seen.moves; },
     };
   },
 }));
+vi.mock('./growth/useGrowth', async (real) => ({ ...(await real<object>()), useGrowth: (o: { say(n: string): void }) => { seen.note = o.say; } }));
 vi.mock('../components/UpdateRailButton', () => ({ UpdateRailButton: () => null }));
 vi.mock('../components/PixelPortrait', () => ({ PixelPortrait: () => null }));
 vi.setConfig({ testTimeout: 60_000, hookTimeout: 60_000 });
@@ -35,7 +37,7 @@ let page: Page;
 beforeEach(async () => {
   vi.resetModules();
   vi.stubEnv('VITE_SEI_ISLAND', '1');
-  Object.assign(seen, { idle: [], moves: true, watch: null, shown: null });
+  Object.assign(seen, { idle: [], still: [], moves: true, watch: null, shown: null });
   page = await openPage(vi.stubGlobal, {
     track: vi.fn(), town: undefined, charsListMerged: async () => ({ characters: [] }), getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {},
     onWindowShownChanged: (f: (v: boolean) => void) => { seen.shown = f; return () => {}; },
@@ -117,5 +119,49 @@ describe('the controls', () => {
     await page.act(() => seen.watch!.o.stop());
     expect(stage.getAttribute('class')).toBe(was);
     expect(seen.idle).toEqual([o, null]);
+  });
+});
+
+describe('back in the town', () => {
+  it('the camera ended by itself (a new size, lost graphics): the controls are back', async () => {
+    await open();
+    const stage = page.find('[data-island-paused]')!, was = stage.getAttribute('class');
+    await page.act(() => seen.watch!.o.start());
+    expect(stage.getAttribute('class')).not.toBe(was);
+    await page.act(() => (seen.idle[0] as { ended(): void }).ended());
+    expect(stage.getAttribute('class')).toBe(was);
+  });
+  it('notes that came meanwhile are shown then, one after the other', async () => {
+    await open();
+    // Only the clock of a note: the page itself needs real timers.
+    const later: (() => void)[] = [], real = window.setTimeout;
+    const w = window as unknown as { setTimeout: unknown };
+    w.setTimeout = (f: () => void, ms?: number) => (ms === 5000 ? later.push(f) : real(f, ms));
+    const text = (): string | undefined => page.find('[role="status"]')?.textContent;
+    const pass = (): Promise<void> => page.act(() => later.splice(0).forEach((f) => f()));
+    await page.act(() => seen.watch!.o.start());
+    await page.act(() => seen.note!('One'));
+    await page.act(() => seen.note!('Two'));
+    expect([text(), later.length]).toEqual([undefined, 0]);
+    await page.act(() => seen.watch!.o.stop());
+    expect(text()).toBe('One');
+    await pass();
+    expect(text()).toBe('Two');
+    await pass();
+    expect(text()).toBeUndefined();
+    // With the player here the newest one is shown at once.
+    await page.act(() => seen.note!('Three'));
+    await page.act(() => seen.note!('Four'));
+    expect(text()).toBe('Four');
+  });
+  it('reduced motion switched on or off while the town is open reaches the scene', async () => {
+    let change = (): void => {};
+    const mq = { matches: false, addEventListener: (_: string, f: () => void) => { change = f; }, removeEventListener() {} };
+    (window as unknown as { matchMedia: unknown }).matchMedia = () => mq;
+    await open();
+    seen.still.length = 0;
+    mq.matches = true; change();
+    mq.matches = false; change();
+    expect(seen.still).toEqual([true, false]);
   });
 });

@@ -63,6 +63,14 @@ export class IdleWatch {
     this.arm();
   }
 
+  /** The camera has ended by itself: the player is back, and the time starts again. */
+  ended(): void {
+    if (!this.active) return;
+    this.end();
+    this.last = performance.now();
+    this.arm();
+  }
+
   /** For the camera, while it runs: the player sees it beside their work, or has not looked for long. */
   quiet(): Quiet {
     return this.away === null ? 0 : performance.now() - Math.max(this.away, this.last) < REST_AFTER ? 1 : 2;
@@ -114,7 +122,7 @@ export class IdleWatch {
     }
     this.last = now;
     if (this.mine(e, now)) { this.take(e, now); return; }
-    if (t === 'pointerdown') this.pressed = false;
+    if (t === 'pointerdown' || t === 'keydown' || byKey(e)) this.pressed = false;
     if (t === 'keydown') this.held.delete((e as KeyboardEvent).code);
   };
 
@@ -124,7 +132,7 @@ export class IdleWatch {
     if (KEYS.includes(e.type)) return this.held.has((e as KeyboardEvent).code) && (e.type !== 'keydown' || (e as KeyboardEvent).repeat);
     if (e.type === 'wheel') return now - this.rolling < ROLLS;
     if (e.type === 'pointerdown') return now - this.woke < SAME_TOUCH;
-    return PRESS.includes(e.type) && this.pressed;
+    return PRESS.includes(e.type) && this.pressed && !byKey(e);
   }
   private take(e: Event, now: number): void {
     if (e.type === 'dragenter') return; // what is dragged in is no click
@@ -133,6 +141,10 @@ export class IdleWatch {
     if (e.type === 'keydown') this.held.add((e as KeyboardEvent).code);
     if (e.type === 'keyup') this.held.delete((e as KeyboardEvent).code);
     if (e.type === 'pointerdown') { this.pressed = true; this.woke = -Infinity; }
+    if (e.type === 'click') this.pressed = false; // the last of the touch
     if (e.type === 'wheel') this.rolling = now;
   }
 }
+
+/** Enter, Space, a screen reader or a script: such a click never belongs to a touch. */
+const byKey = (e: Event): boolean => e.type === 'click' && (e as MouseEvent).detail === 0;

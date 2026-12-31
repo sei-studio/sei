@@ -35,6 +35,8 @@ function placeFor(house: BuildingId, activity: Activity): BuildingId {
  */
 export function standFor(id: string, house: BuildingId, activity: Activity, town: TownSnapshot | null, roster?: Roster): Pick<Person, 'at' | 'sit' | 'follows' | 'own'> {
   const f = town?.figures[id];
+  // Chess and Draw! have a building of their own once it stands.
+  if (activity === 'game' && (f?.doing?.kind === 'chess' || f?.doing?.kind === 'draw')) return { at: f.at };
   if (!f || activity === 'share' || activity === 'game' || (activity === 'call' && f.doing?.kind !== 'call')) return { at: placeFor(house, activity) };
   if (f.follow) return { at: f.at, follows: PLAYER_ID };
   if (f.to !== undefined) return { at: f.at, follows: f.to };

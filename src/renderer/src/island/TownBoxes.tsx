@@ -15,13 +15,13 @@ import {
 } from '../lib/homeNextStep';
 import { useT } from '../lib/i18n';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
-import { useIslandStore, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
+import { useIslandStore, type AskingPlace, type IslandBox, type WhoAction } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
-import type { BuildingId, BuildingRect } from './sceneFactory';
+import type { BuildingRect } from './sceneFactory';
 import { openLook, openTerminal, runWho } from './townActions';
 import styles from './Island.module.css';
 
@@ -35,7 +35,7 @@ const WHO_TITLE: Record<WhoAction, string> = {
 export interface WhoBoxProps {
   action: WhoAction;
   /** The building that asks, if one does. */
-  at?: BuildingId;
+  at?: AskingPlace;
   party: readonly Character[];
   say: (note: string | null) => void;
 }

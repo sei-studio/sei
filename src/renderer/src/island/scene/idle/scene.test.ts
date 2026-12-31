@@ -28,7 +28,7 @@ vi.mock('../assets', () => ({ FIGURES: ['kai', 'sui'], assetUrl: (n: string) => 
 
 import { openScene } from '../scene';
 
-let clock = 0, frames: ((now: number) => void)[] = [], hide: () => void = () => {}, size: () => void = () => {};
+let clock = 0, frames: ((now: number) => void)[] = [], hide: () => void = () => {}, size: () => void = () => {}, lose: () => void = () => {};
 const doc = { hidden: false, addEventListener: (_: string, f: () => void) => { hide = f; }, createElement: () => ({ getContext: () => null }) };
 const run = (ms: number, step = 16): void => { for (const end = clock + ms; clock < end; ) { clock += step; vi.advanceTimersByTime(step); const f = frames; frames = []; f.forEach((g) => g(clock)); } };
 beforeEach(() => {
@@ -45,7 +45,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); });
 
 async function town(reducedMotion = false) {
-  const canvas = { width: 1440, height: 900, clientWidth: 1440, clientHeight: 900, style: {}, getContext: () => ({ isContextLost: () => false, getExtension: () => null }), addEventListener() {}, removeEventListener() {} };
+  const canvas = { width: 1440, height: 900, clientWidth: 1440, clientHeight: 900, style: {}, getContext: () => ({ isContextLost: () => false, getExtension: () => null }), addEventListener: (what: string, f: (e: Event) => void) => { if (what === 'webglcontextlost') lose = () => f(new Event(what)); }, removeEventListener() {} };
   const { scene, stats } = await openScene(canvas as unknown as HTMLCanvasElement, { reducedMotion });
   scene.setPeople([{ id: 'me', name: 'me', figure: 'kai', isPlayer: true, at: 'yourHouse' }, { id: 'a', name: 'a', figure: 'kai', at: 'campfire' }, { id: 'b', name: 'b', figure: 'kai', at: 'campfire' }]);
   run(500);
@@ -73,11 +73,14 @@ describe('the idle camera on the scene', () => {
     expect(scene.view()).toBe('flat');
   });
   it.each<[string, (t: Awaited<ReturnType<typeof town>>) => void]>([
-    ['focus', (t) => t.scene.focus('a')], ['a turn', (t) => t.scene.setView('flat')], ['a new size', (t) => { t.canvas.clientWidth = 1000; size(); }], ['a pause', (t) => t.scene.setPaused(true)], ['a hidden window', () => { doc.hidden = true; hide(); }], ['the end', (t) => t.scene.dispose()],
+    ['focus', (t) => t.scene.focus('a')], ['a turn', (t) => t.scene.setView('flat')], ['a new size', (t) => { t.canvas.clientWidth = 1000; size(); }], ['a pause', (t) => t.scene.setPaused(true)], ['a hidden window', () => { doc.hidden = true; hide(); }], ['lost graphics', () => { lose(); }], ['reduced motion', (t) => t.scene.setReducedMotion(true)], ['the end', (t) => t.scene.dispose()],
   ])('%s ends it', async (_, end) => {
     const t = await town();
-    t.scene.setIdle({ seed: 1 }); run(40_000);
+    const ended = vi.fn();
+    t.scene.setIdle({ seed: 1, ended }); run(40_000);
+    expect(ended).not.toHaveBeenCalled();
     end(t);
+    expect(ended).toHaveBeenCalledTimes(1); // so the controls come back
     expect((t.scene as unknown as { idle: unknown }).idle).toBeNull();
     expect(t.e.k).toBe(1);
   });
@@ -101,6 +104,24 @@ describe('the idle camera on the scene', () => {
     expect(scene.setIdle({ seed: 1 })).toBe(false);
     run(60_000);
     expect(view()).toBe(had);
+  });
+  it('reduced motion that comes while the town is open counts at once, and going back too', async () => {
+    const { scene, e } = await town();
+    scene.setView('flat'); run(60);
+    expect(e.yaw).not.toBe(0);
+    scene.gesture('me', 'dance');
+    scene.setReducedMotion(true);
+    const at = e.yaw;
+    run(2000);
+    const n = seen.drawn; run(5000);
+    expect(e.yaw).toBe(at); // the turn was over at once
+    expect(scene.view()).toBe('flat');
+    expect(seen.drawn - n).toBeLessThan(5); // the water stands still
+    expect(scene.setIdle({ seed: 1 })).toBe(false);
+    scene.setReducedMotion(false);
+    const m = seen.drawn; run(2000);
+    expect(seen.drawn - m).toBeGreaterThan(10);
+    expect(scene.setIdle({ seed: 1 })).toBe(true);
   });
   it('draws at most 30 pictures a second, 16 while the island turns, and each pixel of a slow look when it is due', async () => {
     const { scene, e } = await town();

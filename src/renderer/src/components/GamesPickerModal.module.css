@@ -101,6 +101,14 @@
   color: var(--accent);
 }
 
+/* The two games of the Arcade: a small window that is full, not a big one that is empty. */
+:root[data-home-view='island'] .modal[data-few] {
+  width: 488px;
+}
+:root[data-home-view='island'] .modal[data-few] .grid {
+  grid-template-columns: repeat(2, 1fr);
+}
+
 .subtitle {
   font-family: var(--sans);
   font-size: 13px;

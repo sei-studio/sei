@@ -33,6 +33,7 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "The island's file was damaged, so it starts anew. The old file was kept.": "岛的存档损坏了，所以从头开始。旧存档已保留。",
   "Flat or diagonal view": "正面或斜向视角",
   "Guild": "公会",
+  "Arcade": "游戏厅",
   "Workshop": "工坊",
   "When you plan something with a companion, it shows up here.": "你和伙伴计划了什么，就会显示在这里。",
   "Building on the island comes later.": "在岛上建造的功能以后才会有。",

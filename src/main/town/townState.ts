@@ -20,6 +20,7 @@ import {
   placeKind,
   PLAYER,
   placeList,
+  placeOfDoing,
   resolveTown,
   toPlace,
   townAround,
@@ -612,7 +613,7 @@ export class TownState {
       this.end(b, 'game_started', now);
       this.dropNoWay(b);
       b.order = null;
-      Object.assign(b.stand, { at: next.kind === 'share' ? 'tower' : 'portal', walking: false, sit: false, follow: false });
+      Object.assign(b.stand, { at: placeOfDoing(next), walking: false, sit: false, follow: false });
     } else if (next?.kind === 'call') {
       // Everybody on a call meets at the fire; what is asked for later wins.
       this.callAway(b, now);

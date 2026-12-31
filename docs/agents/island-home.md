@@ -23,7 +23,7 @@ The app's own pages are used as they are, in the colors of the island. There is 
 - **Two text sizes.** `scripts/lib/islandType.mjs` rewrites plain `font-size` values in the CSS of an island build to `var(--isl-s, 13px)` / `var(--isl-l, 18px)`; the variables only exist under the switch, so classic computes the same as before. The same goes for wide letter spacing and capitals. A size set in a `style` prop has to be written that way by hand. `data-game-area` and `data-room-editor` keep their own sizes.
 - **One title, one way out.** The frame's bar has the name (a face and a way to the profile for a companion) and the close button. A page marks its own title, back and close with `data-frame-hides`, and puts its actions into the bar with `usePanelFrame()` (`lib/panelFrame.ts`; null in classic) and a portal.
 - After a call the app goes to `leaveCallView()` (`lib/leaveCall.ts`): where the call was started on the island, the chat in classic.
-- The game picker takes `shown: 'portal' | 'arcade' | 'all'` (`lib/games.ts`). Until `ARCADE_BUILT` is true the Portal shows every game.
+- The game picker takes `shown: 'portal' | 'arcade' | 'all'` (`lib/games.ts`). The Arcade building is switched on by the one constant in `src/shared/arcade.ts`, together with its scene files: until then the Portal shows every game, no companion hears of an Arcade, and `arcade` is no place anyone can be sent to.
 - The focus ring shows for the keyboard only (`useInputKind` in `island/keys.ts`).
 
 ## The scene
