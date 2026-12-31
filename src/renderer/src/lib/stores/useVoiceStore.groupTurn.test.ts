@@ -141,8 +141,9 @@ const speak = (id: string, text = `line of ${id}`): void =>
   push({ characterId: id, message: { id: `${id}${text}`, role: 'companion', text, ts: 1, voice: true }, speech: {} });
 
 /** From here on nobody's turn ends by itself: `finish(id, line)` says the line (none = she stays silent) and ends her last one. */
-function slowAnswers(): (id: string, text?: string, result?: { endCall: true }) => Promise<void> {
-  const open = new Map<string, (result?: { endCall: true }) => void>();
+type TurnResult = { endCall?: true; replies?: Array<{ text: string }> };
+function slowAnswers(): (id: string, text?: string, result?: TurnResult) => Promise<void> {
+  const open = new Map<string, (result?: TurnResult) => void>();
   chatSend.mockImplementation((a: Sent) => {
     open.get(a.characterId)?.(); // a new turn stops the one before, as in main
     return new Promise((r) => open.set(a.characterId, (result) => r({ replies: [], streamed: true, ...result })));
@@ -794,6 +795,28 @@ describe('the wait for the one who was named, and what else happens on the call'
     expect(asked()).toEqual(['marv', 'sui']);
     expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Marv', answered: true });
     expect(reactions()).toEqual([]);
+  });
+
+  it('even later than that: the end of the turn says that she spoke', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const finish = slowAnswers();
+    await say('Marv, go to the bridge');
+    await finish('marv', undefined, { replies: [{ text: 'on my way' }] });
+    await later(300);
+    expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Marv', answered: true });
+  });
+
+  it('but not what she said to the line before', async () => {
+    const say = await call(['Sui', 'Marv']);
+    const ends: Array<(r: TurnResult & { streamed: true }) => void> = [];
+    chatSend.mockImplementation(() => new Promise((r) => ends.push(r)));
+    await say('Marv, go to the bridge');
+    await say('Marv, wait');
+    ends[0]({ replies: [{ text: 'on my way' }], streamed: true });
+    await later(100);
+    ends[1]({ replies: [], streamed: true });
+    await later(300);
+    expect(orderOf('sui')).toEqual({ asked: 'after', first: 'Marv', answered: false });
   });
 });
 

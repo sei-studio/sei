@@ -815,6 +815,8 @@ interface NamedLine {
   waiting: string[];
   /** `typedLines` when it was said: more by now, and it is no longer the player's last line. */
   typed: number;
+  /** `cuts` when it was said: more by now, and the player cut in on the answer. */
+  cuts: number;
   /** Transcript rows the waiting ones must have before they are asked. */
   rows: Promise<unknown>[];
   timer: number;
@@ -840,6 +842,20 @@ const NAMED_LIMIT_MS = 5_000;
  * and nobody should be left waiting for a fan.
  */
 const PLAYER_SPEAKING_LIMIT_MS = 4_000;
+/**
+ * The same after a cut: those words are the player's, so what is left to say on
+ * the line before waits for the line they become. It waits this long into the
+ * quiet, for the transcript to arrive: no line by then, and somebody goes on
+ * after all.
+ */
+const CUT_QUIET_MS = 3_000;
+/** And never longer than this: a line is cut off after MAX_UTTERANCE_MS (15 s),
+ * and what comes after that much more is the room. */
+const CUT_LIMIT_MS = 15_000 + CUT_QUIET_MS;
+/** Counts how often the player cut the companions off. */
+let cuts = 0;
+/** The end of what the player said last, or the last cut (performance.now()). */
+let playerQuietAt = 0;
 /** Her send returned: room for a last line still on its way over IPC. */
 const NAMED_GRACE_MS = 200;
 function armNamedTimer(n: NamedLine, ms: number): void {
@@ -859,7 +875,21 @@ function endNamedLine(n: NamedLine | null): void {
 }
 /** Companions whose turn on a player's line is running (T871). A reaction for
  * her waits for it, since main would drop the turn for the reaction. */
-const playerTurns = new Map<string, { spoke: boolean; waited: boolean; done: Promise<void> }>();
+const playerTurns = new Map<string, PlayerTurn>();
+interface PlayerTurn {
+  spoke: boolean;
+  /** She was asked after the one who was named. */
+  waited: boolean;
+  /** Where her lines go instead of being spoken: the player cut in while it ran (holdBack). */
+  held: HeldLine[] | null;
+  done: Promise<void>;
+}
+interface HeldLine {
+  characterId: string;
+  text: string;
+  seq: number;
+  ctx: SpokenLineContext;
+}
 /** Who was still answering a line of the player when the next one, with another
  * name in it, stopped her (T871). Her waiting turn says so, until one runs to its end. */
 const cutShort = new Set<string>();
@@ -2051,9 +2081,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // path arms no capture, so this counter is its only busy signal).
     companionTurnsInFlight += 1;
     let done = (): void => {};
-    const own =
+    const own: PlayerTurn | null =
       incoming.from === 'player'
-        ? { spoke: false, waited: incoming.order?.asked === 'after', done: new Promise<void>((r) => { done = r; }) }
+        ? { spoke: false, waited: incoming.order?.asked === 'after', held: null, done: new Promise<void>((r) => { done = r; }) }
         : null;
     if (own) playerTurns.set(speakerId, own);
     const line = playerLines;
@@ -2104,6 +2134,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         // hang-up, or exhausting the schedule ends the loop; the retried
         // send's replies stream through onCompanionText like any other turn.
         let holdsReconnectSlot = false;
+        const first = named?.firstId === speakerId ? named : null;
         try {
           let order = incoming.from === 'player' ? incoming.order : undefined;
           for (let attempt = 0; ; attempt += 1) {
@@ -2111,9 +2142,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             directorSendSeq.set(speakerId, mySeq);
             speakerOriginSeq.set(speakerId, { seq: mySeq, send: true }); // each try is a turn of its own
             try {
-              await useChatStore
+              const res = await useChatStore
                 .getState()
                 .send(speakerId, incoming.text, undefined, peers, { spoken: true, ...(incoming.interrupted ? { interrupted: incoming.interrupted } : {}), ...(order ? { order } : {}) });
+              // T871: she did answer, also when the line itself gets here late.
+              if (first && res?.replies?.length) first.answered = true;
             } finally {
               // Only its own record: a turn a newer line stopped settles after
               // that one has started, and used to take the newer record with
@@ -2334,6 +2367,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // report). dispatchUserTurn bumps the sequence again and starts the
     // responder; a junk/echo barge-in just leaves the floor to the player.
     directorSeq++;
+    cuts += 1;
+    playerQuietAt = performance.now();
+    void holdBack();
     clearTurnCapture();
     queue?.clear();
     // The caption follows the voice (260806): an interrupted line's
@@ -2406,13 +2442,47 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     );
   }
 
+  /** T871: wait until the others may talk about a line of the player's: not into
+   * the next one. `cutsThen` = `cuts` when nobody had cut in on it yet. */
+  async function floorFree(cutsThen: number, overtaken: () => boolean): Promise<void> {
+    const since = performance.now();
+    for (; !overtaken(); await wait(NAMED_GRACE_MS)) {
+      const now = performance.now();
+      const cut = cuts !== cutsThen;
+      if (now - since >= (cut ? CUT_LIMIT_MS : PLAYER_SPEAKING_LIMIT_MS)) return;
+      if (!get().userSpeaking && (!cut || now - playerQuietAt >= CUT_QUIET_MS)) return;
+    }
+  }
+
+  /** T871: the player cut in while turns that had waited were running. There was
+   * nothing of theirs in the queue to clear, so what they say is held back. It is
+   * dropped once the player says or types something (it stays in their own
+   * transcripts, like every line a cut clears) and spoken if nothing comes. */
+  async function holdBack(): Promise<void> {
+    const turns = [...playerTurns.values()].filter((turn) => turn.waited && !turn.held);
+    if (!turns.length) return;
+    const lines: HeldLine[] = [];
+    for (const turn of turns) turn.held = lines;
+    const line = playerLines;
+    const typed = typedLines;
+    const overtaken = (): boolean => line !== playerLines || typed !== typedLines;
+    await floorFree(cuts - 1, overtaken);
+    if (overtaken()) return;
+    for (const turn of turns) turn.held = null;
+    for (const l of lines) {
+      if (!staying(get().participants).includes(l.characterId)) continue;
+      clearSpokenNotice();
+      speakAndCapture(l.characterId, l.text, l.seq, l.ctx);
+    }
+  }
+
   /** T871: the one who was named had her turn (NamedLine), so everybody who waited gets
    * theirs on the same line, all at once and with what she said in view. */
   async function askTheOthers(n: NamedLine): Promise<void> {
     const since = Date.now();
     await Promise.all(n.rows);
     // Not into the player's next sentence: once it is a line, it takes over.
-    while (get().userSpeaking && n.line === playerLines && Date.now() - since < PLAYER_SPEAKING_LIMIT_MS) await wait(NAMED_GRACE_MS);
+    await floorFree(n.cuts, () => n.line !== playerLines);
     await Promise.all(
       n.waiting.map(async (id) => {
         await greetings.get(id);
@@ -2534,6 +2604,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         answered: false,
         waiting,
         typed: typedLines,
+        cuts,
         rows: waiting.map((id) => Promise.resolve(sei.voiceObserve?.({ characterId: id, from: 'player', text, stop: true })).catch(() => {})),
         timer: 0,
         over,
@@ -2631,11 +2702,15 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       }
       const own = playerTurns.get(characterId);
       if (own) own.spoke = true;
-      clearSpokenNotice();
       // Date the line to its turn: the seq current when this speaker's
       // generation was dispatched (see speakerOriginSeq). No record = no turn of
       // hers is under way, so the line is current by definition.
       const originSeq = speakerOriginSeq.get(characterId)?.seq ?? directorSeq;
+      if (own?.held) {
+        own.held.push({ characterId, text, seq: originSeq, ctx });
+        return;
+      }
+      clearSpokenNotice();
       // A greeting or an answer about the screen has no send() that ends: it is
       // over with its last line. A look of her own, or a line before a lookup, is not it.
       if (!ctx.more && lineOpensChain(ctx) && !chatTurnRunning(characterId)) speakerOriginSeq.delete(characterId);
@@ -3394,6 +3469,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             const speaking = active && !useUiStore.getState().callMuted;
             // 261204: the screen looks wait while the player talks.
             backseatCapture()?.setPlayerSpeaking(speaking);
+            if (!speaking) playerQuietAt = performance.now();
             set({ userSpeaking: speaking });
           },
           // 261228 (T843): read the screen's sound while their words are being

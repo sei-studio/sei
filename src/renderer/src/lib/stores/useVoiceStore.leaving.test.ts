@@ -554,3 +554,213 @@ describe('how often the others react (T885)', () => {
     expect(c.call().status).toBe('idle');
   }, 30_000);
 });
+
+/**
+ * T871, 261231: the player cuts in on the one who was named. The others were asked
+ * as her voice started (or still wait), so none of theirs is in the queue to clear.
+ */
+describe('the player cuts in on the one who was named (T871)', () => {
+  type Line = [at: number, text: string];
+  const ANSWER = 'this is an answer of about forty-five letters';
+  const KINDS: Record<string, Line[]> = {
+    'one sentence': [[1200, ANSWER]],
+    'three sentences': [[1200, ANSWER], [1900, ANSWER], [2600, ANSWER]],
+    'a search first': [[1200, 'let me check'], [7000, ANSWER]],
+  };
+  const CUTS = Array.from({ length: 13 }, (_, i) => 1600 + 400 * i);
+  type Mic = { onSpeechActive: (on: boolean) => void; onBargeSuspect: () => void; onBargeAbort: (why: string) => void };
+  const mic = (): Mic => h.dictation as Mic;
+
+  /** Xena, Yuri and Zoe. A turn is dropped for a newer one of hers, as in main. */
+  let script: (id: string, text: string) => Line[];
+  let told: string[];
+  let started: Array<{ id: string; text: string; at: number }>;
+  async function group() {
+    const c = await callWith('x', 'y', 'z');
+    const { useDataStore } = await import('./useDataStore');
+    const names: Record<string, string> = { x: 'Xena', y: 'Yuri', z: 'Zoe' };
+    useDataStore.setState({ characters: Object.entries(names).map(([id, name]) => ({ id, name })) as never });
+    const running: Record<string, () => void> = {};
+    const sei = (globalThis as unknown as { window: { sei: Record<string, unknown> } }).window.sei;
+    told = [];
+    started = [];
+    sei.getCharacter = async (id: string) => ({ id, name: names[id] });
+    sei.chatSend = (a: { characterId: string; text: string }) =>
+      new Promise((done, fail) => {
+        const { characterId: id, text } = a;
+        running[id]?.();
+        started.push({ id, text, at: Date.now() });
+        const lines = script(id, text);
+        const timers = lines.map(([at, line]) => setTimeout(() => push(id, line), at));
+        timers.push(setTimeout(() => {
+          delete running[id];
+          done({ replies: lines.map(([, line]) => ({ text: line })), streamed: true });
+        }, (lines.at(-1)?.[0] ?? 800) + 100));
+        running[id] = () => {
+          timers.forEach(clearTimeout);
+          fail(Object.assign(new Error('CHAT_ABORTED'), { name: 'AbortError' }));
+        };
+      });
+    sei.voiceObserve = async (a: { characterId: string; from: string; text: string; stop?: boolean }) => {
+      if (a.from !== 'player') told.push(`${a.characterId} < ${a.from}: ${a.text}`);
+      if (a.stop) {
+        running[a.characterId]?.();
+        delete running[a.characterId];
+      }
+    };
+    sei.voiceCompanionTurn = async () => (await wait(900), []);
+    return {
+      ...c,
+      /** "Xena, go", and the player starts to talk 0.4 s before the cut. */
+      cutAt: async (at: number, talksFor: number): Promise<number> => {
+        h.heard = [];
+        told = [];
+        started = [];
+        c.asks('Xena, go');
+        await c.run(at - 400);
+        mic().onSpeechActive(true);
+        await c.run(400);
+        c.cutsIn();
+        const cut = Date.now();
+        await c.run(talksFor);
+        mic().onSpeechActive(false);
+        return cut;
+      },
+    };
+  }
+  const old = (kind: string) => (id: string, text: string): Line[] =>
+    text === 'Xena, go' ? (id === 'x' ? KINDS[kind] : [[1200, `${id} on the old line, at some length`]]) : [[1200, `${id} on the new line`]];
+  const heardSince = (at: number): string[] => h.heard.filter((l) => l.at > at && l.id !== 'x').map((l) => l.text);
+
+  for (const kind of Object.keys(KINDS)) {
+    for (const talks of [2500, 7000]) {
+      it(`${kind}, and the player talks for ${talks / 1000} s: only the new line is answered, by all three`, async () => {
+        const c = await group();
+        script = old(kind);
+        for (const at of CUTS) {
+          const cut = await c.cutAt(at, talks);
+          await c.run(1500); // his words are being transcribed
+          c.asks('no wait');
+          await c.run(20_000);
+          expect([at, heardSince(cut).sort()]).toEqual([at, ['y on the new line', 'z on the new line']]);
+          expect([at, h.heard.filter((l) => l.text === 'x on the new line' && l.full).length]).toEqual([at, 1]);
+          // What was not said is not told to the others as if it had been.
+          if (at < 2600) expect(told.filter((l) => l.includes('on the old line'))).toEqual([]);
+        }
+        c.call().endCall('user_hangup');
+      }, 60_000);
+    }
+  }
+
+  it('the next line names one of those who were cut off: she answers it, then the others', async () => {
+    const c = await group();
+    script = old('one sentence');
+    await c.cutAt(2000, 1500);
+    c.asks('Yuri, you go');
+    await c.run(15_000);
+    expect(h.heard.filter((l) => l.full).map((l) => l.text)).toEqual(['y on the new line', 'x on the new line', 'z on the new line']);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  it('a cough that was no cut silences nobody', async () => {
+    const c = await group();
+    script = old('one sentence');
+    for (const at of [800, 1600, 2000, 2800]) {
+      h.heard = [];
+      started = [];
+      c.asks('Xena, go');
+      await c.run(at);
+      mic().onSpeechActive(true);
+      mic().onBargeSuspect();
+      await c.run(1200);
+      mic().onBargeAbort('no_word');
+      mic().onSpeechActive(false);
+      await c.run(15_000);
+      expect(h.heard.map((l) => [l.id, l.full])).toEqual([['x', true], ['y', true], ['z', true]]);
+      expect(started.map((l) => l.id)).toEqual(['x', 'y', 'z']);
+    }
+    c.call().endCall('user_hangup');
+  }, 60_000);
+
+  for (const how of ['no words come of it', 'only junk comes of it', 'with the button']) {
+    it(`the player cuts in and ${how}: what the others had to say is heard after all`, async () => {
+      const c = await group();
+      script = old('one sentence');
+      for (const at of [1600, 2000, 2400]) {
+        let cut: number;
+        if (how === 'with the button') {
+          h.heard = [];
+          told = [];
+          started = [];
+          c.asks('Xena, go');
+          await c.run(at);
+          c.call().interrupt();
+          cut = Date.now();
+        } else {
+          cut = await c.cutAt(at, 800);
+          if (how === 'only junk comes of it') {
+            await c.run(700);
+            c.asks('hhhhh');
+          }
+        }
+        const quiet = Date.now();
+        await c.run(20_000);
+        const back = h.heard.filter((l) => l.at > cut);
+        expect([at, back.map((l) => [l.id, l.full])]).toEqual([at, [['y', true], ['z', true]]]);
+        expect(back.every((l) => l.text.includes('on the old line'))).toBe(true);
+        expect(back[0].at - quiet).toBeLessThan(5000);
+        expect(told.filter((l) => l.includes('on the old line'))).toHaveLength(4); // now each was heard by two
+        expect(started).toHaveLength(3);
+      }
+      c.call().endCall('user_hangup');
+    }, 60_000);
+  }
+
+  it('the player cuts in while the others still wait, and nothing comes of it: they are asked', async () => {
+    const c = await group();
+    script = old('a search first');
+    const cut = await c.cutAt(6400, 3000);
+    await c.run(2700);
+    // Hers goes on, as it does for a line to everybody.
+    expect(h.heard.filter((l) => l.at > cut).map((l) => l.id)).toEqual(['x']);
+    expect(started.map((l) => l.id)).toEqual(['x']);
+    await c.run(500);
+    expect(started.map((l) => l.id)).toEqual(['x', 'y', 'z']);
+    await c.run(10_000);
+    expect(heardSince(cut)).toHaveLength(2);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  it('nothing comes of the cut, one is taken off and the other is still looking something up: all of hers is heard', async () => {
+    const c = await group();
+    script = (id, text) => (id === 'z' ? [[1200, 'z looks it up'], [8000, 'z has it']] : old('one sentence')(id, text));
+    const cut = await c.cutAt(2000, 800);
+    await c.run(1500);
+    c.call().removeParticipant('y');
+    await c.run(15_000);
+    expect(heardSince(cut)).toEqual(['z looks it up', 'z has it']);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+
+  it('the room stays loud after a cut: eighteen seconds, then they are heard anyway', async () => {
+    const c = await group();
+    script = old('one sentence');
+    const cut = await c.cutAt(2000, 17_500);
+    mic().onSpeechActive(true);
+    expect(heardSince(cut)).toEqual([]);
+    await c.run(10_000);
+    expect(heardSince(cut)).toHaveLength(2);
+    c.call().endCall('user_hangup');
+  }, 60_000);
+
+  it('the player types to one who was cut off: her answer to that is heard, the old ones are not', async () => {
+    const c = await group();
+    script = old('one sentence');
+    const cut = await c.cutAt(2000, 500);
+    const { useChatStore } = await import('./useChatStore');
+    void useChatStore.getState().send('y', 'typed', undefined, undefined, { typed: true });
+    await c.run(15_000);
+    expect(heardSince(cut)).toEqual(['y on the new line']);
+    c.call().endCall('user_hangup');
+  }, 30_000);
+});
