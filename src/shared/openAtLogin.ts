@@ -10,12 +10,15 @@
  * Where the user changed the setting. `setup` = the step after the guided room
  * setup (product call 261107; it was the move-in sheet, `move_in`, before).
  * `os` = turned off in the OS (System Settings, Task Manager), seen at launch.
+ * 261231 (T884): `moved_out` = Sei switched it off because the last companion
+ * left the desktop, `moved_in` = on again with the next one. Both only when it
+ * was on from the setup step, never when the player set it in Settings.
  */
-export const OPEN_AT_LOGIN_SURFACES = ['setup', 'settings', 'os'] as const;
+export const OPEN_AT_LOGIN_SURFACES = ['setup', 'settings', 'os', 'moved_out', 'moved_in'] as const;
 export type OpenAtLoginSurface = (typeof OPEN_AT_LOGIN_SURFACES)[number];
 
-/** The surfaces the renderer may name (the OS one is main's own). */
-export type OpenAtLoginUiSurface = Exclude<OpenAtLoginSurface, 'os'>;
+/** The surfaces the renderer may name (the others are main's own). */
+export type OpenAtLoginUiSurface = Extract<OpenAtLoginSurface, 'setup' | 'settings'>;
 
 /**
  * Why registering or reading back the login item went wrong (closed set).

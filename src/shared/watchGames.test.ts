@@ -34,7 +34,16 @@ describe('matchWatchGame', () => {
     ['hollow knight silksong', 'silksong'],
     ['silk song', 'silksong'],
     ['dead by day light', 'dead-by-daylight'],
+    ['hearts of iron', 'hearts-of-iron-4'],
+    ['Hearts of Iron 4 with mods', 'hearts-of-iron-4'],
+    ['hoi 4', 'hearts-of-iron-4'],
+    // The number written the other way.
+    ['Counter-Strike II', 'counter-strike-2'],
+    ['Dota II', 'dota-2'],
     // Small slips, in the longer names only.
+    ['hearts of iorn iv', 'hearts-of-iron-4'],
+    ['heart of iron 4', 'hearts-of-iron-4'],
+    ['counter strke ii', 'counter-strike-2'],
     ['counter strke 2', 'counter-strike-2'],
     ['valhiem', 'valheim'],
     ['terarria', 'terraria'],
@@ -55,6 +64,11 @@ describe('matchWatchGame', () => {
     'Counter-Strike 1.6', 'counter strike 16', 'Counter-Strike: Source', 'counterstrke source', 'Counter Strike Condition Zero',
     'Elden Ring Nightreign', 'Deep Rock Galactic: Survivor', 'DRG survivor', 'Deep Rock Galactic Rogue Core', 'Kid Icarus',
     'Valheim 2', 'valheim2', 'Spaceflight Simulator 2',
+    // A sequel number is exact, in digits and in roman, also beside a slip.
+    'Hearts of Iron II', 'Hearts of Iron III', 'hearts of iron 2', 'hearts of iron 3', 'Hearts of Iron V',
+    'hearts of iorn iii', 'heart of iron ii', 'heart of iron 3', 'heartsofironiii', 'hoi3', 'hoi 3', 'HOI III', 'iron heart',
+    'Counter-Strike III', 'counter strke iii', 'Dota III', 'Valheim II', 'valhiem ii', 'Terraria II', 'terarria 2', 'Palworld III',
+    'Elden Ring II', 'elden rng ii', 'Factorio II', 'Spaceflight Simulator II', 'Medieval Dynasty II', 'medival dinasty 2',
   ])('nothing for "%s"', (text) => expect(id(text)).toBeNull());
 
   it('the game named first wins', () => {

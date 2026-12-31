@@ -22,6 +22,9 @@ const MOVED_OUT: Record<MoveOutReason, LoginEmptyReason> = {
   settings_reset: 'settings_reset',
 };
 
+/** She left, as opposed to a room that is saved but did not come up. */
+export const isMoveOut = (reason: LoginEmptyReason): boolean => Object.values(MOVED_OUT).includes(reason);
+
 export async function emptyStartReason(i: {
   /** The start was still not settled at the limit. */
   timedOut: boolean;

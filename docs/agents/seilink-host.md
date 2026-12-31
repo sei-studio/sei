@@ -645,13 +645,26 @@ places. IPC `seilink:login-item-get|set` answers `OpenAtLoginState
   as decided. macOS "Not now" with nothing registered writes the file only
   and never calls `setLoginItemSettings` (a hand-added login item survives).
 
+- **Off with the last companion** (261231, T884): switched on by the setup
+  step, the setting goes off when nobody is left on the desktop in any profile
+  of this computer, and on again with the next move-in
+  (`openAtLoginMovedOut` / `openAtLoginMovedIn`, told by `onSeilinkMove` in
+  seilinkHost.ts). Before, Sei kept starting with the computer and quit with
+  nothing to show. The file keeps `set_by` (`setup` / `settings`) and
+  `on_with_next_move_in`. Never touched: a setting switched on in Settings, one
+  switched off by hand or in the OS, and one from a build before `set_by` (who
+  switched it on cannot be told, so it counts as the player's own; switching it
+  off and on once in Settings makes that true). A swap, a restore, an account
+  switch and quitting are not move-outs. When Sei is gone before the switch-off
+  ran (a hidden login launch quits with her room), the next login launch that
+  finds nobody does it.
 - Files: `seilink/openAtLogin.ts` (setting + OS item + launch sync, pure
   `decideSync`), `seilink/loginLaunch.ts` (pure launch rules),
   `seilink/loginLaunchRuntime.ts` (Electron wiring), `seilink/loginItemUninstall.ts`
   (Velopack uninstall), `build/installer.nsh` `customUnInstall` (NSIS).
 - The choice lives in the device-global `<userData>/open-at-login.json`
   (`open_at_login`, `registered`, `registered_path` on Windows,
-  `approval_pending` on macOS, `decided`). The OS item is device-global too, so the
+  `approval_pending` on macOS, `set_by`, `on_with_next_move_in`, `decided`). The OS item is device-global too, so the
   setting is not per profile.
 - Registration: `app.setLoginItemSettings`. macOS: `{openAtLogin}` only
   (SMAppService mainApp on 13+, status read back). Windows: its own HKCU Run
