@@ -315,6 +315,13 @@ async function backseat() {
   await shot(page, 'b-choose-screen');
   await dialog.locator('[class*="tile"]').first().click();
   await dialog.locator('[data-kind="primary"], button').last().click();
+  const install = page.getByRole('button', { name: 'Install', exact: true });
+  if (await install.waitFor({ timeout: 12_000 }).then(() => true, () => false)) {
+    await shot(page, 'b-voice-setup');
+    await install.click();
+    await install.waitFor({ state: 'detached', timeout: 180_000 }).catch(() => {});
+    await page.waitForTimeout(40_000);
+  }
   await page.waitForTimeout(12_000);
   await shot(page, 'b-running');
   await page.locator('[data-island-close]').first().click().catch(() => {});
