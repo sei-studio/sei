@@ -42,12 +42,12 @@ function Name({ name }: { name: string }): React.ReactElement {
   const back = (): void => void requestAnimationFrame(() => button.current?.focus({ preventScroll: true }));
   if (draft === null) {
     return (
-      <h2>
-        {name}
+      <>
+        <h2 className={styles.mine}>{name}</h2>
         <button ref={button} type="button" className={styles.edit} onClick={() => setDraft(name)} aria-label={t('Change your name')} data-card-name>
           <IslandIcon name="edit" />
         </button>
-      </h2>
+      </>
     );
   }
   return (

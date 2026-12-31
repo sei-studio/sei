@@ -55,7 +55,7 @@
   flex: none;
   width: 40px;
   height: 40px;
-  margin: 0 -8px 0 0;
+  margin: 0 -8px 0 auto;
 }
 
 .panel .close:hover {
@@ -399,8 +399,13 @@ i.sideFace {
   justify-content: center;
   width: 40px;
   height: 40px;
-  margin: -4px 0 -4px 6px;
-  vertical-align: middle;
+  flex: none;
+  margin-left: -6px;
+}
+
+/* The pencil stands behind the name, however long that is. */
+.head .mine {
+  flex: 0 1 auto;
 }
 
 .panel .edit:hover {
@@ -880,6 +885,10 @@ i.sideFace {
   .tourWho > i {
     right: -4px;
   }
+
+  .tourBar .squares {
+    gap: 5px;
+  }
 }
 
 .tourRows {
@@ -893,7 +902,8 @@ i.sideFace {
   align-items: center;
   gap: 14px;
   min-height: 52px;
-  padding: 0 12px;
+  padding: 6px 12px;
+  line-height: 1.2;
   font-weight: 700;
   text-align: left;
   background: var(--lift);
