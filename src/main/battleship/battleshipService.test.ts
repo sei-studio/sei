@@ -27,7 +27,9 @@ import { _setUserDataOverride } from '../paths';
 import { drainScopedWrites } from '../profile/scopeBarrier';
 import type { ChatMessage } from '../../shared/ipc';
 import {
+  BATTLESHIP_SHOTS_PER_TURN,
   battleshipCellName,
+  battleshipFirstTurnShots,
   fleetProblem,
   parseBattleshipCell,
   type BATTLESHIPGameState,
@@ -75,6 +77,8 @@ import {
   shipLineText,
   placementLean,
   openingLean,
+  readShots,
+  lastShotsText,
 } from './battleshipService';
 import type { BATTLESHIPGrid, BATTLESHIPShip } from '../../shared/battleshipIpc';
 import { loadConfig } from '../configStore';
@@ -130,6 +134,9 @@ async function waitFor<T>(fn: () => T | undefined | null | false, ms = 4000): Pr
     await new Promise((r) => setTimeout(r, 5));
   }
 }
+
+/** One shot of the player's, the classic turn. */
+const playerFire = (row: number, col: number): ReturnType<typeof playerMove> => playerMove(CHAR, [{ row, col }]);
 
 const state = (): BATTLESHIPGameState => getBATTLESHIPState(CHAR)!;
 const events = (name: string): Array<Record<string, unknown>> =>
@@ -229,7 +236,7 @@ beforeEach(async () => {
     pushChatMessage: (_id, m) => chatPushed.push(m),
     isSummoned: () => false,
   });
-  __setBattleshipTestHooks({ provider, sleep: async () => {} });
+  __setBattleshipTestHooks({ provider, shotsPerTurn: 1, sleep: async () => {} });
   getCharacterSpy.mockImplementation(async () => ({
     id: CHAR,
     name: 'Sui',
@@ -468,9 +475,9 @@ describe('Fleet Battle shots', () => {
       if (n === 3) return { content: [text('Again!'), toolUse('fire', { cell: 'J10' }, 'tu_dup')] };
       return { content: [text('J10 is used, H5 then.'), toolUse('fire', { cell: 'H5', talk: true })] };
     };
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
-    await playerMove(CHAR, 9, 8);
+    await playerFire(9, 8);
     await waitFor(() => state().aiShots === 2 && state().turn === 'player' && !state().aiThinking);
     await waitFor(() => calls.length === 5);
     for (const c of calls) assertToolResultsPaired(c);
@@ -504,11 +511,11 @@ describe('Fleet Battle shots', () => {
       n++;
       return { content: [toolUse('fire', { cell: n === 1 ? 'A2' : 'B2', say: n === 1 ? 'Here goes' : 'Again' })] };
     };
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().aiShots === 1 && state().turn === 'player' && !state().aiThinking);
     // A plain hit: no reaction hop.
     expect(calls).toHaveLength(1);
-    await playerMove(CHAR, 9, 8);
+    await playerFire(9, 8);
     await waitFor(() => state().aiShots === 2 && state().turn === 'player' && !state().aiThinking);
     // The comment is written after the turn has passed (T829).
     await waitFor(() => seen.length === 1);
@@ -549,7 +556,7 @@ describe('Fleet Battle shots', () => {
     ].slice(0, PLAYER_SHIP_CELLS.length - 1);
     for (const [r, c] of misses) {
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
-      await playerMove(CHAR, r, c);
+      await playerFire(r, c);
     }
     await waitFor(() => state().status === 'ended');
     const asks = calls.filter((c) => isReactionHop(c));
@@ -562,14 +569,14 @@ describe('Fleet Battle shots', () => {
     shots = ['A2', 'B2'];
     await startBattle();
     for (let i = 0; i < 2; i++) {
-      await playerMove(CHAR, 9, 9 - i);
+      await playerFire(9, 9 - i);
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
     }
     expect(state().playerGrid.cells[0][1]).toBe('sunk');
     calls = [];
     reply = (_p, i) =>
       i === 0 ? { content: [toolUse('fire', { cell: 'A2' }, 'tu_sunk')] } : { content: [toolUse('fire', { cell: 'E5' })] };
-    await playerMove(CHAR, 9, 7);
+    await playerFire(9, 7);
     await waitFor(() => state().aiShots === 3 && state().turn === 'player' && !state().aiThinking);
     const tr = lastToolResult(calls[1]);
     expect(tr.tool_use_id).toBe('tu_sunk');
@@ -580,7 +587,7 @@ describe('Fleet Battle shots', () => {
   it('the shot prompt shows the player board without their ships', async () => {
     await startBattle();
     calls = [];
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     const block = lastUserText(calls[0]);
     // Grid rows look like "A   . . S"; only the player's board is shown (T573:
@@ -602,18 +609,18 @@ describe('Fleet Battle shots', () => {
           })
         : { content: [toolUse('fire', { cell: 'J9' })] };
     calls = [];
-    await playerMove(CHAR, 0, 9);
+    await playerFire(0, 9);
     await waitFor(() => calls.length === 1);
-    expect((await playerMove(CHAR, 1, 9)).ok).toBe(false);
+    expect((await playerFire(1, 9)).ok).toBe(false);
     release();
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
-    expect((await playerMove(CHAR, 0, 9)).error).toBe('already fired there');
+    expect((await playerFire(0, 9)).error).toBe('already fired there');
   });
 
   it('no shot from the model means a failed state, never an engine shot; Try again fires', async () => {
     await startBattle();
     reply = () => ({ content: [text('Hmm, where are they hiding...')] });
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().aiTurnFailed);
     expect(state().aiTurnFailed!.reason).toBe('no_move');
     expect(state().aiShots).toBe(0);
@@ -631,7 +638,7 @@ describe('Fleet Battle shots', () => {
     reply = () => {
       throw Object.assign(new Error('401 invalid x-api-key'), { status: 401 });
     };
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().aiTurnFailed);
     expect(state().aiTurnFailed).toEqual({ reason: 'auth', attempts: 1 });
     expect(calls).toHaveLength(1);
@@ -644,7 +651,7 @@ describe('Fleet Battle shots', () => {
     reply = () => {
       throw Object.assign(new Error('OWN_KEY_FAILED[openai:refused]: 401 invalid api key'), { status: 401 });
     };
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().aiTurnFailed);
     expect(state().aiTurnFailed).toEqual({ reason: 'auth', attempts: 1, ownKey: { kind: 'openai', reason: 'refused' } });
     // Not silence: the reply rejects like any chat turn, and the chat store names the reason.
@@ -661,7 +668,7 @@ describe('Fleet Battle shots', () => {
     chatPushed.length = 0;
     reply = (p) =>
       isReactionHop(p) ? { content: [text('Sui: Bold opening.')] } : { content: [toolUse('fire', { cell: 'A10', talk: true })] };
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text.startsWith('Bold')));
     expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
   });
@@ -676,7 +683,7 @@ describe('Fleet Battle shots', () => {
           })
         : { content: [text(isReactionHop(p) ? 'Gotcha.' : 'Gg.')] };
     calls = [];
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => calls.length === 1);
     await resign(CHAR);
     release();
@@ -706,7 +713,7 @@ describe('Fleet Battle shots', () => {
     ].slice(0, PLAYER_SHIP_CELLS.length - 1);
     for (const [r, c] of misses) {
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
-      expect((await playerMove(CHAR, r, c)).ok).toBe(true);
+      expect((await playerFire(r, c)).ok).toBe(true);
     }
     await waitFor(() => state().status === 'ended');
     expect(state().result).toEqual({ winner: 'ai', reason: 'all-ships-sunk' });
@@ -724,7 +731,7 @@ describe('Fleet Battle shots', () => {
     await startBattle();
     for (const [r, c] of AI_SHIP_CELLS) {
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
-      expect((await playerMove(CHAR, r, c)).ok).toBe(true);
+      expect((await playerFire(r, c)).ok).toBe(true);
     }
     expect(state().result).toEqual({ winner: 'player', reason: 'all-ships-sunk' });
     expect(state().playerShots).toBe(AI_SHIP_CELLS.length);
@@ -896,7 +903,7 @@ describe('Fleet Battle prompt facts', () => {
 
 describe('Fleet Battle turns after the 261128 eval', () => {
   it('placement carries the per-game lean; the log names no cells; chat hides its ships and gets the facts', async () => {
-    __setBattleshipTestHooks({ provider, sleep: async () => {}, random: () => 0.999 });
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 1, sleep: async () => {}, random: () => 0.999 });
     await startBattle();
     const placeCall = calls[0];
     expect(lastUserText(placeCall)).toContain('your carrier runs down somewhere in the middle');
@@ -918,7 +925,7 @@ describe('Fleet Battle turns after the 261128 eval', () => {
 
   it("chat facts carry the player's open hits on its board", async () => {
     await startBattle();
-    await playerMove(CHAR, 0, 0); // A1: its carrier
+    await playerFire(0, 0); // A1: its carrier
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     calls = [];
     reply = () => ({ content: [text('lucky')] });
@@ -965,14 +972,14 @@ describe('Fleet Battle turns after the 261128 eval', () => {
   });
 
   it('move turns show the opening nudge first, then open hits and the fired set', async () => {
-    __setBattleshipTestHooks({ provider, sleep: async () => {}, random: () => 0 });
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 1, sleep: async () => {}, random: () => 0 });
     shots = ['A2', 'C9'];
     await startBattle({ playerStarts: false });
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     const first = lastUserText(calls[calls.length - 1]);
     expect(first).toContain('This is your first shot of the game. Pick a cell somewhere in the top left');
     expect(first).toContain("- Your open hits, on a ship of Player's that still floats: none.");
-    await playerMove(CHAR, 9, 9);
+    await playerFire(9, 9);
     await waitFor(() => state().turn === 'player' && !state().aiThinking);
     const second = lastUserText(calls[calls.length - 1]);
     expect(second).not.toContain('first shot of the game');
@@ -986,7 +993,7 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     await startBattle();
     for (const col of [0, 1, 9]) {
       await waitFor(() => state().turn === 'player' && !state().aiThinking);
-      await playerMove(CHAR, 0, col);
+      await playerFire(0, col);
     }
     await waitFor(() => state().aiShots === 3 && state().turn === 'player' && !state().aiThinking);
     const shot = tableOf(calls[calls.length - 1]);
@@ -1012,5 +1019,252 @@ describe('Fleet Battle turns after the 261128 eval', () => {
     } finally {
       vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
     }
+  });
+});
+
+describe('Fleet Battle with three shots a turn', () => {
+  const at = (names: string): Array<{ row: number; col: number }> => names.split(' ').map((n) => parseBattleshipCell(n)!);
+  const fire = (cells: string, more: Record<string, unknown> = {}): FakeReply => ({
+    content: [toolUse('fire', { cells: cells.split(' '), ...more })],
+  });
+  const mine = (): boolean => state().turn === 'player' && !state().aiThinking && state().status === 'active';
+  const fleetOr = (f: Reply): Reply => (p, i) => (isPlaceTurn(p) ? { content: [toolUse('place_fleet', AI_FLEET)] } : f(p, i));
+  /** The character's shots so far, by cell. */
+  const hers = (): string => state().history.filter((h) => h.by === 'ai').map((h) => battleshipCellName(h.row, h.col)).join(' ');
+  beforeEach(() => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {} });
+  });
+
+  it('the one constant decides the rule of a new game, and the game carries it', async () => {
+    __setBattleshipTestHooks({ provider, sleep: async () => {} });
+    reply = fleetOr(() => fire('A1 A3 A5'));
+    await startBATTLESHIP(CHAR);
+    expect(state().shotsPerTurn).toBe(BATTLESHIP_SHOTS_PER_TURN);
+    expect(state().shotsThisTurn).toBe(battleshipFirstTurnShots(BATTLESHIP_SHOTS_PER_TURN));
+    expect([1, 2, 3].map(battleshipFirstTurnShots)).toEqual([1, 1, 2]);
+  });
+
+  it('whoever starts has two shots in the first turn, then it is three each; she fires hers in one call', async () => {
+    reply = fleetOr(() => fire('A1 C3 E5'));
+    await startBattle();
+    expect(state().shotsThisTurn).toBe(2);
+    expect((await playerMove(CHAR, at('J1 J2 J3'))).ok).toBe(false);
+    expect((await playerMove(CHAR, at('J1'))).ok).toBe(false);
+    expect((await playerMove(CHAR, at('J1 J1'))).ok).toBe(false);
+    expect(state().history).toHaveLength(0);
+    calls = [];
+    expect((await playerMove(CHAR, at('J1 A1'))).ok).toBe(true);
+    await waitFor(mine);
+    expect(calls).toHaveLength(1);
+    expect(hers()).toBe('A1 C3 E5');
+    expect(state()).toMatchObject({ playerShots: 2, aiShots: 3, shotsThisTurn: 3 });
+    // The ask names how many, and the log has one line for the player's turn.
+    expect(lastUserText(calls[0])).toContain('It is YOUR turn, Sui, and you have three shots.');
+    expect(JSON.stringify(calls[0].messages)).toContain("(game) Player fired two shots at Sui's board: J1 miss, A1 hit.");
+  });
+
+  it('when she starts she has two shots, and the player answers with three', async () => {
+    reply = fleetOr(() => fire('A1 C3'));
+    await startBattle({ playerStarts: false });
+    await waitFor(mine);
+    expect(hers()).toBe('A1 C3');
+    expect(state().shotsThisTurn).toBe(3);
+    expect(lastUserText(calls[calls.length - 1])).toContain('you have two shots');
+  });
+
+  it('cells that do not count: the legal ones stand, only the missing ones are asked for, and nothing is filled in', async () => {
+    const answers = ['A1 K4 A1', 'C3', 'C3 E5'];
+    let n = 0;
+    reply = fleetOr(() => fire(answers[n++]));
+    await startBattle();
+    calls = [];
+    const before = state().history.length;
+    let shotsAtSecondAsk = -1;
+    const r = reply;
+    reply = (p, i) => {
+      if (i === 1) shotsAtSecondAsk = state().history.length;
+      return r(p, i);
+    };
+    await playerMove(CHAR, at('J1 J2'));
+    await waitFor(mine);
+    expect(calls).toHaveLength(3);
+    calls.forEach(assertToolResultsPaired);
+    const first = lastToolResult(calls[1]);
+    expect(first.is_error).toBe(true);
+    expect(first.content).toBe(
+      '"K4" is not a cell (row letter A to J and column 1 to 10, like B7). A1 is in the list more than once, and one shot is enough for a cell. ' +
+        'This shot of yours stands: A1. Two are still to pick, so call fire() again with only two different cells you have not fired at.',
+    );
+    expect(lastToolResult(calls[2]).content).toBe(
+      'These shots of yours stand: A1 and C3. One is still to pick, so call fire() again with only one cell you have not fired at.',
+    );
+    // Only the player's two shots were on the boards while hers were not whole.
+    expect(shotsAtSecondAsk).toBe(before + 2);
+    expect(hers()).toBe('A1 C3 E5');
+  });
+
+  it('reads her cells: a whole new turn replaces what stood, too many do not count, old cells are named', () => {
+    const grid = { cells: Array.from({ length: 10 }, () => Array(10).fill('empty')), ships: [] } as unknown as BATTLESHIPGrid;
+    grid.cells[1][6] = 'miss';
+    grid.cells[2][6] = 'sunk';
+    const read = (cells: unknown, standing = ''): string => {
+      const r = readShots({ cells }, standing ? at(standing) : [], grid, 3);
+      return `${r.kept.map((c) => battleshipCellName(c.row, c.col)).join(' ')} | ${r.problems.join(' ')}`;
+    };
+    expect(read(['D4', 'E5', 'F6'], 'A1 A2')).toBe('D4 E5 F6 | ');
+    expect(read(['A1', 'A2', 'F6'], 'A1 A2')).toBe('A1 A2 F6 | ');
+    expect(read(['D4', 'E5'], 'A1 A2')).toBe('A1 A2 | That is 4 cells for 3 shots.');
+    expect(read(['D4', 'E5', 'F6', 'G7'])).toBe(' | That is 4 cells for 3 shots.');
+    expect(read(['A1'], 'A1 A2')).toBe('A1 A2 | A1 already stands for this turn.');
+    expect(read(['B7', 'C7', 'D4'])).toBe('D4 | You already fired at B7 (it was a miss). You already fired at C7 (it was a hit).');
+    expect(read('D4, E5, F6')).toBe('D4 E5 F6 | ');
+    expect(read(undefined)).toBe(' | Send "cells" as a list of cells.');
+    expect(readShots({ cell: 'D4' }, [], grid, 1).kept).toEqual(at('D4'));
+  });
+
+  it('a new try after a failed one keeps the shots that stand; Try again too, and never an engine shot', async () => {
+    let n = 0;
+    reply = fleetOr(() => (n++ === 0 ? fire('A1 C3') : { content: [text('hm')] }));
+    await startBattle();
+    calls = [];
+    await playerMove(CHAR, at('J1 J2'));
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiShots).toBe(0);
+    expect(lastUserText(calls[calls.length - 1])).not.toContain('did not count');
+    reply = fleetOr(() => fire('E5'));
+    calls = [];
+    await retryAiTurn(CHAR);
+    await waitFor(mine);
+    expect(calls).toHaveLength(1);
+    expect(lastUserText(calls[0])).toContain('Your turn is not whole yet. These shots of yours stand: A1 and C3.');
+    expect(lastUserText(calls[0])).toContain('then call fire() with one cell you have not fired at.');
+    expect(hers()).toBe('A1 C3 E5');
+    // The next turn starts from nothing.
+    reply = fleetOr(() => fire('G1 G3 G5'));
+    calls = [];
+    await playerMove(CHAR, at('J3 J4 J5'));
+    await waitFor(mine);
+    expect(lastUserText(calls[0])).not.toContain('not whole yet');
+  });
+
+  it('she speaks at most once for a turn, after all of it has landed, with every result in front of her', async () => {
+    reply = fleetOr((p) => (isReactionHop(p) ? { content: [toolUse('answer', { facts: 'f', line: 'got you' })] } : fire('A2 B2 J10', { talk: true })));
+    await startBattle();
+    calls = [];
+    await playerMove(CHAR, at('I1 I2'));
+    await waitFor(() => chatPushed.some((m) => m.text.includes('got you')));
+    const asks = calls.filter(isReactionHop);
+    expect(asks).toHaveLength(1);
+    const facts = lastToolResult(asks[0]).content;
+    expect(facts).toContain("A2: hit. B2: hit, and it sank Player's destroyer. J10: miss. Your shots are done for this turn.");
+    expect(facts).toContain(
+      'What just happened: Player fired at I1 and hit one of your ships; at I2 and sank your destroyer. ' +
+        "Then you fired at A2 and hit a ship of Player's; at B2 and sank Player's destroyer; at J10 and missed.",
+    );
+    expect(facts).toContain("the next turn is Player's");
+    expect(chatPushed.filter((m) => m.role === 'companion')).toHaveLength(1);
+    expect(state().turn).toBe('player');
+  });
+
+  it('a turn without talk and without a sink gets no words', async () => {
+    reply = fleetOr(() => fire('A1 C3 E5'));
+    await startBattle();
+    calls = [];
+    await playerMove(CHAR, at('J1 J2'));
+    await waitFor(mine);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toHaveLength(1);
+    expect(chatPushed).toHaveLength(0);
+  });
+
+  it('the last ship down ends the game: the rest of that turn is not fired, for either side', async () => {
+    reply = fleetOr(() => fire('J1 J3 J5'));
+    await startBattle();
+    const cells = AI_SHIP_CELLS.map(([row, col]) => ({ row, col }));
+    let used = 0;
+    // The first turn misses once, so the last one has shots left over.
+    cells.unshift({ row: 9, col: 0 });
+    for (let col = 9; ; ) {
+      const n = state().shotsThisTurn;
+      const turn = cells.slice(used, used + n);
+      used += turn.length;
+      const last = used >= cells.length;
+      // The last turn: its shots after the winning one go nowhere.
+      while (turn.length < n) turn.push({ row: 9, col: col-- });
+      const from = state().aiShots;
+      reply = fleetOr(() => {
+        const open = state().playerGrid.cells.flatMap((r, i) => r.map((c, k) => ({ c, i, k }))).filter((x) => x.c === 'empty').slice(-3);
+        return fire(open.map((x) => battleshipCellName(x.i, x.k)).join(' '));
+      });
+      await playerMove(CHAR, turn);
+      if (last) break;
+      await waitFor(() => mine() && state().aiShots === from + 3);
+    }
+    expect(state()).toMatchObject({ status: 'ended', playerShots: 18, result: { winner: 'player', reason: 'all-ships-sunk' } });
+    expect(events('battleship_game_ended').at(-1)).toMatchObject({ shots_per_turn: 3, player_moves: 18 });
+    expect(events('battleship_game_started').at(-1)).toMatchObject({ shots_per_turn: 3 });
+
+    // And hers, on the rematch: she needs 17 hits, the 18th cell is never fired.
+    let k = 0;
+    const list = [...PLAYER_SHIP_CELLS, 'J1', 'J2', 'J3'];
+    reply = fleetOr((p) => {
+      if (isReactionHop(p) || lastUserText(p).includes('The game is over')) return { content: [] };
+      const n = state().shotsThisTurn;
+      const turn = list.slice(k, k + n).join(' ');
+      k += n;
+      return fire(turn);
+    });
+    await rematch(CHAR);
+    await placeFleet(CHAR, PLAYER_FLEET);
+    for (let i = 0; i < 9; i++) {
+      await waitFor(() => mine() || state().status === 'ended');
+      if (state().status === 'ended') break;
+      const open = state().aiVisibleGrid.cells[9].map((c, x) => ({ c, x })).filter((o) => o.c === 'empty').slice(0, 3);
+      const more = state().aiVisibleGrid.cells[7].map((c, x) => ({ c, x })).filter((o) => o.c === 'empty').slice(0, 3);
+      await playerMove(CHAR, open.length === 3 ? open.map((o) => ({ row: 9, col: o.x })) : more.map((o) => ({ row: 7, col: o.x })));
+    }
+    expect(state()).toMatchObject({ status: 'ended', aiShots: 17, result: { winner: 'ai' } });
+  });
+
+  it('the prompt states the rule of the game that is played, and only that one', async () => {
+    reply = fleetOr(() => fire('A1 C3 E5'));
+    await startBattle();
+    await playerMove(CHAR, at('J1 J2'));
+    await waitFor(mine);
+    const many = calls[calls.length - 1];
+    const sys = JSON.stringify(many.system);
+    expect(sys).toContain('three shots a turn, each at its own cell');
+    expect(sys).toContain('only the side that starts has two in the first turn of the game');
+    expect(sys).toContain('you take turns firing three shots at cells on the other board');
+    expect(sys).not.toMatch(/one shot|your shot has landed/);
+    expect(JSON.stringify(many.tools)).toContain('"cells"');
+    await endBATTLESHIP(CHAR);
+
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 1, sleep: async () => {} });
+    reply = fleetOr(() => ({ content: [toolUse('fire', { cell: 'A1' })] }));
+    await startBattle();
+    await playerFire(9, 0);
+    await waitFor(mine);
+    const one = calls[calls.length - 1];
+    expect(JSON.stringify(one.system)).toContain('one shot per turn');
+    expect(JSON.stringify(one.system)).not.toMatch(/three shots|your shots have landed/);
+    expect(events('battleship_game_started').at(-1)).toMatchObject({ shots_per_turn: 1 });
+  });
+
+  it('the facts of a turn: the whole last turn of each side in the note and for the line check', () => {
+    const grid = (): BATTLESHIPGrid => ({ cells: Array.from({ length: 10 }, () => Array(10).fill('empty')), ships: [] });
+    const shot = (by: 'player' | 'ai', n: string, hit = false) => ({ by, ...parseBattleshipCell(n)!, hit, sunkShip: null });
+    const s = {
+      names: { player: 'Kai', me: 'Sui' }, playerGrid: grid(), aiGrid: grid(), shotsPerTurn: 3,
+      history: [shot('player', 'A1'), shot('player', 'A2', true), shot('ai', 'B1'), shot('ai', 'B2', true), shot('ai', 'B3'),
+        shot('player', 'C1'), shot('player', 'C2'), shot('player', 'C3', true)],
+    };
+    const note = tableText(s, 'chat');
+    expect(note).toContain("Kai fired 5 shots at your fleet: 2 hits, 3 misses. Kai's last turn: C1, a miss; C2, a miss; C3, a hit.");
+    expect(note).toContain("You fired 3 shots at Kai's fleet: 1 hit, 2 misses. Your last turn: a miss; a hit; a miss.");
+    expect(lastShotsText({ names: s.names, history: s.history.slice(0, 5) })).toBe(
+      "Kai fired at A1 on Sui's board and missed. Kai fired at A2 on Sui's board and hit a ship of Sui's. " +
+        "Then Sui fired at B1 on Kai's board and missed. Sui fired at B2 on Kai's board and hit a ship of Kai's. Sui fired at B3 on Kai's board and missed.",
+    );
   });
 });

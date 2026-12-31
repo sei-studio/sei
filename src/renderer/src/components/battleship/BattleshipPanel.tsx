@@ -30,8 +30,9 @@ import { requestGameLaunch } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
-import type { BATTLESHIPResult } from '@shared/battleshipIpc';
+import { BATTLESHIP_SHOTS_PER_TURN, type BATTLESHIPResult } from '@shared/battleshipIpc';
 import { FleetBoard3D } from './FleetBoard3D';
+import { useShotPlayback } from './useShotPlayback';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
 import { TableSoundButton } from '../tabletop/TableSoundButton';
 import { startErrorText } from '../tabletop/startError';
@@ -67,7 +68,8 @@ function resultCopy(result: BATTLESHIPResult, name: string, t: Tr): {
 
 export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.ReactElement {
   const t = useT();
-  const game = useBattleshipStore((s) => s.games[characterId] ?? null);
+  // Everything below shows the game as far as its shots have landed.
+  const game = useShotPlayback(useBattleshipStore((s) => s.games[characterId] ?? null));
   const starting = useBattleshipStore((s) => s.starting[characterId] ?? false);
   const start = useBattleshipStore((s) => s.start);
   const move = useBattleshipStore((s) => s.move);
@@ -147,7 +149,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
               key={characterId}
               game={showLaunch ? null : game}
               companionName={name}
-              onFire={(row, col) => move(characterId, row, col)}
+              onFire={(cells) => move(characterId, cells)}
               onPlaceFleet={(ships) => placeFleet(characterId, ships)}
               onRetry={() => void retry(characterId)}
               onSceneLost={(lost) => (lost ? sceneDown('scene_context_lost') : setSceneFailed(false))}
@@ -161,7 +163,11 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
             <div className={hud.launchScrim} />
             <div className={hud.launchContent}>
               <h3 className={hud.launchTitle}>{t('Fleet Battle')}</h3>
-              <p className={hud.launchHint}>{t("Hide your fleet, then take turns firing at {name}'s. Sink all five ships first to win.", { name })}</p>
+              <p className={hud.launchHint}>
+                {BATTLESHIP_SHOTS_PER_TURN > 1
+                  ? t("Hide your fleet, then take turns firing {n} shots at a time at {name}'s. Sink all five ships first to win.", { n: BATTLESHIP_SHOTS_PER_TURN, name })
+                  : t("Hide your fleet, then take turns firing at {name}'s. Sink all five ships first to win.", { name })}
+              </p>
               {startErr ? (
                 <p className={hud.launchError} role="alert">
                   {startErr}

@@ -24,9 +24,20 @@ An in-app, untimed Fleet Battle game (two 10x10 boards, rows A-J and columns 1-1
 - **Look, facts, line (T829).** How the table reaches her and how she answers is shared with Four in a Row, see `connect4.md`. Here it matters most that `facts` stays inside the runner: it can name her hidden ships.
 
 
+## Shots per turn: one constant, two rules (T829, branch only)
+
+`BATTLESHIP_SHOTS_PER_TURN` (`src/shared/battleshipIpc.ts`) is the whole switch: 1 = classic, 3 = salvo. Every game carries its own `shotsPerTurn` (tests set it with `__setBattleshipTestHooks({ shotsPerTurn })`), and the prompts, the tool, the board and the texts read it from there. Which rule players get is a product decision that is still open, so keep both working: the service tests, `boardGamesTurn.test.ts` and `salvoBoard.test.tsx` run both. With 1, whole scripted games sent the model the same text as the branch before this change (tools, system prompt and notes).
+
+- **The rule.** A fixed number of shots each turn for both sides, not one per ship afloat (easy to say, and the leader does not run away). The turn ends early when the last ship sinks (`landShots`).
+- **The side that starts has one shot less in its first turn** (`battleshipFirstTurnShots`). Simulated with equal players, 60,000 games a kind, every shot of a turn chosen before any result: the starter wins 54.8% with random shots and 50.9 to 51.7% with hunting ones in the classic game; with a full first turn of three 61.1% and 52.8 to 54.9%; with two 53.6% and 51.0 to 51.6%; with one 47.1% and 48.5 to 49.1%. So two gives the classic edge back. A turn count falls to about 40% of the classic one, and a win takes about 10% more shots, because a hit can only be followed up in the next turn.
+- **Her turn is one call:** `fire({ cells: [..], talk })` (`salvoFireTool`). `readShots` keeps every cell that is legal and asks again only for the missing ones; the kept ones (`fireKept`) stand across calls, attempts and Try again until the turn lands. Nothing is ever filled in. All shots land together after the call, so she says at most one line a turn, after the results.
+- **The player's turn is one IPC call too:** `BATTLESHIPMove(characterId, cells)` with exactly `shotsThisTurn` different open cells, or it is refused whole.
+- **The board picks, then fires.** A click or key picks a square and takes it back, the Fire button under the enemy waters fires once all are picked (Enter does the same). `useShotPlayback` shows a landed turn shot by shot (`gameUpTo`), so callouts, sounds, the next turn, the result card and the end tune wait for the last shot. It passes a classic game, a reopened game and a game that was given up straight through.
+- **Not measured yet:** how well she plays and talks with three shots a turn. Everything measured above is the classic rule.
+
 ## Rules and state
 
-- Shots alternate; the first side to sink all five opposing ships wins. Resign is allowed during placement too (the character wins). Rematch alternates who fires first (`playerStarts`), from the service (`rematch`), so the panel's Rematch button calls it directly.
+- Turns alternate (one shot, or `shotsPerTurn` of them); the first side to sink all five opposing ships wins. Resign is allowed during placement too (the character wins). Rematch alternates who fires first (`playerStarts`), from the service (`rematch`), so the panel's Rematch button calls it directly.
 - `history` records both sides' shots with `by: 'player' | 'ai'`; `playerShots` / `aiShots` count each side, `shotsFired` is the total.
 - On `ended`, `aiVisibleGrid.ships` carries the character's fleet so the panel can reveal it (empty before that).
 - **Service:** `src/main/battleship/battleshipService.ts`. Contract + pure helpers (`placementCells`, `placementFits`, `fleetCells`, `fleetProblem`, `parseBattleshipCell`, `battleshipCellName`, `randomFleetPlacement` for the player's Random button only): `src/shared/battleshipIpc.ts`. In memory only, like chess.
@@ -39,10 +50,10 @@ An in-app, untimed Fleet Battle game (two 10x10 boards, rows A-J and columns 1-1
 
 ## Analytics (shape only)
 
-- `battleship_game_started {character_id, player_starts, rematch}`
+- `battleship_game_started {character_id, player_starts, rematch, shots_per_turn}`
 - `battleship_fleet_placed {character_id, by: 'player'|'ai', random?, ms_since_start}`
 - `battleship_first_move {character_id, by, ms_since_start}`
 - `battleship_turn_failed {character_id, turn_kind: 'place'|'shot', reason, attempts, error_class, shot_number}`, plus `surface_error {surface:'battleship', error_class:'move_turn_<class>' | 'place_turn_<class>'}` per failed attempt
 - `battleship_turn_retry {character_id, reason, turn_kind}`
-- `battleship_game_ended {character_id, duration_ms, shots, player_moves, llm_moves (its placement + its shots), engine_moves (always 0), retries, illegal_moves, failed_turns, retry_clicks, chat_replies, spoke, ended_in, reason, outcome, refused_calls, lines_checked, lines_false}` (`refused_calls` as in `connect4.md`, the last two as above)
+- `battleship_game_ended {character_id, duration_ms, shots, shots_per_turn, player_moves (the player's shots), llm_moves (its placement + its turns: its shots in the classic game), engine_moves (always 0), retries, illegal_moves, failed_turns, retry_clicks, chat_replies, spoke, ended_in, reason, outcome, refused_calls, lines_checked, lines_false}` (`refused_calls` as in `connect4.md`, the last two as above)
 - Continuity OUT: one `{kind:'play', game:'Fleet Battle'}` row, then `foldIfDue(id, persona.expanded)`.

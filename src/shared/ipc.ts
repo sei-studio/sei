@@ -2988,7 +2988,7 @@ export interface RendererApi {
   BATTLESHIPGetState(characterId: string): Promise<BATTLESHIPGameState | null>;
   /** Confirm the player's own fleet (`null` = place it randomly) and start the battle. */
   BATTLESHIPPlaceFleet(characterId: string, ships: BATTLESHIPPlacement[] | null): Promise<BATTLESHIPGameState>;
-  BATTLESHIPMove(characterId: string, row: number, col: number): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }>;
+  BATTLESHIPMove(characterId: string, cells: Array<{ row: number; col: number }>): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }>;
   BATTLESHIPResign(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPRematch(characterId: string): Promise<BATTLESHIPGameState>;
   /** Run the character's failed turn (placement or shot) again. */

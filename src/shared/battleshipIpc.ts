@@ -7,11 +7,12 @@ import type { MinigameTurnFailure } from './minigameTurn';
  * Two 10x10 grids (player + character), 5 ships each. The game opens in
  * `preparing`: the player places their own fleet (or rolls a random one) and
  * confirms while the character places its own with a `place_fleet` tool call;
- * the battle opens once both fleets are ready. Then the two alternate shots
- * and win when every opposing ship is sunk.
+ * the battle opens once both fleets are ready. Then the two take turns firing
+ * (BATTLESHIP_SHOTS_PER_TURN shots a turn) and win when every opposing ship is
+ * sunk.
  *
- * Every shot of the character's is its own `fire(cell)` tool call (cells are
- * named like the board labels: row A-J, column 1-10). The engine only
+ * Every shot of the character's is its own choice, named in its `fire()` tool
+ * call (cells are named like the board labels: row A-J, column 1-10). The engine only
  * enforces the rules and never shoots or places ships for it: a turn the
  * character could not finish stops in `aiTurnFailed` until the player presses
  * Try again (BATTLESHIP:retry).
@@ -81,6 +82,10 @@ export interface BATTLESHIPGameState {
   shotsFired: number;
   playerShots: number;
   aiShots: number;
+  /** The rule this game runs on (BATTLESHIP_SHOTS_PER_TURN): 1 = classic. */
+  shotsPerTurn: number;
+  /** Shots of the turn that is on: fewer in the first turn, and never more than there are cells left. */
+  shotsThisTurn: number;
   /** Who fires first once both fleets are ready (alternates on rematch). */
   playerStarts: boolean;
   /** True once the player confirmed their fleet. */
@@ -110,6 +115,25 @@ export const BATTLESHIP_ROWS = 10;
 export const BATTLESHIP_COLS = 10;
 export const BATTLESHIP_SHIP_NAMES: BATTLESHIPShipName[] =
   ['carrier', 'battleship', 'cruiser', 'submarine', 'destroyer'];
+
+/**
+ * How many shots a side fires in one turn: 1 = the classic game, 3 = three at
+ * a time. The ONE switch between the two rules; everything else reads it from
+ * the running game (`shotsPerTurn`). Three is for comparing (product call
+ * 261231): fewer turns, so a game is shorter and has fewer waits.
+ */
+export const BATTLESHIP_SHOTS_PER_TURN: number = 3;
+
+/**
+ * The shots of the very first turn of a game. Whoever starts has an edge, and
+ * three shots a turn makes it bigger (54.9% against 51.7% in the classic game,
+ * simulated with two equal players who hunt; 61.1% against 54.8% at random).
+ * One shot fewer in the first turn brings it back to the classic size (51.6%
+ * and 53.6%), two fewer turns it round.
+ */
+export function battleshipFirstTurnShots(shotsPerTurn: number): number {
+  return Math.max(1, shotsPerTurn - 1);
+}
 
 /** One ship of the player's fleet, as placed on their own grid. */
 export interface BATTLESHIPPlacement {
@@ -200,7 +224,8 @@ function randomFleetOnce(): BATTLESHIPPlacement[] {
  *   BATTLESHIPStart(characterId): Promise<BATTLESHIPGameState>
  *   BATTLESHIPGetState(characterId): Promise<BATTLESHIPGameState | null>
  *   BATTLESHIPPlaceFleet(characterId, ships | null): Promise<BATTLESHIPGameState>
- *   BATTLESHIPMove(characterId, {row, col}): Promise<{ok, error?, state}>
+ *   BATTLESHIPMove(characterId, cells): Promise<{ok, error?, state}>
+ *     The whole turn at once: exactly `shotsThisTurn` cells, in firing order.
  *   BATTLESHIPResign(characterId): Promise<BATTLESHIPGameState>
  *   BATTLESHIPRematch(characterId): Promise<BATTLESHIPGameState>
  *     New game against the same character; the other side fires first.

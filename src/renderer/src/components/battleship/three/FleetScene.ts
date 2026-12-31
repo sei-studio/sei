@@ -57,8 +57,8 @@ export interface FleetView {
    * visible grid), at game end the whole revealed fleet (afloat ones surface).
    */
   enemyShips: Array<{ placement: BATTLESHIPPlacement; sunk: boolean }>;
-  /** The companion's latest shot on the player's grid. */
-  lastAiShot: GridPos | null;
+  /** The shots of the companion's latest turn on the player's grid. */
+  lastAiShots: GridPos[];
 }
 
 export type FleetPick =
@@ -177,7 +177,10 @@ export class FleetScene {
   private readonly ghost: THREE.Mesh;
   private readonly reticle: THREE.Group;
   private readonly aim: THREE.Group;
-  private readonly lastShotRing: THREE.Mesh;
+  private readonly lastShotRings: THREE.Mesh[] = [];
+  private readonly makeLastShotRing: () => THREE.Mesh;
+  /** The squares the player picked for this turn (more than one shot a turn). */
+  private readonly picks: THREE.Group[] = [];
 
   // Shared geometries / materials for markers and effects.
   private readonly pegGeo: THREE.LatheGeometry;
@@ -306,10 +309,13 @@ export class FleetScene {
     scene.add(this.reticle, this.aim);
     const lastGeo = own(new THREE.RingGeometry(0.36, 0.43, 32));
     const lastMat = own(new THREE.MeshBasicMaterial({ color: C_AIM, transparent: true, opacity: 0.75, depthWrite: false }));
-    this.lastShotRing = new THREE.Mesh(lastGeo, lastMat);
-    this.lastShotRing.rotation.x = -Math.PI / 2;
-    this.lastShotRing.visible = false;
-    scene.add(this.lastShotRing);
+    this.makeLastShotRing = () => {
+      const ring = new THREE.Mesh(lastGeo, lastMat);
+      ring.rotation.x = -Math.PI / 2;
+      scene.add(ring);
+      this.lastShotRings.push(ring);
+      return ring;
+    };
 
     this.stage.onResize = (aspect, w, h) => this.frameCamera(aspect, w, h);
     this.stage.tick = (now, dt) => this.tick(now, dt);
@@ -360,13 +366,14 @@ export class FleetScene {
     this.syncMarkers(view, anim, now);
     this.known = { player: cloneCells(view.playerCells), enemy: cloneCells(view.enemyCells) };
 
-    if (view.lastAiShot && view.phase === 'battle') {
-      const p = this.cellCenter('player', view.lastAiShot.row, view.lastAiShot.col);
-      this.lastShotRing.position.set(p.x, WATER_Y + 0.012, p.z);
-      this.lastShotRing.visible = true;
-    } else {
-      this.lastShotRing.visible = false;
-    }
+    const last = view.phase === 'battle' ? view.lastAiShots : [];
+    for (const ring of this.lastShotRings) ring.visible = false;
+    last.forEach((pos, i) => {
+      const ring = this.lastShotRings[i] ?? this.makeLastShotRing();
+      const p = this.cellCenter('player', pos.row, pos.col);
+      ring.position.set(p.x, WATER_Y + 0.012, p.z);
+      ring.visible = true;
+    });
     this.stage.invalidate();
   }
 
@@ -401,6 +408,23 @@ export class FleetScene {
       this.reticle.position.set(c.x, WATER_Y + 0.02, c.z);
       this.reticle.visible = true;
     }
+    this.stage.invalidate();
+  }
+
+  /** The squares picked for this turn, each marked until its shot lands. */
+  setPicks(cells: GridPos[]): void {
+    for (const g of this.picks) g.visible = false;
+    cells.forEach((pos, i) => {
+      let g = this.picks[i];
+      if (!g) {
+        g = this.makeReticle(C_FLOAT, 0.7);
+        this.stage.scene.add(g);
+        this.picks.push(g);
+      }
+      const c = this.cellCenter('enemy', pos.row, pos.col);
+      g.position.set(c.x, WATER_Y + 0.018, c.z);
+      g.visible = true;
+    });
     this.stage.invalidate();
   }
 
@@ -475,12 +499,15 @@ export class FleetScene {
   anchors(): {
     player: { x: number; y: number };
     enemy: { x: number; y: number };
+    /** The near left corner of the enemy waters: where the Fire button starts. */
+    fire: { x: number; y: number };
     dock: Array<{ name: BATTLESHIPShipName; x: number; y: number }>;
   } {
     const rim = (x: number): { x: number; y: number } => this.stage.project(new THREE.Vector3(x, WATER_Y, ROPE + 0.62));
     return {
       player: rim(-TRAY_X - 2),
       enemy: rim(TRAY_X + 2),
+      fire: rim(TRAY_X - N / 2),
       dock: BATTLESHIP_SHIP_NAMES.map((name, i) => ({
         name,
         ...this.stage.project(new THREE.Vector3(DOCK_LEFT + SHIP_SIZES[name] + 0.3, WATER_Y, DOCK_ROW_Z[i])),
@@ -585,10 +612,10 @@ export class FleetScene {
     }
   }
 
-  private makeReticle(color: number): THREE.Group {
+  private makeReticle(color: number, fill = 0.26): THREE.Group {
     const own = this.stage.own.bind(this.stage);
     const g = new THREE.Group();
-    const tileMat = own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.26, depthWrite: false }));
+    const tileMat = own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: fill, depthWrite: false }));
     const lineMat = own(new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.95, depthWrite: false }));
     const tile = new THREE.Mesh(own(new THREE.PlaneGeometry(0.94, 0.94)), tileMat);
     tile.rotation.x = -Math.PI / 2;
@@ -617,7 +644,7 @@ export class FleetScene {
     if (phase === 'placing') {
       this.known = { player: null, enemy: null };
       this.reticle.visible = false;
-      this.lastShotRing.visible = false;
+      for (const ring of this.lastShotRings) ring.visible = false;
     } else {
       this.ghost.visible = false;
     }

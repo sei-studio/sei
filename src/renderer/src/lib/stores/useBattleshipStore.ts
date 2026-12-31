@@ -27,8 +27,7 @@ interface BATTLESHIPApi {
   ): Promise<BATTLESHIPGameState>;
   BATTLESHIPMove(
     characterId: string,
-    row: number,
-    col: number,
+    cells: Array<{ row: number; col: number }>,
   ): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }>;
   BATTLESHIPResign(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPRematch(characterId: string): Promise<BATTLESHIPGameState>;
@@ -59,8 +58,8 @@ export interface BATTLESHIPStoreState {
   hydrate: (characterId: string) => Promise<void>;
   /** Start (or resume) a game. Throws on failure (e.g. Minecraft active). */
   start: (characterId: string, playerStarts?: boolean) => Promise<void>;
-  /** Player fire at (row, col). Returns main's verdict; state applies either way. */
-  move: (characterId: string, row: number, col: number) => Promise<boolean>;
+  /** The player's turn: every shot it has, in firing order. Returns main's verdict; state applies either way. */
+  move: (characterId: string, cells: Array<{ row: number; col: number }>) => Promise<boolean>;
   /** Confirm the fleet drawn during placement (`null` = random) and start the battle. */
   placeFleet: (characterId: string, ships: BATTLESHIPPlacement[] | null) => Promise<boolean>;
   resign: (characterId: string) => Promise<void>;
@@ -154,11 +153,11 @@ export const useBattleshipStore = create<BATTLESHIPStoreState>((set, get) => {
       }
     },
 
-    move: async (characterId, row, col) => {
+    move: async (characterId, cells) => {
       const fn = BATTLESHIPApi().BATTLESHIPMove;
       if (!fn) return false;
       try {
-        const res = await fn(characterId, row, col);
+        const res = await fn(characterId, cells);
         applyState(res.state);
         return res.ok;
       } catch {

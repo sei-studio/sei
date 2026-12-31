@@ -24,7 +24,7 @@ import path from 'node:path';
 import { _setUserDataOverride } from '../paths';
 import { drainScopedWrites } from '../profile/scopeBarrier';
 import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
-import type { BATTLESHIPPlacement } from '../../shared/battleshipIpc';
+import type { BATTLESHIPGameState, BATTLESHIPPlacement } from '../../shared/battleshipIpc';
 import type { LlmCallParams, LlmProvider, LlmResult } from '../llm/types';
 
 const { getCharacterSpy, captureSpy, errorSpy, popupSpy } = vi.hoisted(() => ({
@@ -120,7 +120,7 @@ const PLAYER_FLEET: BATTLESHIPPlacement[] = (['carrier', 'battleship', 'cruiser'
   (name, i) => ({ name, row: 0, col: 9 - 2 * i, horizontal: false }),
 );
 
-/** The two games behind one face; `moment` plays up to a move worth a comment. */
+/** The two games behind one face (Fleet Battle under both of its rules); `moment` plays up to a move worth a comment. */
 interface Game {
   name: string;
   surface: string;
@@ -144,6 +144,39 @@ interface Game {
   /** Player moves until the character's move that gets a comment. */
   moment: number;
 }
+
+/** Where a player's turn fires at nothing: row J from the right. */
+const openWater = (s: BATTLESHIPGameState): Array<{ row: number; col: number }> =>
+  s.aiVisibleGrid.cells[9].map((c, col) => ({ c, col })).filter((x) => x.c === 'empty').slice(-s.shotsThisTurn).reverse().map(({ col }) => ({ row: 9, col }));
+
+const fleet = (name: string, shotsPerTurn: number): Game => ({
+  name,
+  surface: 'battleship',
+  hooks: (h) => bs.__setBattleshipTestHooks({ ...h, shotsPerTurn }),
+  init: () =>
+    bs.initBATTLESHIPService({ pushState: () => {}, pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
+  reset: bs.__resetBattleshipForTests,
+  start: () => bs.startBATTLESHIP(CHAR),
+  open: async () => {
+    await bs.startBATTLESHIP(CHAR);
+    await bs.placeFleet(CHAR, PLAYER_FLEET);
+    await waitFor(() => bs.getBATTLESHIPState(CHAR)?.status === 'active');
+  },
+  rematch: () => bs.rematch(CHAR),
+  retry: () => bs.retryAiTurn(CHAR),
+  end: () => bs.endBATTLESHIP(CHAR),
+  resign: () => bs.resign(CHAR),
+  chat: (text, voiceCall, typed) => bs.handlePlayerChat({ characterId: CHAR, text, voiceCall, typed }),
+  state: () => bs.getBATTLESHIPState(CHAR),
+  mine: () => {
+    const s = bs.getBATTLESHIPState(CHAR);
+    return s?.status === 'active' && s.turn === 'player' && !s.aiThinking;
+  },
+  move: () => bs.playerMove(CHAR, openWater(bs.getBATTLESHIPState(CHAR)!)),
+  play: (i) =>
+    tool('fire', shotsPerTurn === 1 ? { cell: ['A2', 'B2', 'J1', 'J3'][i] } : { cells: ['A2 J1 J3', 'B2 H1 H3', 'F1 F3 F5'][i].split(' ') }),
+  moment: 2,
+});
 
 const GAMES: Game[] = [
   {
@@ -169,33 +202,8 @@ const GAMES: Game[] = [
     play: () => tool('play', { column: 7 }),
     moment: 3,
   },
-  {
-    name: 'Fleet Battle',
-    surface: 'battleship',
-    hooks: bs.__setBattleshipTestHooks,
-    init: () =>
-      bs.initBATTLESHIPService({ pushState: () => {}, pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
-    reset: bs.__resetBattleshipForTests,
-    start: () => bs.startBATTLESHIP(CHAR),
-    open: async () => {
-      await bs.startBATTLESHIP(CHAR);
-      await bs.placeFleet(CHAR, PLAYER_FLEET);
-      await waitFor(() => bs.getBATTLESHIPState(CHAR)?.status === 'active');
-    },
-    rematch: () => bs.rematch(CHAR),
-    retry: () => bs.retryAiTurn(CHAR),
-    end: () => bs.endBATTLESHIP(CHAR),
-    resign: () => bs.resign(CHAR),
-    chat: (text, voiceCall, typed) => bs.handlePlayerChat({ characterId: CHAR, text, voiceCall, typed }),
-    state: () => bs.getBATTLESHIPState(CHAR),
-    mine: () => {
-      const s = bs.getBATTLESHIPState(CHAR);
-      return s?.status === 'active' && s.turn === 'player' && !s.aiThinking;
-    },
-    move: (i) => bs.playerMove(CHAR, 9, 9 - i),
-    play: (i) => tool('fire', { cell: ['A2', 'B2', 'J1', 'J3'][i] }),
-    moment: 2,
-  },
+  fleet('Fleet Battle', 1),
+  fleet('Fleet Battle, three shots a turn', 3),
 ];
 
 const gameOf = (p: LlmCallParams): boolean =>
@@ -1066,7 +1074,7 @@ describe.each(GAMES)('$name: a refused turn (T829)', (g) => {
     if (g.surface === 'connect4') {
       expect(t.input_schema.properties.say!.description).toContain('One short line you say out loud to them');
     } else {
-      expect(Object.keys(t.input_schema.properties)).toEqual(['cell', 'talk']);
+      expect(Object.keys(t.input_schema.properties)).toEqual([g.name.includes('three') ? 'cells' : 'cell', 'talk']);
       expect(t.input_schema.properties.talk!.type).toBe('boolean');
     }
   });
@@ -1085,7 +1093,7 @@ describe('Fleet Battle: she talks after her shot has landed (T829)', () => {
     reply = (p) => (isComment(p) ? answer('none', 'well then') : { content: [tool('fire', { cell: hers, ...(talk === undefined ? {} : { talk }) })] });
     const before = bs.getBATTLESHIPState(CHAR)!.aiShots;
     calls = [];
-    await bs.playerMove(CHAR, ...mine);
+    await bs.playerMove(CHAR, [{ row: mine[0], col: mine[1] }]);
     await waitFor(() => bs.getBATTLESHIPState(CHAR)!.aiShots === before + 1);
     await settle();
     return calls.filter(isComment);

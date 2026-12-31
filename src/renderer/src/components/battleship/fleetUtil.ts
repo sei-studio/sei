@@ -200,11 +200,53 @@ export function canFireAt(game: BATTLESHIPGameState, pos: GridPos): boolean {
 
 export type Shooter = 'player' | 'ai';
 
-/** The most recent shot fired by `who` (history records both sides with `by`). */
-export function lastShotBy(game: BATTLESHIPGameState, who: Shooter): GridPos | null {
-  for (let i = game.history.length - 1; i >= 0; i--) {
-    const h = game.history[i];
-    if (h.by === who) return { row: h.row, col: h.col };
-  }
-  return null;
+/** The shots of `who`'s last turn, in order (one in the classic game): nobody else fires inside a turn. */
+export function lastTurnBy(game: BATTLESHIPGameState, who: Shooter): GridPos[] {
+  const h = game.history;
+  let end = h.length;
+  while (end > 0 && h[end - 1].by !== who) end--;
+  let from = end;
+  while (from > 0 && h[from - 1].by === who) from--;
+  return h.slice(from, end).map(({ row, col }) => ({ row, col }));
+}
+
+/**
+ * The game as it looked with only its first `count` shots landed. Main lands a
+ * whole turn at once; the board shows it shot by shot (useShotPlayback), and
+ * the result, the ships that surface at the end and the next turn wait for the
+ * last one. `shotsThisTurn` is 0 meanwhile: there is nothing to fire yet.
+ */
+export function gameUpTo(game: BATTLESHIPGameState, count: number): BATTLESHIPGameState {
+  if (count >= game.history.length) return game;
+  const history = game.history.slice(0, count);
+  const cellsOf = (by: Shooter, ships: Array<{ name: BATTLESHIPShipName; cells: GridPos[] }>, base: BATTLESHIPCell[][]): BATTLESHIPCell[][] => {
+    const cells = base.map((r) => r.slice());
+    const shots = history.filter((h) => h.by === by);
+    for (const h of shots) cells[h.row][h.col] = h.hit ? 'hit' : 'miss';
+    for (const s of ships) {
+      if (shots.some((h) => h.sunkShip === s.name)) for (const c of s.cells) cells[c.row][c.col] = 'sunk';
+    }
+    return cells;
+  };
+  const water = (): BATTLESHIPCell[][] => Array.from({ length: BATTLESHIP_ROWS }, () => Array<BATTLESHIPCell>(BATTLESHIP_COLS).fill('empty'));
+  const own = game.playerGrid.ships.map((s) => ({ ...s, sunk: history.some((h) => h.by === 'ai' && h.sunkShip === s.name) }));
+  const ownBase = water();
+  for (const s of own) for (const c of s.cells) ownBase[c.row][c.col] = 'ship';
+  const theirs = enemyShips(game).map((e) => ({ name: e.placement.name, cells: placementCells(e.placement) }));
+  const by = (who: Shooter): number => history.filter((h) => h.by === who).length;
+  return {
+    ...game,
+    status: 'active',
+    result: null,
+    turn: game.history[count].by,
+    aiThinking: false,
+    aiTurnFailed: null,
+    shotsThisTurn: 0,
+    playerGrid: { cells: cellsOf('ai', own, ownBase), ships: own },
+    aiVisibleGrid: { cells: cellsOf('player', theirs, water()), ships: [] },
+    history,
+    shotsFired: count,
+    playerShots: by('player'),
+    aiShots: by('ai'),
+  };
 }

@@ -7,7 +7,8 @@ import {
   coordName,
   enemyShips,
   enemySunkShips,
-  lastShotBy,
+  gameUpTo,
+  lastTurnBy,
   placementOfShip,
   rotated,
   shipAt,
@@ -30,6 +31,8 @@ function game(over: Partial<BATTLESHIPGameState> = {}): BATTLESHIPGameState {
     shotsFired: 0,
     playerShots: 0,
     aiShots: 0,
+    shotsPerTurn: 1,
+    shotsThisTurn: 1,
     playerStarts: true,
     playerFleetPlaced: true,
     aiFleet: 'ready',
@@ -144,18 +147,17 @@ describe('placement helpers', () => {
   });
 });
 
-describe('lastShotBy / canFireAt', () => {
+describe('lastTurnBy / canFireAt', () => {
   const shot = (by: 'player' | 'ai', row: number, col: number): BATTLESHIPShotRecord => ({ by, row, col, hit: false, sunkShip: null });
 
-  it('reads the shooter from history.by', () => {
+  it('reads the shooter from history.by, one shot or a whole turn', () => {
     const g = game();
     g.history = [shot('ai', 1, 1), shot('player', 2, 2), shot('ai', 3, 3)];
-    expect(lastShotBy(g, 'ai')).toEqual({ row: 3, col: 3 });
-    expect(lastShotBy(g, 'player')).toEqual({ row: 2, col: 2 });
-    // Not strictly alternating (e.g. a retried turn): still exact.
+    expect(lastTurnBy(g, 'ai')).toEqual([{ row: 3, col: 3 }]);
+    expect(lastTurnBy(g, 'player')).toEqual([{ row: 2, col: 2 }]);
     g.history.push(shot('player', 4, 4), shot('player', 5, 5));
-    expect(lastShotBy(g, 'player')).toEqual({ row: 5, col: 5 });
-    expect(lastShotBy(game(), 'ai')).toBeNull();
+    expect(lastTurnBy(g, 'player')).toEqual([{ row: 4, col: 4 }, { row: 5, col: 5 }]);
+    expect(lastTurnBy(game(), 'ai')).toEqual([]);
   });
 
   it('only allows firing at untouched enemy cells', () => {
@@ -163,5 +165,46 @@ describe('lastShotBy / canFireAt', () => {
     g.aiVisibleGrid.cells[0][0] = 'miss';
     expect(canFireAt(g, { row: 0, col: 0 })).toBe(false);
     expect(canFireAt(g, { row: 0, col: 1 })).toBe(true);
+  });
+});
+
+describe('gameUpTo: a turn shown shot by shot', () => {
+  /** The player's third shot sinks the last enemy ship (the cruiser at C3 to C5) and ends the game. */
+  const ended = (): BATTLESHIPGameState => {
+    const g = game({ status: 'ended', result: { winner: 'player', reason: 'all-ships-sunk' }, shotsPerTurn: 3, turn: 'player' });
+    const ship = { name: 'cruiser' as const, size: 3, cells: [2, 3, 4].map((col) => ({ row: 2, col })) };
+    const own = { name: 'destroyer' as const, size: 2, cells: [{ row: 0, col: 0 }, { row: 0, col: 1 }] };
+    mark(g.aiVisibleGrid.cells, { name: 'cruiser', row: 2, col: 2, horizontal: true }, 'sunk');
+    g.aiVisibleGrid.ships = [{ ...ship, sunk: true }];
+    mark(g.playerGrid.cells, { name: 'destroyer', row: 0, col: 0, horizontal: true }, 'sunk');
+    g.playerGrid.ships = [{ ...own, sunk: true }];
+    g.history = [
+      { by: 'ai', row: 0, col: 0, hit: true, sunkShip: null },
+      { by: 'ai', row: 0, col: 1, hit: true, sunkShip: 'destroyer' },
+      { by: 'player', row: 2, col: 2, hit: true, sunkShip: null },
+      { by: 'player', row: 2, col: 3, hit: true, sunkShip: null },
+      { by: 'player', row: 2, col: 4, hit: true, sunkShip: 'cruiser' },
+    ];
+    return g;
+  };
+
+  it('holds back what has not landed: the later hits, the sinking, the revealed fleet and the result', () => {
+    const g = gameUpTo(ended(), 4);
+    expect(g).toMatchObject({ status: 'active', result: null, turn: 'player', shotsThisTurn: 0, playerShots: 2, aiShots: 2, shotsFired: 4 });
+    expect(g.aiVisibleGrid.cells[2].slice(2, 5)).toEqual(['hit', 'hit', 'empty']);
+    expect(enemyShips(g)).toEqual([]);
+    expect(g.playerGrid.cells[0].slice(0, 2)).toEqual(['sunk', 'sunk']);
+  });
+
+  it('the player\'s own ships come back whole before the shots at them', () => {
+    const g = gameUpTo(ended(), 1);
+    expect(g.playerGrid.cells[0].slice(0, 3)).toEqual(['hit', 'ship', 'empty']);
+    expect(g.playerGrid.ships[0].sunk).toBe(false);
+    expect(g.turn).toBe('ai');
+  });
+
+  it('is the game itself once every shot has landed', () => {
+    const g = ended();
+    expect(gameUpTo(g, 5)).toBe(g);
   });
 });

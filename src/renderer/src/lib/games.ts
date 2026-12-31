@@ -18,6 +18,7 @@
  * caption-like names ('Suggest a game') are translated at the display site.
  */
 
+import { BATTLESHIP_SHOTS_PER_TURN } from '@shared/battleshipIpc';
 import { GAME_CATALOG } from '@shared/games';
 import { BACKSEAT_GAMES } from '@shared/backseatGames';
 import { t } from './i18n';
@@ -75,7 +76,9 @@ const TILES: Record<string, { image?: string; description: (companionName: strin
   BATTLESHIP: {
     image: './img/game-battleship.jpg',
     description: (name) =>
-      t('Hide your fleet, then take turns firing at {name}\'s. Sink all five ships first to win.', { name }),
+      BATTLESHIP_SHOTS_PER_TURN > 1
+        ? t('Hide your fleet, then take turns firing {n} shots at a time at {name}\'s. Sink all five ships first to win.', { n: BATTLESHIP_SHOTS_PER_TURN, name })
+        : t('Hide your fleet, then take turns firing at {name}\'s. Sink all five ships first to win.', { name }),
   },
   // No `backseat` tile (260803): the shared catalog dropped it for the reason
   // written there, and its art now lives on as the header button's icon.

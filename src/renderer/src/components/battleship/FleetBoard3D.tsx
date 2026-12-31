@@ -14,7 +14,9 @@
  *     "{name} is placing ships…" until aiFleet is ready and main opens the
  *     battle.
  *   - battle: aim with the pointer at the companion's waters and click to
- *     fire; the turn line, the shot callouts ("Hit", "{name} sank your
+ *     fire. With more than one shot a turn (game.shotsPerTurn) a click picks a
+ *     square, a second click on it takes it back, and the Fire button fires
+ *     once every shot has its square. The turn line, the shot callouts ("Hit", "{name} sank your
  *     cruiser") and the companion's roaming aim while it thinks. Shots are
  *     attributed by history[].by.
  *   - aiTurnFailed (placement or shot): "{name} couldn't move" with a
@@ -23,7 +25,9 @@
  * Keyboard (the viewport is focusable):
  *   setup:  1-5 pick a ship, arrows move it, R rotates, Enter places it (or
  *           picks up the ship under the cursor), Esc puts it back.
- *   battle: arrows aim, Enter or Space fires.
+ *   battle: arrows aim, Enter or Space fires. With more than one shot a turn
+ *           both pick a square or take it back, and Enter fires once all are
+ *           picked.
  *
  * With `game` null it renders the empty trays only (launch backdrop).
  */
@@ -48,7 +52,7 @@ import {
   clampedPlacementAt,
   coordName,
   enemyShips,
-  lastShotBy,
+  lastTurnBy,
   placementCellsOf,
   placementOfShip,
   rotated,
@@ -67,8 +71,8 @@ import { useWindowWatched } from '../tabletop/useWindowWatched';
 export interface FleetBoard3DProps {
   game: BATTLESHIPGameState | null;
   companionName: string;
-  /** Fire at the companion's waters; resolves with main's verdict. */
-  onFire?: (row: number, col: number) => Promise<boolean> | void;
+  /** Fire the whole turn at the companion's waters; resolves with main's verdict. */
+  onFire?: (cells: GridPos[]) => Promise<boolean> | void;
   /** Confirm the fleet and start the battle; resolves false on failure. */
   onPlaceFleet?: (ships: BATTLESHIPPlacement[]) => Promise<boolean>;
   /** Run the character's failed turn (placement or shot) again. */
@@ -164,13 +168,23 @@ export function FleetBoard3D({
   const fleetReady = draft.length === BATTLESHIP_SHIP_NAMES.length && !held;
 
   // ── Battle state ──────────────────────────────────────────────────────────
-  const [pending, setPending] = useState<{ pos: GridPos; shots: number } | null>(null);
+  const [pending, setPending] = useState<GridPos[] | null>(null);
   const shots = game?.history.length ?? 0;
   useEffect(() => {
     setPending(null);
   }, [shots, gameId]);
 
-  const canFire = !!game && active && game.turn === 'player' && !game.aiThinking && !pending;
+  // shotsThisTurn is 0 while a turn is still landing (gameUpTo).
+  const shotsNow = game?.shotsThisTurn ?? 0;
+  const canFire = !!game && active && game.turn === 'player' && !game.aiThinking && !pending && shotsNow > 0;
+  /** More than one shot a turn: squares are picked first, then fired together. */
+  const salvo = !!game && game.shotsPerTurn > 1;
+  const [picks, setPicks] = useState<GridPos[]>([]);
+  useEffect(() => {
+    setPicks([]);
+  }, [gameId, status, game?.turn]);
+  const picked = (pos: GridPos): boolean => picks.some((p) => samePos(p, pos));
+  const allPicked = salvo && canFire && picks.length === shotsNow;
   const enemyFleet = useMemo(() => (game ? enemyShips(game) : []), [game]);
 
   // ── Shot callouts ─────────────────────────────────────────────────────────
@@ -197,7 +211,9 @@ export function FleetBoard3D({
           : t('{name} missed', { name: companionName });
     const tone = rec.sunkShip ? 'sunk' : rec.hit ? 'hit' : 'miss';
     setCallout({ id: Date.now(), text, tone });
-    if (!byPlayer) playTableSound('shot');
+    // The player's own shot was heard when it was fired, the rest of the turn leaves now.
+    const before = game.history[game.history.length - 2];
+    if (!byPlayer || before?.by === 'player') playTableSound('shot');
     playTableSound(tone, PEG_LANDS_S);
   }, [game, companionName, t]);
   useEffect(() => {
@@ -230,7 +246,7 @@ export function FleetBoard3D({
 
   const view: FleetView = useMemo(() => {
     if (!game) {
-      return { phase: 'battle', playerShips: [], playerCells: EMPTY_CELLS, enemyCells: EMPTY_CELLS, enemyShips: [], lastAiShot: null };
+      return { phase: 'battle', playerShips: [], playerCells: EMPTY_CELLS, enemyCells: EMPTY_CELLS, enemyShips: [], lastAiShots: [] };
     }
     if (game.status === 'preparing' && !game.playerFleetPlaced) {
       return {
@@ -239,7 +255,7 @@ export function FleetBoard3D({
         playerCells: EMPTY_CELLS,
         enemyCells: EMPTY_CELLS,
         enemyShips: [],
-        lastAiShot: null,
+        lastAiShots: [],
       };
     }
     return {
@@ -248,7 +264,7 @@ export function FleetBoard3D({
       playerCells: game.playerGrid.cells,
       enemyCells: game.aiVisibleGrid.cells,
       enemyShips: enemyFleet,
-      lastAiShot: game.status === 'active' ? lastShotBy(game, 'ai') : null,
+      lastAiShots: game.status === 'active' ? lastTurnBy(game, 'ai') : [],
     };
   }, [game, draft, enemyFleet]);
 
@@ -272,11 +288,17 @@ export function FleetBoard3D({
   // Reticle: the player's aim (battle) or the keyboard cursor (setup).
   useEffect(() => {
     if (!scene) return;
-    if (active && pending) scene.setTarget('enemy', pending.pos);
-    else if (active && canFire && cursor && game && canFireAt(game, cursor)) scene.setTarget('enemy', cursor);
+    if (active && pending && !salvo) scene.setTarget('enemy', pending[0]);
+    else if (active && canFire && cursor && game && canFireAt(game, cursor) && (!allPicked || picked(cursor))) scene.setTarget('enemy', cursor);
     else if (placing && keyboard && cursor && !held) scene.setTarget('player', cursor);
     else scene.setTarget(null, null);
-  }, [scene, active, placing, canFire, cursor, pending, keyboard, held, game]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [scene, active, placing, canFire, cursor, pending, keyboard, held, game, picks]);
+
+  // Each picked square stays marked until its shot has landed.
+  useEffect(() => {
+    scene?.setPicks(active && game ? picks.filter((p) => canFireAt(game, p)) : []);
+  }, [scene, active, game, picks]);
 
   useEffect(() => {
     scene?.setEnded(status === 'ended');
@@ -400,7 +422,7 @@ export function FleetBoard3D({
     }
     if (e.button !== 0 || !canFire) return;
     const p = scene.pick(e.clientX, e.clientY);
-    if (p?.kind === 'cell' && p.board === 'enemy') fire({ row: p.row, col: p.col });
+    if (p?.kind === 'cell' && p.board === 'enemy') tap({ row: p.row, col: p.col });
   }
 
   function onPointerUp(e: React.PointerEvent<HTMLDivElement>): void {
@@ -424,11 +446,27 @@ export function FleetBoard3D({
     else dropHeld(heldPlacement);
   }
 
-  function fire(pos: GridPos): void {
+  /** A click or key on a square: the classic game fires, otherwise it is picked or taken back. */
+  function tap(pos: GridPos): void {
     if (!game || !canFire || !canFireAt(game, pos)) return;
-    setPending({ pos, shots: game.history.length });
+    if (!salvo) {
+      fire([pos]);
+      return;
+    }
+    if (picked(pos)) {
+      setPicks(picks.filter((p) => !samePos(p, pos)));
+      playTableSound('lift');
+    } else if (!allPicked) {
+      setPicks([...picks, pos]);
+      playTableSound('place');
+    }
+  }
+
+  function fire(cells: GridPos[]): void {
+    if (!canFire || cells.length !== shotsNow) return;
+    setPending(cells);
     playTableSound('shot');
-    void Promise.resolve(onFire?.(pos.row, pos.col)).then((ok) => {
+    void Promise.resolve(onFire?.(cells)).then((ok) => {
       if (ok === false) setPending(null);
     });
   }
@@ -499,9 +537,12 @@ export function FleetBoard3D({
       const cur = cursor ?? { row: 4, col: 4 };
       setCursor(clampPos({ row: cur.row + arrows[k].row, col: cur.col + arrows[k].col }));
       setKeyboard(true);
+    } else if (k === 'Enter' && allPicked) {
+      e.preventDefault();
+      fire(picks);
     } else if ((k === 'Enter' || k === ' ') && cursor) {
       e.preventDefault();
-      fire(cursor);
+      tap(cursor);
     }
   }
 
@@ -530,7 +571,9 @@ export function FleetBoard3D({
     if (placing && held) {
       liveHint = heldValid ? t('{ship} at {coord}', { ship: t(held.name), coord }) : t("{ship} doesn't fit at {coord}", { ship: t(held.name), coord });
     } else if (active && game) {
-      liveHint = canFireAt(game, cursor) ? t('Target {coord}', { coord }) : t('Already fired at {coord}', { coord });
+      if (salvo && canFire && picked(cursor) && !allPicked) liveHint = t('{coord} picked, {k} of {n}', { coord, k: picks.length, n: shotsNow });
+      else if (allPicked) liveHint = t('All {n} squares picked. Enter fires.', { n: shotsNow });
+      else liveHint = canFireAt(game, cursor) ? t('Target {coord}', { coord }) : t('Already fired at {coord}', { coord });
     } else {
       liveHint = coord;
     }
@@ -540,11 +583,13 @@ export function FleetBoard3D({
     ? undefined
     : placing
       ? t('Fleet setup. Keys 1 to 5 pick a ship, arrows move it, R rotates, Enter places it.')
-      : t('Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.');
+      : salvo
+        ? t('Fleet Battle board. Arrow keys aim at the enemy waters. Enter picks a square and fires once all are picked. Space picks a square or takes it back.')
+        : t('Fleet Battle board. Arrow keys aim at the enemy waters, Enter fires.');
 
   const showTurn = !!game && (placing || waiting || active);
   const shimmer = (active && !!game?.aiThinking && !aiFailed) || aiPlacing;
-  const pointerCursor = (placing && (held || drag.current)) || (active && canFire && cursor);
+  const pointerCursor = (placing && (held || drag.current)) || (active && canFire && cursor && (!allPicked || picked(cursor)));
 
   return (
     <div
@@ -590,7 +635,14 @@ export function FleetBoard3D({
           ) : null}
           {firstShot ? (
             <div className={`${hud.subTag} ${hud.firstHint}`}>
-              {t("Click a square in {name}'s waters to fire. White is a miss, red is a hit.", { name: companionName })}
+              {salvo
+                ? t("Pick {n} squares in {name}'s waters, then press Fire. White is a miss, red is a hit.", { n: shotsNow, name: companionName })
+                : t("Click a square in {name}'s waters to fire. White is a miss, red is a hit.", { name: companionName })}
+            </div>
+          ) : null}
+          {firstShot && game && shotsNow < game.shotsPerTurn ? (
+            <div className={hud.subTag}>
+              {t('The first turn of a game has {n} shots, every turn after it has {m}.', { n: shotsNow, m: game.shotsPerTurn })}
             </div>
           ) : null}
           {callout ? (
@@ -630,6 +682,33 @@ export function FleetBoard3D({
           <Button kind="accent" size="sm" disabled={busy || !fleetReady} onClick={() => void confirmFleet(draft)}>
             {t('Start battle')}
           </Button>
+        </div>
+      ) : null}
+
+      {salvo && canFire && !aiFailed && anchors ? (
+        <div
+          className={hud.boardAction}
+          style={{ left: anchors.fire.x, top: anchors.fire.y }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onPointerUp={(e) => e.stopPropagation()}
+          onKeyDown={(e) => e.stopPropagation()}
+        >
+          <Button
+            kind="accent"
+            size="sm"
+            disabled={!allPicked}
+            onClick={() => {
+              fire(picks);
+              // The button goes away with the turn; the keys stay on the board.
+              containerRef.current?.focus({ preventScroll: true });
+            }}
+          >
+            {t('Fire')}
+          </Button>
+          {/* In a narrow panel the name of the waters needs the room; the picks are on the board. */}
+          {anchors.enemy.x - anchors.fire.x > 180 ? (
+            <span className={hud.turnChip}>{t('{k} of {n}', { k: picks.length, n: shotsNow })}</span>
+          ) : null}
         </div>
       ) : null}
 

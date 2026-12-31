@@ -350,8 +350,8 @@ const api: RendererApi = {
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.getState, characterId),
   BATTLESHIPPlaceFleet: (characterId, ships) =>
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.placeFleet, { characterId, ships }),
-  BATTLESHIPMove: (characterId, row, col) =>
-    ipcRenderer.invoke(IpcChannel.BATTLESHIP.move, { characterId, row, col }),
+  BATTLESHIPMove: (characterId, cells) =>
+    ipcRenderer.invoke(IpcChannel.BATTLESHIP.move, { characterId, cells }),
   BATTLESHIPResign: (characterId) =>
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.resign, characterId),
   BATTLESHIPRematch: (characterId) =>

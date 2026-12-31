@@ -7,12 +7,14 @@
  * the character places its own with a `place_fleet` tool call, validated by the
  * rules; ships that are legal stand and only the rest is asked for again
  * (readFleet). The battle opens once both
- * fleets are ready; then the two alternate shots and the first to sink every
- * opposing ship wins.
+ * fleets are ready; then the two take turns firing and the first to sink every
+ * opposing ship wins. A turn is one shot or a salvo (BATTLESHIP_SHOTS_PER_TURN,
+ * per game `shotsPerTurn`), and both are the same turn here: one call, all its
+ * shots land together, at most one comment after them.
  *
  * The character plays for real (261127 rewrite, docs/agents/battleship.md):
- *   - every shot is its own `fire(cell)` call ("B7", as the board labels
- *     cells) through the shared board-game turn runner
+ *   - every shot is its own choice, named in its `fire()` call ("B7", as the
+ *     board labels cells) through the shared board-game turn runner
  *     (src/main/minigames/boardTurn.ts): persona, memory and chat history in
  *     the prompt like chess, tool results as real tool_result blocks;
  *   - the engine only enforces the rules. It never shoots or places ships for
@@ -44,6 +46,8 @@ import type {
 } from '../../shared/battleshipIpc';
 import {
   BATTLESHIP_ERR_MC_ACTIVE,
+  BATTLESHIP_SHOTS_PER_TURN,
+  battleshipFirstTurnShots,
   BATTLESHIP_SHIP_NAMES,
   SHIP_SIZES,
   BATTLESHIP_COLS,
@@ -112,6 +116,7 @@ let deps: BATTLESHIPDeps | null = null;
 let providerOverride: BoardTurnArgs['provider'];
 let sleepOverride: ((ms: number) => Promise<void>) | undefined;
 let randomOverride: (() => number) | undefined;
+let shotsPerTurnOverride: number | undefined;
 
 export interface BATTLESHIPDeps {
   pushState: (state: BATTLESHIPGameState) => void;
@@ -131,6 +136,8 @@ interface Queue {
 
 type AiTurnKind = 'place' | 'shot';
 
+type Cell = { row: number; col: number };
+
 interface Session {
   gameId: string;
   characterId: string;
@@ -140,6 +147,8 @@ interface Session {
   turn: 'player' | 'ai';
   status: BATTLESHIPGameStatus;
   playerStarts: boolean;
+  /** Shots a side fires in one turn, fixed for this game (1 = classic). */
+  shotsPerTurn: number;
   playerFleetPlaced: boolean;
   aiFleet: 'placing' | 'ready' | 'failed';
   aiThinking: boolean;
@@ -180,6 +189,8 @@ interface Session {
   placeLean: string;
   /** Ships of hers that already stand while her fleet is not whole yet (readFleet). */
   placeKept: BATTLESHIPPlacement[];
+  /** Her legal shots of this turn while the turn is not whole yet (readShots). */
+  fireKept: Cell[];
   /** Per-game opening-region nudge for the first shot (openingLean). */
   openingLean: string;
   firstMoveSent: boolean;
@@ -257,6 +268,8 @@ function snapshot(s: Session): BATTLESHIPGameState {
     shotsFired: s.playerShots + s.aiShots,
     playerShots: s.playerShots,
     aiShots: s.aiShots,
+    shotsPerTurn: s.shotsPerTurn,
+    shotsThisTurn: shotsThisTurn(s),
     playerStarts: s.playerStarts,
     playerFleetPlaced: s.playerFleetPlaced,
     aiFleet: s.aiFleet,
@@ -340,6 +353,7 @@ export async function startBATTLESHIP(
 
   const playerStarts = opts?.playerStarts ?? true;
   const rand = randomOverride ?? Math.random;
+  const shotsPerTurn = shotsPerTurnOverride ?? BATTLESHIP_SHOTS_PER_TURN;
   const s: Session = {
     gameId: randomUUID(),
     characterId,
@@ -349,6 +363,7 @@ export async function startBATTLESHIP(
     turn: playerStarts ? 'player' : 'ai',
     status: 'preparing',
     playerStarts,
+    shotsPerTurn,
     playerFleetPlaced: false,
     aiFleet: 'placing',
     aiThinking: false,
@@ -378,7 +393,8 @@ export async function startBATTLESHIP(
     chatBuffer: [],
     placeLean: placementLean(rand),
     placeKept: [],
-    openingLean: openingLean(rand),
+    fireKept: [],
+    openingLean: openingLean(rand, shotsPerTurn),
     firstMoveSent: false,
     stats: { llmMoves: 0, retries: 0, illegal: 0, failedTurns: 0, retryClicks: 0, chatReplies: 0, comments: 0, commentsDropped: 0, asksAgain: 0, answersLost: 0, refusedCalls: 0, linesChecked: 0, linesFalse: 0 },
   };
@@ -399,6 +415,7 @@ export async function startBATTLESHIP(
     character_id: characterId,
     player_starts: playerStarts,
     rematch: isRematch,
+    shots_per_turn: shotsPerTurn,
   });
 
   // The character places its own fleet while the player places theirs.
@@ -437,10 +454,10 @@ export async function placeFleet(
   return snapshot(s);
 }
 
+/** The player's whole turn: exactly the shots it has (shotsThisTurn), in firing order. */
 export async function playerMove(
   characterId: string,
-  row: number,
-  col: number,
+  cells: ReadonlyArray<Cell>,
 ): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }> {
   const s = sessions.get(characterId);
   if (!s || s.status !== 'active') {
@@ -449,14 +466,17 @@ export async function playerMove(
   if (s.aiThinking || s.turn !== 'player') {
     return { ok: false, error: 'not your turn', state: snapshot(s) };
   }
-  if (!Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row >= ROWS || col < 0 || col >= COLS) {
+  if (cells.some(({ row, col }) => !Number.isInteger(row) || !Number.isInteger(col) || row < 0 || row >= ROWS || col < 0 || col >= COLS)) {
     return { ok: false, error: 'out of bounds', state: snapshot(s) };
   }
-  if (s.aiVisibleGrid.cells[row][col] !== 'empty') {
+  if (cells.some(({ row, col }) => s.aiVisibleGrid.cells[row][col] !== 'empty')) {
     return { ok: false, error: 'already fired there', state: snapshot(s) };
   }
-  dropComment(s); // about the board before this shot
-  applyShot(s, 'player', row, col);
+  if (new Set(cells.map((c) => battleshipCellName(c.row, c.col))).size !== shotsThisTurn(s) || cells.length !== shotsThisTurn(s)) {
+    return { ok: false, error: `this turn has ${shotsThisTurn(s)} shot(s), each at its own cell`, state: snapshot(s) };
+  }
+  dropComment(s); // about the board before these shots
+  landShots(s, 'player', cells);
   noteFirstMove(s, 'player');
   if (allShipsSunk(s.aiGrid)) {
     endSession(s, { winner: 'player', reason: 'all-ships-sunk' });
@@ -630,7 +650,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           turnBlock: turnBlock(s, kind === 'place' ? 'place' : 'move', retryNote),
           gameLog: s.gameLog,
           clock: s.clock,
-          tools: BATTLESHIP_TOOLS,
+          tools: toolsFor(s),
           turnClock: clock,
           voiceCall,
           maxHops: MAX_HOPS,
@@ -641,7 +661,9 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           noMoveNudge:
             kind === 'place'
               ? 'Your fleet is not placed yet. Call place_fleet() now.'
-              : 'You have not fired yet. Call fire() with the cell now.',
+              : s.shotsPerTurn === 1
+                ? 'You have not fired yet. Call fire() with the cell now.'
+                : 'You have not fired yet. Call fire() with your cells now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
           onUnread: (what) => noteUnread(s, what),
@@ -761,22 +783,35 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
   if (tu.name !== 'fire') {
     return { note: `The tool "${tu.name}" does nothing during the battle. Use fire() to shoot.`, isError: true };
   }
-  const raw = (tu.input as { cell?: unknown } | undefined)?.cell;
-  const cell = parseBattleshipCell(raw);
-  if (!cell) {
-    return {
-      note: `"${String(raw)}" is not a cell. Name it by row letter A to J and column 1 to 10, like B7. Call fire() again.`,
-      isError: true,
-      illegal: true,
-    };
-  }
-  const here = s.playerGrid.cells[cell.row][cell.col];
-  if (here === 'hit' || here === 'miss' || here === 'sunk') {
-    return {
-      note: `You already fired at ${battleshipCellName(cell.row, cell.col)} (it was a ${here === 'miss' ? 'miss' : 'hit'}). Pick a cell you have not fired at and call fire() again.`,
-      isError: true,
-      illegal: true,
-    };
+  let cells: Cell[];
+  if (s.shotsPerTurn === 1) {
+    const raw = (tu.input as { cell?: unknown } | undefined)?.cell;
+    const cell = parseBattleshipCell(raw);
+    if (!cell) {
+      return {
+        note: `"${String(raw)}" is not a cell. Name it by row letter A to J and column 1 to 10, like B7. Call fire() again.`,
+        isError: true,
+        illegal: true,
+      };
+    }
+    const here = s.playerGrid.cells[cell.row][cell.col];
+    if (fired(here)) {
+      return {
+        note: `You already fired at ${battleshipCellName(cell.row, cell.col)} (it was a ${here === 'miss' ? 'miss' : 'hit'}). Pick a cell you have not fired at and call fire() again.`,
+        isError: true,
+        illegal: true,
+      };
+    }
+    cells = [cell];
+  } else {
+    const want = shotsThisTurn(s);
+    const read = readShots(tu.input, s.fireKept, s.playerGrid, want);
+    if (live()) s.fireKept = read.kept;
+    // A whole turn of legal cells counts, whatever else was in the list.
+    if (read.kept.length !== want) {
+      return { note: [...read.problems, shotsRestText(read.kept, want)].join(' '), isError: true, illegal: true };
+    }
+    cells = read.kept;
   }
   if (!live()) return { note: 'It is not your turn any more; this does nothing.', isError: true };
   const talk = (tu.input as { talk?: unknown } | undefined)?.talk === true;
@@ -784,31 +819,95 @@ async function onFireTool(s: Session, tu: BoardToolUse, live: () => boolean): Pr
     note: '',
     moved: true,
     apply: () => {
-      if (!live() || fired(s.playerGrid.cells[cell.row][cell.col])) return null;
-      const shot = applyShot(s, 'ai', cell.row, cell.col);
+      if (!live() || cells.some((c) => fired(s.playerGrid.cells[c.row][c.col]))) return null;
+      const shots = landShots(s, 'ai', cells);
+      s.fireKept = [];
       s.appliedToken = s.moveToken; // live() held: this is the turn's token
       noteFirstMove(s, 'ai');
-      // The shot shows at once; the turn passes when the runner returns, right
+      // The shots show at once; the turn passes when the runner returns, right
       // after this, see dispatchAiTurn.
       push(s);
-      const name = battleshipCellName(cell.row, cell.col);
       const last = allShipsSunk(s.playerGrid);
       // By name (T573): "you sank their destroyer" sat right above the
       // reaction facts, where "you" is the player.
       const P = s.names.player;
-      const note = shot.sunkShip
-        ? `${name}: hit, and it sank ${P}'s ${shot.sunkShip}.${last ? ` That was ${P}'s last ship.` : ''}`
-        : shot.hit
-          ? `${name}: hit.`
-          : `${name}: miss.`;
+      const note = shots
+        .map((shot) => {
+          const name = battleshipCellName(shot.row, shot.col);
+          return shot.sunkShip ? `${name}: hit, and it sank ${P}'s ${shot.sunkShip}.` : shot.hit ? `${name}: hit.` : `${name}: miss.`;
+        })
+        .join(' ');
       return {
-        note: `${note} Your shot is done for this turn.`,
+        note: `${note}${last ? ` That was ${P}'s last ship.` : ''} ${s.shotsPerTurn === 1 ? 'Your shot is' : 'Your shots are'} done for this turn.`,
         // She asked for a word, or a ship went down. The last ship ends the
         // game, and the game-over turn speaks then.
-        reaction: (talk || shot.sunkShip) && !last ? shotReactionText(s) : undefined,
+        reaction: (talk || shots.some((x) => x.sunkShip)) && !last ? shotReactionText(s) : undefined,
       };
     },
   };
+}
+
+/**
+ * Read a fire() call of a turn with more than one shot onto the shots that
+ * already stand: every legal cell stays hers, every other entry comes back
+ * with its reason, and only the missing ones are asked for again (the same way
+ * her fleet is, readFleet). Nothing is ever picked or left out for her: with
+ * more cells than shots the call does not count. A call that is a whole turn
+ * by itself replaces what stood, she may change her mind.
+ */
+export function readShots(
+  input: unknown,
+  standing: ReadonlyArray<Cell>,
+  grid: BATTLESHIPGrid,
+  want: number,
+): { kept: Cell[]; problems: string[] } {
+  const raw = (input as { cells?: unknown } | undefined)?.cells ?? (input as { cell?: unknown } | undefined)?.cell;
+  const list: unknown[] = typeof raw === 'string' ? raw.split(/[\s,]+/).filter(Boolean) : Array.isArray(raw) ? raw : [];
+  const problems: string[] = [];
+  if (list.length === 0) problems.push('Send "cells" as a list of cells.');
+  const has = (cells: ReadonlyArray<Cell>, c: Cell): boolean => cells.some((o) => o.row === c.row && o.col === c.col);
+  const named: Cell[] = [];
+  for (const x of list) {
+    const cell = parseBattleshipCell(x);
+    if (!cell) {
+      problems.push(`"${String(x)}" is not a cell (row letter A to J and column 1 to 10, like B7).`);
+      continue;
+    }
+    const name = battleshipCellName(cell.row, cell.col);
+    const here = grid.cells[cell.row][cell.col];
+    if (fired(here)) problems.push(`You already fired at ${name} (it was a ${here === 'miss' ? 'miss' : 'hit'}).`);
+    else if (has(named, cell)) problems.push(`${name} is in the list more than once, and one shot is enough for a cell.`);
+    else named.push(cell);
+  }
+  if (named.length === want) return { kept: named, problems };
+  const fresh = named.filter((c) => !has(standing, c));
+  if (named.length && !fresh.length) problems.push(`${cellList(named)} already ${named.length === 1 ? 'stands' : 'stand'} for this turn.`);
+  const all = [...standing, ...fresh];
+  if (all.length > want) {
+    problems.push(`That is ${all.length} cells for ${want} shots.`);
+    return { kept: [...standing], problems };
+  }
+  return { kept: all, problems };
+}
+
+const cellList = (cells: ReadonlyArray<Cell>): string => {
+  const names = cells.map((c) => battleshipCellName(c.row, c.col));
+  return names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}` : (names[0] ?? '');
+};
+
+const NUMBER_WORDS = ['no', 'one', 'two', 'three', 'four', 'five'];
+const inWords = (k: number): string => NUMBER_WORDS[k] ?? String(k);
+const cellsToName = (k: number): string =>
+  k === 1 ? 'one cell you have not fired at' : `${inWords(k)} different cells you have not fired at`;
+
+/** What is still missing of her turn: which of her shots stand, and how many are left to pick. */
+function shotsRestText(kept: ReadonlyArray<Cell>, want: number): string {
+  if (!kept.length) return `Call fire() again with ${cellsToName(want)}.`;
+  const left = want - kept.length;
+  return (
+    `${kept.length === 1 ? 'This shot of yours stands' : 'These shots of yours stand'}: ${cellList(kept)}. ` +
+    `${left === 1 ? 'One is' : `${cap(inWords(left))} are`} still to pick, so call fire() again with only ${cellsToName(left)}.`
+  );
 }
 
 /** Whose hits the next shot of one side can follow, with the cells to try. */
@@ -840,16 +939,17 @@ function nextShotText(grid: BATTLESHIPGrid, who: string, has: string, whose: str
  * she gave the player tips for following it up, on a board the player never
  * shoots at.
  */
-export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history'>): string {
+export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history'> & Rule): string {
   const P = s.names.player;
-  const last = (by: 'player' | 'ai'): BATTLESHIPShotRecord | undefined => [...s.history].reverse().find((h) => h.by === by);
-  const what = (h: BATTLESHIPShotRecord, whose: string, one: string): string =>
-    `fired at ${battleshipCellName(h.row, h.col)} and ${h.sunkShip ? `sank ${whose} ${h.sunkShip}` : h.hit ? `hit ${one}` : 'missed'}`;
-  const theirs = last('player');
-  const mine = last('ai');
+  const what = (turn: ReadonlyArray<BATTLESHIPShotRecord>, whose: string, one: string): string =>
+    `fired ${turn
+      .map((h) => `at ${battleshipCellName(h.row, h.col)} and ${h.sunkShip ? `sank ${whose} ${h.sunkShip}` : h.hit ? `hit ${one}` : 'missed'}`)
+      .join('; ')}`;
+  const theirs = lastTurn(s.history, 'player');
+  const mine = lastTurn(s.history, 'ai');
   const shots = [
-    ...(theirs ? [`${cap(P)} ${what(theirs, 'your', 'one of your ships')}.`] : []),
-    ...(mine ? [`${theirs ? 'Then you' : 'You'} ${what(mine, `${P}'s`, `a ship of ${P}'s`)}.`] : []),
+    ...(theirs.length ? [`${cap(P)} ${what(theirs, 'your', 'one of your ships')}.`] : []),
+    ...(mine.length ? [`${theirs.length ? 'Then you' : 'You'} ${what(mine, `${P}'s`, `a ship of ${P}'s`)}.`] : []),
   ];
   return [
     `What just happened: ${shots.join(' ')}`,
@@ -860,10 +960,10 @@ export function shotReactionText(s: Pick<Session, 'names' | 'playerGrid' | 'aiGr
     `- ${cap(P)}'s open hits, on a ship of yours that still floats: ${openHitRuns(s.aiGrid).join('; ') || 'none'}.`,
     `- Your open hits, on a ship of ${P}'s that still floats: ${openHitRuns(s.playerGrid).join('; ') || 'none'}.`,
     `- ${cap(P)}'s ships are yours to find, never ${P}'s: ${nextShotText(s.playerGrid, 'you', 'have', `${P}'s`)}`,
-    `- Your ships are ${P}'s to find, and the next shot is ${P}'s: ${nextShotText(s.aiGrid, P, 'has', 'your')}`,
+    `- Your ships are ${P}'s to find, and the next ${turnWord(s)} is ${P}'s: ${nextShotText(s.aiGrid, P, 'has', 'your')}`,
     'This is a moment you can say one short line about, in your own voice and your own words: how you feel about what ' +
       'just happened, or the way you would react.' +
-      (mine?.hit ? '' : ` While you are teaching it can be a tip for ${P}'s next shot, and that is about ${P}'s hits, never about your own.`) +
+      (mine.some((h) => h.hit) ? '' : ` While you are teaching it can be a tip for ${P}'s next shot, and that is about ${P}'s hits, never about your own.`) +
       ' No counting, the screen shows the numbers.',
   ].join('\n');
 }
@@ -1006,7 +1106,7 @@ function sayOpening(s: Session): void {
         turnBlock: { table: '', ask: openingAsk(s) },
         gameLog: s.gameLog,
         clock: s.clock,
-        tools: BATTLESHIP_TOOLS,
+        tools: toolsFor(s),
         voiceCall: isCallActive(s.characterId),
         maxHops: 1,
         maxTokens: SHOT_MAX_TOKENS,
@@ -1050,7 +1150,7 @@ async function dispatchChat(s: Session): Promise<void> {
       gameLog: s.gameLog,
       unansweredIds: entries.map((e) => e.id),
       clock: s.clock,
-      tools: BATTLESHIP_TOOLS,
+      tools: toolsFor(s),
       voiceCall,
       maxHops: 2,
       maxTokens: SHOT_MAX_TOKENS,
@@ -1184,6 +1284,7 @@ function endSession(
     character_id: s.characterId,
     duration_ms: durationMs,
     shots: s.playerShots + s.aiShots,
+    shots_per_turn: s.shotsPerTurn,
     player_moves: s.playerShots,
     llm_moves: s.stats.llmMoves,
     // Always 0, kept so a dashboard can assert it: the engine never moves.
@@ -1275,7 +1376,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
     turnBlock: s.result ? { table: '', ask: gameOverBlock(s, s.result, s.names.player) } : turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,
     clock: s.clock,
-    tools: BATTLESHIP_TOOLS,
+    tools: toolsFor(s),
     voiceCall: isCallActive(s.characterId),
     maxHops: 2,
     maxTokens: SHOT_MAX_TOKENS,
@@ -1306,9 +1407,45 @@ export function allShipsSunk(grid: BATTLESHIPGrid): boolean {
   return grid.ships.length > 0 && grid.ships.every((ship) => ship.sunk);
 }
 
+/** How many shots the side whose turn it is has now. */
+function shotsThisTurn(s: Session): number {
+  const first = s.playerShots + s.aiShots === 0;
+  const open = (s.turn === 'ai' ? s.playerGrid : s.aiGrid).cells.flat().filter((c) => !fired(c)).length;
+  return Math.min(first ? battleshipFirstTurnShots(s.shotsPerTurn) : s.shotsPerTurn, open);
+}
+
+/** The shots of one side's last turn, in order: nobody else fires inside a turn. */
+function lastTurn(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player' | 'ai'): BATTLESHIPShotRecord[] {
+  let end = history.length;
+  while (end > 0 && history[end - 1].by !== by) end--;
+  let from = end;
+  while (from > 0 && history[from - 1].by === by) from--;
+  return history.slice(from, end);
+}
+
+/** What a turn is called in the facts: "shot" in the classic game. */
+type Rule = { shotsPerTurn?: number };
+const salvo = (s: Rule): boolean => (s.shotsPerTurn ?? 1) > 1;
+const turnWord = (s: Rule): string => (salvo(s) ? 'turn' : 'shot');
+
+/**
+ * One turn's shots onto the board, one after the other. Once the last ship is
+ * down the rest of them are not fired.
+ */
+function landShots(s: Session, by: 'player' | 'ai', cells: ReadonlyArray<Cell>): BATTLESHIPShotRecord[] {
+  const target = by === 'player' ? s.aiGrid : s.playerGrid;
+  const shots: BATTLESHIPShotRecord[] = [];
+  for (const c of cells) {
+    shots.push(applyShot(s, by, c.row, c.col));
+    if (allShipsSunk(target)) break;
+  }
+  logTurn(s, by, shots);
+  return shots;
+}
+
 /**
  * Fire at (row, col) on the target's board. The caller checked the cell was
- * not fired at before. Records the shot for both the board and the log.
+ * not fired at before. Records the shot for the board.
  */
 function applyShot(s: Session, by: 'player' | 'ai', row: number, col: number): BATTLESHIPShotRecord {
   const target = by === 'player' ? s.aiGrid : s.playerGrid;
@@ -1337,10 +1474,16 @@ function applyShot(s: Session, by: 'player' | 'ai', row: number, col: number): B
   }
   s.history.push(rec);
   s.lastActivityAt = Date.now();
-  const name = battleshipCellName(row, col);
+  return rec;
+}
+
+/** One line of the move log per turn. */
+function logTurn(s: Session, by: 'player' | 'ai', shots: ReadonlyArray<BATTLESHIPShotRecord>): void {
   const shooter = by === 'ai' ? s.names.me : s.names.player;
   const targetName = by === 'ai' ? s.names.player : s.names.me;
-  const what = rec.sunkShip ? `hit and sank ${targetName}'s ${rec.sunkShip}` : rec.hit ? 'hit' : 'miss';
+  const what = (h: BATTLESHIPShotRecord): string => (h.sunkShip ? `hit and sank ${targetName}'s ${h.sunkShip}` : h.hit ? 'hit' : 'miss');
+  const name = (h: BATTLESHIPShotRecord): string => battleshipCellName(h.row, h.col);
+  const count = `${inWords(shots.length)} ${shots.length === 1 ? 'shot' : 'shots'}`;
   s.gameLog.push({
     ts: Date.now(),
     // Both sides by name: with "You fired at E4: hit." and "They fired at
@@ -1351,12 +1494,14 @@ function applyShot(s: Session, by: 'player' | 'ai', row: number, col: number): B
     // No cell for its own shots (the move turn lists them): with the cells
     // in the thread it told the player "your E4 hit is still floating" for
     // its own hit on the player's ships (T567 probe).
-    text:
-      by === 'ai'
-        ? `(game) ${shooter} fired at ${targetName}'s ships: ${what}.`
-        : `(game) ${shooter} fired at ${name} on ${targetName}'s board: ${what}.`,
+    text: salvo(s)
+      ? by === 'ai'
+        ? `(game) ${shooter} fired ${count} at ${targetName}'s ships: ${shots.map(what).join(', ')}.`
+        : `(game) ${shooter} fired ${count} at ${targetName}'s board: ${shots.map((h) => `${name(h)} ${what(h)}`).join(', ')}.`
+      : by === 'ai'
+        ? `(game) ${shooter} fired at ${targetName}'s ships: ${what(shots[0])}.`
+        : `(game) ${shooter} fired at ${name(shots[0])} on ${targetName}'s board: ${what(shots[0])}.`,
   });
-  return rec;
 }
 
 // ── prompts ──────────────────────────────────────────────────────────────────
@@ -1381,6 +1526,34 @@ const FIRE_TOOL = {
     required: ['cell'],
   },
 };
+
+/** The same tool for a turn of more than one shot: one call names them all. */
+const salvoFireTool = (shots: number) => ({
+  name: 'fire',
+  description:
+    `Fire your shots for this turn at their board, all in one call: ${inWords(shots)} different cells, or fewer when the ` +
+    'turn says so. Name each cell as the board labels it: row letter A to J, then column 1 to 10, like "B7". A cell you ' +
+    'already fired at is not allowed.',
+  input_schema: {
+    type: 'object' as const,
+    properties: {
+      cells: {
+        type: 'array',
+        items: { type: 'string' },
+        // One at least: after a cell that did not count only the missing ones are sent.
+        minItems: 1,
+        maxItems: shots,
+        description: 'One cell for each shot, each like "B7" (row A-J, column 1-10).',
+      },
+      talk: {
+        type: 'boolean',
+        description:
+          'Optional. True when you want to say something to them once these shots have landed. Leave it out on most turns.',
+      },
+    },
+    required: ['cells'],
+  },
+});
 
 /**
  * She names every cell of a ship, and its row or column first. With a start
@@ -1423,7 +1596,10 @@ const PLACE_FLEET_TOOL = {
 };
 
 /** One fixed array for every turn kind (tools lead the cache prefix). */
-const BATTLESHIP_TOOLS = [FIRE_TOOL, PLACE_FLEET_TOOL, REMEMBER_TOOL];
+const CLASSIC_TOOLS = [FIRE_TOOL, PLACE_FLEET_TOOL, REMEMBER_TOOL];
+function toolsFor(s: Session): ReadonlyArray<unknown> {
+  return salvo(s) ? [salvoFireTool(s.shotsPerTurn), PLACE_FLEET_TOOL, REMEMBER_TOOL] : CLASSIC_TOOLS;
+}
 
 async function playerNameOf(): Promise<string> {
   const config = await loadConfig();
@@ -1433,13 +1609,21 @@ async function playerNameOf(): Promise<string> {
 function contractBlock(s: Session, shape: TurnShape): string {
   const playerName = s.names.player;
   const me = s.names.me;
+  const many = salvo(s);
+  const shots = inWords(s.shotsPerTurn);
   return [
     '# FLEET BATTLE',
     `You are playing a casual game of Fleet Battle against ${playerName} inside the Sei app.`,
     'The rules: each side has a 10x10 board, rows A to J from the top and columns 1 to 10 from the left, with five ' +
       'hidden ships: carrier (5 cells), battleship (4), cruiser (3), submarine (3) and destroyer (2). First each side ' +
-      'places its own ships. Then you take turns firing one shot at a cell on the other board, one shot per turn even ' +
-      'after a hit; the shot is a hit or a miss, and a ship sinks once all its cells are hit. Sink all five of theirs ' +
+      'places its own ships. ' +
+      (many
+        ? `Then you take turns firing at the other board, ${shots} shots a turn, each at its own cell. All ${shots} are chosen ` +
+          `before the first one lands, and it stays ${shots} however many hit; only the side that starts has ` +
+          `${inWords(battleshipFirstTurnShots(s.shotsPerTurn))} in the first turn of the game. Each shot is a hit or a miss, `
+        : 'Then you take turns firing one shot at a cell on the other board, one shot per turn even ' +
+          'after a hit; the shot is a hit or a miss, ') +
+      'and a ship sinks once all its cells are hit. Sink all five of theirs ' +
       'before they sink yours to win. Ships can sit anywhere, so no part of the board is better than another. ' +
       // T573: Lyra taught "the cells around a sunk ship are empty", Sui "each
       // X is a separate ship", both wrong here.
@@ -1447,17 +1631,27 @@ function contractBlock(s: Session, shape: TurnShape): string {
       'ship, and hits next to each other can be one ship or two. A hit cell stays a plain hit until every cell of ' +
       'that ship is hit; only then does the ship sink and get named.',
     'You make your own choices and you play to win. Before the battle, place your own fleet with place_fleet(). ' +
-      'On your turn, call fire() with one cell you have not fired at. When you hit a ship, its other cells are next ' +
-      'to that hit along a straight line, so follow it up until it sinks. That is how your turn happens; describing it does nothing.',
+      (many
+        ? `On your turn, call fire() once with ${shots} different cells you have not fired at. When you hit a ship, its other ` +
+          'cells are next to that hit along a straight line, so follow it up until it sinks; you can try several of ' +
+          'those cells in one turn. '
+        : 'On your turn, call fire() with one cell you have not fired at. When you hit a ship, its other cells are next ' +
+          'to that hit along a straight line, so follow it up until it sinks. ') +
+      'That is how your turn happens; describing it does nothing.',
     // One sentence, not "work it out": see connect4's contract (T829).
-    'On your turn (a shot, or placing your fleet), plain text is private: nobody else sees it, and one short ' +
+    `On your turn (${many ? 'your shots' : 'a shot'}, or placing your fleet), plain text is private: nobody else sees it, and one short ` +
       'sentence about what matters on the board is plenty. When you want to say something out loud, set talk to true in ' +
-      'fire(): your moment to say it comes right after the shot has landed.',
+      `fire(): your moment to say it comes right after the ${many ? 'shots have' : 'shot has'} landed.`,
     'Table talk: talk like yourself. Groan, gloat, needle them. One short line, the length of a text message. ' +
       'Talk when something happens: their shot hit or sank one of yours, or your shot hit or sank one of theirs. ' +
-      'A quiet shot is the normal case, so leave talk out unless you have something to say. The board shows your ' +
-      'shot by itself, so there is no need to name its cell, and never talk through your analysis. You speak after ' +
-      `your shot has landed: the app shows you what happened and you answer ${shape.answer ? 'with answer()' : 'in text'}. The screen shows how many ` +
+      (many
+        ? 'It is one line for the whole turn, never one for each shot, and a quiet turn is the normal case, so leave talk ' +
+          'out unless you have something to say. The board shows your shots by itself, so there is no need to name their ' +
+          'cells, and never talk through your analysis. You speak after your shots have landed:'
+        : 'A quiet shot is the normal case, so leave talk out unless you have something to say. The board shows your ' +
+          'shot by itself, so there is no need to name its cell, and never talk through your analysis. You speak after ' +
+          'your shot has landed:') +
+      ` the app shows you what happened and you answer ${shape.answer ? 'with answer()' : 'in text'}. The screen shows how many ` +
       'ships each side has left, so there is no need to count them. To their face they are "you", never "they"; say ' +
       '"your ships" for theirs and "my ships" for yours; "my side", "our", "we" or "row A is mine" leave them ' +
       'guessing whose board you mean. Do not open ' +
@@ -1470,16 +1664,16 @@ function contractBlock(s: Session, shape: TurnShape): string {
     `When ${playerName} wants to know where to shoot, the only cells you can tip are the ones next to ` +
       `${playerName}'s open hits; with no open hit there is no cell to tip, only a way to search.`,
     `${TEACHING_LEAD} Start with the rules in a few plain words: both sides hid five ships, 5, 4, 3, 3 and 2 cells ` +
-      'long, in straight lines; you take turns firing one shot at a cell on the other board; a shot is a hit or a ' +
+      `long, in straight lines; you take turns firing ${many ? `${shots} shots at cells` : 'one shot at a cell'} on the other board; a shot is a hit or a ` +
       'miss; a ship sinks when all its cells are hit; whoever sinks the whole other fleet first wins. Then give the ' +
       'tips that work, one at a time, when they fit what just happened on their side: after a hit, fire at the cells ' +
       'right next to it (up, down, left, right); once two hits line up, keep going along that line until the ship ' +
       'sinks; with no hit to follow, spread the shots out, every other cell like a checkerboard, since every ship is ' +
-      'at least two cells long. While they are learning, what you say after your shot can be one of these tips about ' +
-      'their last shot instead of table talk.',
+      `at least two cells long. While they are learning, what you say after your ${many ? 'shots' : 'shot'} can be one of these tips about ` +
+      `their last ${many ? 'shots' : 'shot'} instead of table talk.`,
     `Write only your own lines, never lines for ${playerName}, and no bracketed stage directions. ` +
       `Lines starting with "(game)" come from the app, never from them. The move lines name both sides ` +
-      `("${playerName} fired at F5 on ${me}'s board"), and in them ${me} is you: when ${playerName} sinks ` +
+      `(${many ? `"${playerName} fired ${shots} shots at ${me}'s board"` : `"${playerName} fired at F5 on ${me}'s board"`}), and in them ${me} is you: when ${playerName} sinks ` +
       `${me}'s cruiser, you say "you sank my cruiser". ` +
       'The app tells you whose turn it is.',
     gameNoteRule(playerName, me, shape),
@@ -1718,7 +1912,8 @@ const NOTE_SHOTS = 3;
  * are T829: shot turns gave only the player's hits, and "two misses each" was
  * said four times to a player who had fired once.
  */
-function shotsText(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player' | 'ai', P: string): string {
+function shotsText(s: Pick<Session, 'history'> & Rule, by: 'player' | 'ai', P: string): string {
+  const { history } = s;
   const shots = history.filter((h) => h.by === by);
   const who = by === 'ai' ? 'You' : cap(P);
   const whose = by === 'ai' ? `${P}'s` : 'your';
@@ -1728,10 +1923,13 @@ function shotsText(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player' | 
   // player toward her own hits (T567).
   const say = (h: BATTLESHIPShotRecord): string =>
     `${by === 'player' ? `${battleshipCellName(h.row, h.col)}, ` : ''}${shotText(h, whose)}`;
+  const counts =
+    `${who} fired ${n(shots.length, 'shot', 'shots')} at ${whose} fleet: ${n(hits, 'hit', 'hits')}, ` +
+    `${n(shots.length - hits, 'miss', 'misses')}.`;
+  if (salvo(s)) return `${counts} ${by === 'ai' ? 'Your' : `${cap(P)}'s`} last turn: ${lastTurn(history, by).map(say).join('; ')}.`;
   const [last, ...before] = shots.slice(-NOTE_SHOTS).reverse();
   return (
-    `${who} fired ${n(shots.length, 'shot', 'shots')} at ${whose} fleet: ${n(hits, 'hit', 'hits')}, ` +
-    `${n(shots.length - hits, 'miss', 'misses')}. ${by === 'ai' ? 'Your' : `${cap(P)}'s`} last shot: ${say(last)}.` +
+    `${counts} ${by === 'ai' ? 'Your' : `${cap(P)}'s`} last shot: ${say(last)}.` +
     (before.length ? ` Before that: ${before.map(say).join('; ')}.` : '')
   );
 }
@@ -1750,7 +1948,7 @@ function shotsText(history: ReadonlyArray<BATTLESHIPShotRecord>, by: 'player' | 
  * Counts and who is ahead are stated, never left to her to work out.
  */
 export function tableText(
-  s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history'>,
+  s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history'> & Rule,
   mode: 'move' | 'chat',
 ): string {
   const P = s.names.player;
@@ -1762,7 +1960,7 @@ export function tableText(
     '',
     `YOUR FLEET, the one ${P} shoots at. ${cap(P)} cannot see where your ships are.`,
     `- Your ships: ${afloatText(s.aiGrid)}. ${sunkText(s.aiGrid, cap(P))}.`,
-    `- ${shotsText(s.history, 'player', P)}`,
+    `- ${shotsText(s, 'player', P)}`,
     `- ${cap(P)}'s open hits, on a ship of yours that still floats: ${theirsOpen.join('; ') || 'none'}.`,
   ];
   if (mode === 'chat') {
@@ -1777,7 +1975,7 @@ export function tableText(
     '',
     `${P.toUpperCase()}'S FLEET, the one you shoot at. You cannot see where the ships are.`,
     `- ${cap(P)}'s ships: ${afloatText(s.playerGrid)}. ${sunkText(s.playerGrid, 'You')}.`,
-    `- ${shotsText(s.history, 'ai', P)}`,
+    `- ${shotsText(s, 'ai', P)}`,
     // Her open hits are X marks on the player's own board, and players ask
     // about them ("are the x's on e8 to h8 one ship?", T573).
     `- Your open hits, on a ship of ${P}'s that still floats: ${mineOpen.join('; ') || 'none'}.` +
@@ -1803,7 +2001,7 @@ export function tableText(
  * `text` is what the player and she said: every cell named in it is looked up
  * on both boards, since most mix-ups are about a cell both of them fired at.
  */
-export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history' | 'turn' | 'status'>, text: string): string {
+export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 'history' | 'turn' | 'status'> & Rule, text: string): string {
   const P = s.names.player;
   const M = s.names.me;
   const sunk = (g: BATTLESHIPGrid): number => g.ships.filter((x) => x.sunk).length;
@@ -1813,7 +2011,7 @@ export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 
     const shots = s.history.filter((h) => h.by === by);
     const hits = shots.filter((h) => h.hit).length;
     const cells = (st: string): string => cellsWhere(g, (c) => c === st).join(', ') || 'none';
-    const last = shots.slice(-NOTE_SHOTS).reverse()
+    const last = shots.slice(-Math.max(NOTE_SHOTS, s.shotsPerTurn ?? 1)).reverse()
       .map((h) => `${battleshipCellName(h.row, h.col)} (${h.sunkShip ? `sank the ${h.sunkShip}` : h.hit ? 'a hit' : 'a miss'})`);
     return [
       `${owner.toUpperCase()}'S BOARD. ${cap(owner)}'s ships are here and only ${shooter} shoots here, so every hit here is ${shooter}'s hit on ${owner}'s ship.`,
@@ -1835,7 +2033,7 @@ export function checkTable(s: Pick<Session, 'names' | 'playerGrid' | 'aiGrid' | 
   const named = [...new Set([...text.matchAll(/(?<![A-Za-z0-9])([A-Ja-j])(10|[1-9])(?![A-Za-z0-9])/g)].map((m) => `${m[1].toUpperCase()}${m[2]}`))].slice(0, 8);
   return [
     `- ${cap(P)} sank ${n(byP, 'ship', 'ships')} of ${M}'s, and ${M} sank ${n(byM, 'ship', 'ships')} of ${P}'s: ${byP === byM ? 'it is even' : `${byP > byM ? P : M} is ahead`}.`,
-    ...(s.status === 'active' ? [`- The next shot is ${s.turn === 'ai' ? M : P}'s.`] : []),
+    ...(s.status === 'active' ? [`- The next ${turnWord(s)} is ${s.turn === 'ai' ? M : P}'s.`] : []),
     '',
     ...board(M, P, 'player', s.aiGrid),
     '',
@@ -1858,17 +2056,17 @@ export function checkRules(M: string, P: string): string {
   );
 }
 
-/** The last shot of each side by name, for a line said right after hers. */
+/** The last turn of each side by name, for a line said right after hers. */
 export function lastShotsText(s: Pick<Session, 'names' | 'history'>): string {
-  const last = (by: 'player' | 'ai'): BATTLESHIPShotRecord | undefined => [...s.history].reverse().find((h) => h.by === by);
-  const what = (h: BATTLESHIPShotRecord, who: string, whose: string): string =>
-    `${who} fired at ${battleshipCellName(h.row, h.col)} on ${whose}'s board and ` +
-    (h.sunkShip ? `sank ${whose}'s ${h.sunkShip}.` : h.hit ? `hit a ship of ${whose}'s.` : 'missed.');
-  const theirs = last('player');
-  const hers = last('ai');
-  return [theirs ? what(theirs, cap(s.names.player), s.names.me) : '', hers ? what(hers, theirs ? `Then ${s.names.me}` : s.names.me, s.names.player) : '']
-    .filter(Boolean)
-    .join(' ');
+  const what = (turn: ReadonlyArray<BATTLESHIPShotRecord>, who: string, whose: string, then = ''): string[] =>
+    turn.map(
+      (h, i) =>
+        `${i === 0 ? then : ''}${who} fired at ${battleshipCellName(h.row, h.col)} on ${whose}'s board and ` +
+        (h.sunkShip ? `sank ${whose}'s ${h.sunkShip}.` : h.hit ? `hit a ship of ${whose}'s.` : 'missed.'),
+    );
+  const { player, me } = s.names;
+  const theirs = lastTurn(s.history, 'player');
+  return [...what(theirs, cap(player), me), ...what(lastTurn(s.history, 'ai'), me, player, theirs.length ? 'Then ' : '')].join(' ');
 }
 
 interface Region {
@@ -1938,8 +2136,14 @@ export function placementLean(rand: () => number = Math.random): string {
  * The first shot of a game: a per-game random region of their board (E5 was
  * the first shot in 30 of 30 eval games). The cell is still its own pick.
  */
-export function openingLean(rand: () => number = Math.random): string {
+export function openingLean(rand: () => number = Math.random, shotsPerTurn = 1): string {
   const reg = OPENING_REGIONS[pickIndex(OPENING_REGIONS.length, rand)];
+  if (shotsPerTurn > 1) {
+    return (
+      `These are your first shots of the game. Pick one of the cells somewhere in ${reg.label} of their board, and the ` +
+      'others wherever you like.'
+    );
+  }
   return `This is your first shot of the game. Pick a cell somewhere in ${reg.label} of their board.`;
 }
 
@@ -1987,22 +2191,33 @@ function turnBlock(
     lines.push(s.placeLean);
     if (retryNote) lines.push(retryNote);
   } else if (kind === 'move') {
-    lines.push(`It is YOUR shot, ${s.names.me}.`);
+    const want = shotsThisTurn(s);
+    lines.push(
+      salvo(s)
+        ? `It is YOUR turn, ${s.names.me}, and you have ${inWords(want)} ${want === 1 ? 'shot' : 'shots'}.`
+        : `It is YOUR shot, ${s.names.me}.`,
+    );
     if (s.aiShots === 0) lines.push(s.openingLean);
-    if (retryNote) lines.push(retryNote);
+    // Some of her shots stand from the try before: only the rest is asked for,
+    // which says all the retry note would.
+    if (s.fireKept.length) lines.push(`Your turn is not whole yet. ${shotsRestText(s.fireKept, want)}`);
+    else if (retryNote) lines.push(retryNote);
     if (s.recentLines.length) {
       lines.push(`Your recent lines: ${s.recentLines.map((l) => `"${l}"`).join(' / ')}. Do not say these again or anything close to them.`);
     }
     if (s.talkedLastMove) {
       // Firm (T568): with "unless their shot really calls for one" it
       // talked on 3 of 4 shots and most wrong claims were in those lines.
-      lines.push('You talked with your last shot, so leave talk out this time.');
+      lines.push(`You talked with your last ${turnWord(s)}, so leave talk out this time.`);
     }
-    lines.push('If it helps, note in one short sentence what matters most on the board, then call fire() with one cell you have not fired at. Set talk to true only when you want to say something after it lands.');
+    lines.push(
+      `If it helps, note in one short sentence what matters most on the board, then call fire() with ${cellsToName(want - s.fireKept.length)}. ` +
+        `Set talk to true only when you want to say something after ${salvo(s) ? 'they land' : 'it lands'}.`,
+    );
   } else if (kind === 'chat-reply') {
     if (s.status === 'active') {
       table = `${tableText(s, 'chat')}\n`;
-      lines.push(s.turn === 'ai' ? 'The next shot is yours.' : `The next shot is ${s.names.player}'s.`);
+      lines.push(s.turn === 'ai' ? `The next ${turnWord(s)} is yours.` : `The next ${turnWord(s)} is ${s.names.player}'s.`);
     }
     if (s.aiTurnFailed) {
       lines.push(
@@ -2079,10 +2294,13 @@ export function __setBattleshipTestHooks(h: {
   sleep?: (ms: number) => Promise<void>;
   /** The per-game nudges' randomness (placementLean, openingLean). */
   random?: () => number;
+  /** Shots per turn for games started from now on (default BATTLESHIP_SHOTS_PER_TURN). */
+  shotsPerTurn?: number;
 }): void {
   providerOverride = h.provider;
   sleepOverride = h.sleep;
   randomOverride = h.random;
+  shotsPerTurnOverride = h.shotsPerTurn;
 }
 
 /** Test-only: drop every session without analytics. */

@@ -2006,10 +2006,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.BATTLESHIP.move, async (_event, argsRaw: unknown) => {
     const args = z
-      .object({ characterId: IdSchema, row: z.number().int().min(0).max(9), col: z.number().int().min(0).max(9) })
+      .object({
+        characterId: IdSchema,
+        cells: z.array(z.object({ row: z.number().int().min(0).max(9), col: z.number().int().min(0).max(9) })).min(1).max(10),
+      })
       .parse(argsRaw);
     const { playerMove } = await import('./battleship/battleshipService');
-    return await playerMove(args.characterId, args.row, args.col);
+    return await playerMove(args.characterId, args.cells);
   });
   ipcMain.handle(IpcChannel.BATTLESHIP.resign, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
