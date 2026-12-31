@@ -3,8 +3,9 @@
 // app.asar (electron-builder.yml asarUnpack), so loading the package opened
 // about 40 separate files during the launch, each its own open, read and, on
 // Windows, antivirus check. The bundle lives in app.asar, which is open
-// already. Same code: esbuild follows the package's own `require` entry, and
-// names are kept (whitespace and syntax are shortened, identifiers are not).
+// already. Same code as the package's own `require` entry, except that esbuild
+// takes tslib's ES module build (same helpers). Names are kept (whitespace and
+// syntax are shortened, identifiers are not).
 //
 // src/main/auth/supabaseSdk.ts loads it, and falls back to the package.
 import { build } from 'esbuild';

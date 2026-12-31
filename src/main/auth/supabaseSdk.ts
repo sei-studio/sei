@@ -34,8 +34,12 @@ const BUNDLE_URL = import.meta.env.SEI_SUPABASE_BUNDLE as string | undefined;
 export function loadSupabaseSdk(bundleUrl: string | undefined = BUNDLE_URL): typeof SupabaseJs {
   if (bundleUrl) {
     try {
-      return bundleRequire()(fileURLToPath(bundleUrl)) as typeof SupabaseJs;
+      const one = bundleRequire()(fileURLToPath(bundleUrl)) as typeof SupabaseJs;
+      // An empty file loads fine, as {}: nobody could sign in on it.
+      if (typeof one.createClient !== 'function') throw new Error('it has no createClient');
+      return one;
     } catch (err) {
+      markStartup('supabase_package_fallback');
       console.warn(`[sei] supabase-js bundle not loaded, using the package: ${(err as Error).message}`);
     }
   }

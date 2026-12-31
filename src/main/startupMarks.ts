@@ -88,7 +88,11 @@ export type StartupPhase =
   | 'scope_module_loaded'
   /** 261231: the first read of session.bin came back (or there is no such file). */
   | 'session_file_read'
-  /** 261231: safeStorage decrypted it. Absent when there is no file or it cannot be decrypted. */
+  /**
+   * 261231: safeStorage decrypted it. Absent from the launch's first view when
+   * there is no file or it cannot be decrypted; a sign-in later in the same
+   * run stamps it then.
+   */
   | 'session_decrypted'
   /** The data scope is known (stored session read). */
   | 'scope'
@@ -98,6 +102,12 @@ export type StartupPhase =
    * synchronous load, up to supabase_client the client's own creation.
    */
   | 'supabase_load_start'
+  /**
+   * 261231: the one-file supabase-js a build ships did not load and the
+   * installed package is loaded instead (auth/supabaseSdk.ts). Absent on a
+   * healthy launch.
+   */
+  | 'supabase_package_fallback'
   /** 261231: the supabase-js package is loaded. */
   | 'supabase_loaded'
   /** 261231: main's Supabase client exists. */

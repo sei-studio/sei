@@ -1071,8 +1071,11 @@ on the main thread); `scope_module_loaded` = the step's own small chunk;
 by the first Supabase client wherever that is made (today inside this step),
 to `supabase_client` = creating it; `session_file_read` = the first read of
 session.bin came back (the file, plus the wait for main's thread to be free
-again); `session_decrypted` = safeStorage opened it (absent when signed out or
-the file cannot be decrypted). Times only, nothing of the session. A package is a tree of
+again); `session_decrypted` = safeStorage opened it (absent when the launch was
+signed out or the file cannot be decrypted; a sign-in later in the same run
+stamps it then, so filter `first_of_process`). `supabase_package_fallback_ms`
+is present only when the one-file supabase-js did not load and the installed
+package was used: any launch with it is a packaging fault to look into. Times only, nothing of the session. A package is a tree of
 unpacked files next to app.asar, so on Windows a slow load span usually means
 file opens (disk, antivirus); since the same date a build ships supabase-js as
 one file inside app.asar (`scripts/lib/supabaseBundle.mjs`).

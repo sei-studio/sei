@@ -7,6 +7,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'n
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { resetStartupMarksForTest, startupMark, startupMarkProps } from '../startupMarks';
 import { loadSupabaseSdk, supabaseSdk } from './supabaseSdk';
 
 const origCwd = process.cwd();
@@ -29,20 +30,31 @@ describe('supabaseSdk', () => {
 
   it('loads the one-file copy a build ships, and the package when that file is missing or broken (261231)', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const dir = mkdtempSync(path.join(tmpdir(), 'sei-sdk-'));
     try {
       const good = path.join(dir, 'good.cjs');
       const broken = path.join(dir, 'broken.cjs');
-      writeFileSync(good, "module.exports = { createClient: 'one file' };");
+      const empty = path.join(dir, 'empty.cjs');
+      writeFileSync(good, 'module.exports = { createClient() {}, oneFile: true };');
       writeFileSync(broken, 'module.exports = {');
-      expect(loadSupabaseSdk(pathToFileURL(good).href)).toEqual({ createClient: 'one file' });
+      writeFileSync(empty, '');
+      resetStartupMarksForTest();
+      expect(loadSupabaseSdk(pathToFileURL(good).href)).toHaveProperty('oneFile', true);
       expect(warn).not.toHaveBeenCalled();
-      for (const f of [broken, path.join(dir, 'missing.cjs')]) {
-        expect(typeof loadSupabaseSdk(pathToFileURL(f).href).createClient).toBe('function');
+      expect(startupMark('supabase_package_fallback')).toBeUndefined();
+      const pkg = loadSupabaseSdk('');
+      for (const f of [broken, empty, path.join(dir, 'missing.cjs')]) {
+        resetStartupMarksForTest();
+        expect(loadSupabaseSdk(pathToFileURL(f).href), f).toBe(pkg);
+        // The only trace a user's machine leaves: it travels with app_first_view.
+        expect(startupMarkProps(), f).toHaveProperty('supabase_package_fallback_ms');
       }
-      expect(warn).toHaveBeenCalledTimes(2);
+      expect(warn).toHaveBeenCalledTimes(3);
     } finally {
+      resetStartupMarksForTest();
       warn.mockRestore();
+      log.mockRestore();
       rmSync(dir, { recursive: true, force: true });
     }
   });
