@@ -11,7 +11,10 @@ import {
   decideSync,
   LOGIN_ARG,
   loginItemSettingsFor,
+  openAtLoginMovedIn,
+  openAtLoginMovedOut,
   openAtLoginOwnsLoginItem,
+  openAtLoginSetBy,
   openAtLoginState,
   osStateFrom,
   parseOpenAtLoginFile,
@@ -152,7 +155,7 @@ describe('setOpenAtLogin', () => {
     expect(openAtLoginState(d)).toEqual({ supported: true, enabled: false, needsApproval: false, decided: false });
     expect(setOpenAtLogin(true, 'setup', d)).toEqual({ supported: true, enabled: true, needsApproval: false, decided: true });
     expect(mac.status).toBe('enabled');
-    expect(saved()).toEqual({ open_at_login: true, registered: true, decided: true });
+    expect(saved()).toEqual({ open_at_login: true, registered: true, set_by: 'setup', decided: true });
     expect(events).toEqual([[OPEN_AT_LOGIN_CHANGED_EVENT, { enabled: true, surface: 'setup', ok: true, platform: 'darwin' }]]);
     events.length = 0;
     expect(setOpenAtLogin(false, 'settings', d).enabled).toBe(false);
@@ -216,7 +219,7 @@ describe('setOpenAtLogin', () => {
     const d = depsFor(win);
     expect(setOpenAtLogin(true, 'settings', d).enabled).toBe(true);
     expect(win.run.get(WIN_RUN_NAME)).toEqual({ path: NSIS_EXE, args: [LOGIN_ARG], enabled: true });
-    expect(saved()).toEqual({ open_at_login: true, registered: true, registered_path: NSIS_EXE, decided: true });
+    expect(saved()).toEqual({ open_at_login: true, registered: true, registered_path: NSIS_EXE, set_by: 'settings', decided: true });
     setOpenAtLogin(false, 'settings', d);
     expect(win.run.size).toBe(0);
   });
@@ -424,6 +427,156 @@ describe('syncOpenAtLoginAtLaunch', () => {
     ).toBe('nothing');
     expect(reads).toBe(0);
     expect(existsSync(file)).toBe(false);
+  });
+});
+
+/* ------------------------- the last one moved out -------------------------- */
+
+describe('T884: the last companion moved out', () => {
+  /** Both systems, with what "there" means on each. */
+  const systems = [
+    ['macOS', () => new FakeMac(), (f: FakeMac | FakeWin) => (f as FakeMac).status === 'enabled'],
+    ['Windows', () => new FakeWin(), (f: FakeMac | FakeWin) => (f as FakeWin).run.has(WIN_RUN_NAME)],
+  ] as const;
+  const changes = () => events.filter(([e]) => e === OPEN_AT_LOGIN_CHANGED_EVENT).map(([, p]) => [p.surface, p.enabled, p.ok]);
+
+  describe.each(systems)('%s', (_name, make, there) => {
+    it('on from the setup step: goes off with her, and on again with the next move-in', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(true, 'setup', d);
+      expect(openAtLoginMovedOut(d)).toBe(true);
+      expect(there(fake)).toBe(false);
+      expect(openAtLoginState(d)).toMatchObject({ enabled: false, decided: true });
+      // Nothing comes back by itself, and a second move-out has nothing to do.
+      syncOpenAtLoginAtLaunch(d);
+      expect(there(fake)).toBe(false);
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(openAtLoginMovedIn(d)).toBe(true);
+      expect(there(fake)).toBe(true);
+      expect(openAtLoginState(d).enabled).toBe(true);
+      expect(openAtLoginMovedIn(d)).toBe(false);
+      expect(openAtLoginMovedOut(d)).toBe(true);
+      expect(changes()).toEqual([['setup', true, true], ['moved_out', false, true], ['moved_in', true, true], ['moved_out', false, true]]);
+    });
+
+    it('on by hand in Settings: stays on, also when WorldLink had it on before', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(true, 'settings', d);
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(there(fake)).toBe(true);
+      setOpenAtLogin(false, 'settings', d);
+      setOpenAtLogin(true, 'setup', d);
+      openAtLoginMovedOut(d);
+      setOpenAtLogin(true, 'settings', d);
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(there(fake)).toBe(true);
+    });
+
+    it('off by hand, or "Not now": a move-in never switches it on', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(false, 'setup', d);
+      expect(openAtLoginMovedIn(d)).toBe(false);
+      setOpenAtLogin(true, 'setup', d);
+      setOpenAtLogin(false, 'settings', d);
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(openAtLoginMovedIn(d)).toBe(false);
+      // Off by hand while it was off because she had left.
+      setOpenAtLogin(true, 'setup', d);
+      openAtLoginMovedOut(d);
+      setOpenAtLogin(false, 'settings', d);
+      expect(openAtLoginMovedIn(d)).toBe(false);
+      expect(there(fake)).toBe(false);
+    });
+
+    it('switched on before Sei kept who did it: left alone', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(true, 'setup', d);
+      const { set_by: _, ...old } = saved();
+      writeFileSync(file, JSON.stringify(old));
+      expect(openAtLoginSetBy(d)).toBe('unknown');
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(there(fake)).toBe(true);
+      expect(saved()).toEqual(old);
+    });
+
+    it('the launch syncs keep who switched it on', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(true, 'setup', d);
+      if (fake instanceof FakeWin) fake.run.clear(); // an uninstaller of an old copy took it
+      else writeFileSync(file, JSON.stringify({ ...saved(), approval_pending: true }));
+      syncOpenAtLoginAtLaunch(d);
+      expect(there(fake)).toBe(true);
+      expect(openAtLoginSetBy(d)).toBe('setup');
+    });
+
+    it('the OS did not let go: the next launch removes it, and a move-in still brings it back', () => {
+      const fake = make();
+      let stuck = true;
+      const d = depsFor(fake, { setLoginItemSettings: (x) => { if (x.openAtLogin || !stuck) fake.set(x); } });
+      setOpenAtLogin(true, 'setup', d);
+      expect(openAtLoginMovedOut(d)).toBe(true);
+      expect(openAtLoginState(d).enabled).toBe(false);
+      expect(changes().at(-1)).toEqual(['moved_out', false, false]);
+      stuck = false;
+      expect(syncOpenAtLoginAtLaunch(d)).toBe('unregister');
+      expect(there(fake)).toBe(false);
+      expect(openAtLoginMovedIn(d)).toBe(true);
+      expect(there(fake)).toBe(true);
+    });
+
+    it('a move-in that could not switch it on tries again at the next one', () => {
+      const fake = make();
+      let broken = false;
+      const d = depsFor(fake, { setLoginItemSettings: (x) => { if (broken) throw new Error('no'); fake.set(x); } });
+      setOpenAtLogin(true, 'setup', d);
+      openAtLoginMovedOut(d);
+      broken = true;
+      openAtLoginMovedIn(d);
+      expect(openAtLoginState(d).enabled).toBe(false);
+      broken = false;
+      openAtLoginMovedOut(d);
+      openAtLoginMovedIn(d);
+      expect(there(fake)).toBe(true);
+    });
+
+    it('turned off in the OS before she left: that is the player\'s word, and a move-in leaves it', () => {
+      const fake = make();
+      const d = depsFor(fake);
+      setOpenAtLogin(true, 'setup', d);
+      if (fake instanceof FakeMac) fake.status = 'requires-approval';
+      else fake.disable();
+      expect(openAtLoginMovedOut(d)).toBe(false);
+      expect(openAtLoginState(d).enabled).toBe(false);
+      expect(openAtLoginMovedIn(d)).toBe(false);
+      expect(changes().at(-1)).toEqual(['os', false, true]);
+      if (fake instanceof FakeWin) expect(fake.run.get(WIN_RUN_NAME)?.enabled).toBe(false);
+    });
+  });
+
+  it('macOS: still waiting for approval goes off too, and waits again after a move-in', () => {
+    const mac = new FakeMac();
+    mac.needsApproval = true;
+    const d = depsFor(mac);
+    setOpenAtLogin(true, 'setup', d);
+    expect(openAtLoginMovedOut(d)).toBe(true);
+    expect(mac.status).toBe('not-registered');
+    openAtLoginMovedIn(d);
+    expect(openAtLoginState(d)).toMatchObject({ enabled: true, needsApproval: true });
+  });
+
+  it('macOS: a login item the player added by hand after that is not removed', () => {
+    const mac = new FakeMac();
+    const d = depsFor(mac);
+    setOpenAtLogin(true, 'setup', d);
+    openAtLoginMovedOut(d);
+    mac.status = 'enabled';
+    expect(syncOpenAtLoginAtLaunch(d)).toBe('nothing');
+    expect(mac.status).toBe('enabled');
   });
 });
 

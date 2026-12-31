@@ -129,9 +129,10 @@ export class LoginLaunch {
    * The startup restore is done (bootstrap finished, the room's queue idle).
    * `empty` = why there is no room, null while her host session is up
    * (starting, running or restarting). `retried` (261230, T868): the restore
-   * threw once and was run again.
+   * threw once and was run again. `setBy` (261231, T884): who switched
+   * starting with the computer on.
    */
-  startupSettled(empty: EmptyStart | null, retried = false): void {
+  startupSettled(empty: EmptyStart | null, retried = false, setBy: string | null = null): void {
     if (!this.login || this.settled) return;
     this.settled = true;
     try {
@@ -141,6 +142,7 @@ export class LoginLaunch {
         ...(empty ? { reason: empty.reason } : {}),
         ...(empty?.failure ? { failure_class: empty.failure } : {}),
         ...(retried ? { retried: true } : {}),
+        ...(setBy ? { set_by: setBy } : {}),
       });
     } catch {
       /* ignore */
