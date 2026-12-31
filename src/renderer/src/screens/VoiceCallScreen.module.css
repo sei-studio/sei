@@ -553,6 +553,19 @@
   opacity: 1;
 }
 
+/* The strip ends where the page ends: a tip below a button, or past the last
+ * one, would give the page a scrollbar for as long as the pointer rests. */
+:root[data-home-view='island'] .artChrome [data-tip]::after {
+  top: auto;
+  bottom: calc(100% + 6px);
+}
+
+:root[data-home-view='island'] .artChrome [data-tip]:last-child::after {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 :root[data-home-view='island'] .artChromeText {
   min-width: 0;
   padding: 0;
