@@ -1499,7 +1499,15 @@ export const NUDGES = {
   // 261101 (pass 34): keep this wording. In ACK_LINE's words ("it needs no
   // answer: skip say() this turn") she greeted again on 6 of 15 crossed
   // hellos in the paired compare, against 0 of 14 with this one.
-  greetCrossed: `Your hello reached them just after they typed this (it comes right after their line in the conversation above), so it already answers their hello. If this line is only a hello, do not call say() this turn; that is the one exception to answering every line. If it says or asks something more, answer that part, and act on it if it is a request, without greeting them or introducing yourself again. Your text output is a private scratchpad they never see.`,
+  // T857: `order` is where her hello sits next to their line up there. The
+  // sentence about it is left out when hers showed a moment before theirs.
+  greetCrossed: (order) => `Your hello reached them just ${order === 'after' ? 'as' : 'after'} they typed this${order === 'after' ? '' : ' (it comes right after their line in the conversation above)'}, so it already answers their hello. If this line is only a hello, do not call say() this turn; that is the one exception to answering every line. If it says or asks something more, answer that part, and act on it if it is a request, without greeting them or introducing yourself again. Your text output is a private scratchpad they never see.`,
+
+  // T857 (261230): their first line after her hello had reached them. It used
+  // to take greetCrossed, which asks for silence, so a "hey" typed back at her
+  // got nothing. In place of ACK_LINE: this one has no let-off, and it carries
+  // what kept a second hello out.
+  greetAnswered: 'They saw your hello and wrote this back, so answer it with say(), even if it is only a hello: a word or two is enough. You have greeted them already, so go on from there without greeting them or introducing yourself again. Text outside say() never reaches them.',
 
   // 260708: group-voice variant of playerInterruptHint. On a group call the
   // line may belong to a teammate, so the mandatory-reply sentence is wrong
