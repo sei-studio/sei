@@ -1635,6 +1635,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           characterId: args.characterId,
           text: routedText,
           replyTo: args.replyTo,
+          typed: args.typed,
           voiceCall: inCall,
           order: args.order,
         });

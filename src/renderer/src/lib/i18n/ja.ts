@@ -2488,7 +2488,8 @@ export const JA: Record<string, string> = {
   "Contact support": "サポートに連絡",
   // ── suggest-a-game hint (261109) ──
   "{game} already works in Sei": "{game}はすでにSeiで遊べます",
-  "Backseat works with any game on your screen": "Backseatは画面に映っているどんなゲームでも使えます",
+  "Your companion can watch you play {game}": "コンパニオンが{game}のプレイを見てくれます",
+  "Your companion can watch you play it": "コンパニオンがそのゲームのプレイを見てくれます",
   "Share your screen": "画面を共有する",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "コンパニオンのプロフィール",
