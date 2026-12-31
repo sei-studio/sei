@@ -121,7 +121,7 @@ export function notifyTurnOver(characterId: string): void {
   }
 }
 
-export function notifyPlayerText(characterId: string, text: string, typed: boolean): void {
+export function notifyPlayerText(characterId: string, text: string, typed = false): void {
   try {
     hooks?.onPlayerText(characterId, text, typed);
   } catch {

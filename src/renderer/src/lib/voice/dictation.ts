@@ -950,7 +950,7 @@ export async function createDictation(opts: {
   let micFellBack = false;
   const cut = opts.signal;
   const isCut = (): boolean => cut?.aborted === true;
-  const cutError = (): Error => tagCallSetupStage(new DOMException('the call is over', 'AbortError'), 'stt_boot');
+  const cutError = (): unknown => tagCallSetupStage(new DOMException('the call is over', 'AbortError'), 'stt_boot');
   try {
     // Constraints live in micPrefs.micAudioConstraints (261127), shared with
     // the Settings level meter:

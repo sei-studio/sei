@@ -175,7 +175,7 @@ export const useDrawStore = create<DrawStoreState>((set, get) => {
     },
     sendChat: (characterId, text) => {
       void drawApi().drawChat?.(characterId, text)?.catch(() => {});
-      if (isVoiceCallActive(characterId)) callMicNote.typed();
+      if (isVoiceCallActive(characterId)) callMicNote.typed(true);
     },
 
     saveGallery: async (characterId, pngDataUrl) => {
