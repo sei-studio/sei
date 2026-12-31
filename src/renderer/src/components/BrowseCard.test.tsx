@@ -2,11 +2,12 @@
  * 261111 World egress: the card loads the small thumbnail (not the full
  * portrait), and a card without a thumbnail loads the full portrait.
  */
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { BrowseEntry } from '@shared/ipc';
 
+vi.mock('../lib/ipcClient', () => ({ sei: {} }));
 import { BrowseCard } from './BrowseCard';
 
 function entry(over: Partial<BrowseEntry> = {}): BrowseEntry {
