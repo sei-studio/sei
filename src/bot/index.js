@@ -153,9 +153,9 @@ export async function start(config, hooks = {}) {
     // 261014: + `nextStepLine`, that plan written to the player (Home card).
     // 261020: + `nextStepGame`, the game the plan is for ('none' = no game).
     onQuitRequested: (info) => { try { gracefulShutdown('quit', { nextStepHook: info?.nextStepHook === true, nextStepLine: info?.nextStepLine, nextStepGame: info?.nextStepGame }) } catch {} },
-    // The player answered her goodbye and she stayed (brain/leaving.js).
-    // Counted by main for bot_session_ended.goodbyes_held.
-    onGoodbyeHeld: () => emitLifecycle({ type: 'goodbye-held' }),
+    // The player answered her goodbye (brain/leaving.js). With `stayed` she
+    // decided to stay: counted by main for bot_session_ended.goodbyes_held.
+    onGoodbyeHeld: (info) => emitLifecycle({ type: 'goodbye-held', stayed: info?.stayed === true }),
     // She said goodbye and leaves in a few seconds: quitting Sei before then
     // is still her goodbye (main closes the session before this process ends).
     onGoodbyeStarted: (info) => emitLifecycle({ type: 'goodbye-started', nextStepHook: info?.nextStepHook === true }),

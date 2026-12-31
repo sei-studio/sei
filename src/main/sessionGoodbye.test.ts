@@ -20,9 +20,9 @@ beforeEach(() => _resetGoodbyeNotes());
 describe('sessionGoodbye', () => {
   it('counts goodbyes the player talked her out of, per session', () => {
     expect(consumeGoodbyesHeld('sui')).toBe(0);
-    noteGoodbyeHeld('sui');
-    noteGoodbyeHeld('sui');
-    noteGoodbyeHeld('marv');
+    noteGoodbyeHeld('sui', true);
+    noteGoodbyeHeld('sui', true);
+    noteGoodbyeHeld('marv', true);
     expect(consumeGoodbyesHeld('sui')).toBe(2);
     expect(consumeGoodbyesHeld('sui')).toBe(0);
     expect(consumeGoodbyesHeld('marv')).toBe(1);
@@ -101,7 +101,7 @@ describe('quitting Sei between her goodbye and her leaving', () => {
   it('is an ordinary quit when she stayed, had left already, or never said goodbye', () => {
     expect(takeGoodbyeAtQuit('sui')).toBeNull();
     noteGoodbyeStarted('sui', false);
-    noteGoodbyeHeld('sui');
+    noteGoodbyeHeld('sui', true);
     expect(takeGoodbyeAtQuit('sui')).toBeNull();
     noteGoodbyeStarted('sui', false);
     noteCompanionGoodbye('sui', 'game', false);

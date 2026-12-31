@@ -300,6 +300,7 @@ export function startChat(bot, config, orchestrator = null) {
         // Left out when nobody online goes by the player's name.
         const owner = resolveOwner(bot, config.player_username ?? null, roster)
         if (owner) payload.fromOwner = owner.username === username
+        payload.speaker = username
       }
       if (bot._seiDebouncer) {
         bot._seiDebouncer.debounce(`chat:${displayName}`, payload, (p) => bot.emit('sei:chat_received', p))

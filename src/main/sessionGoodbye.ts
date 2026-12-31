@@ -138,9 +138,10 @@ export function consumeGoodbye(characterId: string, surface: GoodbyeSurface, now
  */
 const held = new Map<string, number>();
 
-export function noteGoodbyeHeld(characterId: string): void {
+/** The player answered her goodbye, so it is not one for now. `stayed`: she decided to stay. */
+export function noteGoodbyeHeld(characterId: string, stayed: boolean): void {
   started.delete(characterId);
-  held.set(characterId, (held.get(characterId) ?? 0) + 1);
+  if (stayed) held.set(characterId, (held.get(characterId) ?? 0) + 1);
 }
 
 /** Read and forget the count for a session that just ended. */

@@ -1685,9 +1685,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         noteGoodbyeStarted(characterId, (data as { nextStepHook?: boolean }).nextStepHook === true);
         return;
       }
-      // The player answered it and she stayed.
+      // The player answered it, and with `stayed` she decided to stay.
       if ((data as { type?: string }).type === 'goodbye-held') {
-        noteGoodbyeHeld(characterId);
+        noteGoodbyeHeld(characterId, (data as { stayed?: boolean }).stayed === true);
         return;
       }
       // Party redesign §2/§5: current world action. `name` set = a world-acting

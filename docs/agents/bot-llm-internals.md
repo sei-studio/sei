@@ -24,16 +24,28 @@ coordinates — it calls registered tools only.
 sent at once; she is gone once it is sent and the player has had
 `LEAVE_GRACE_MS` (20 s) to answer. Silence lets her go, so she never stands
 around in a world that is closing (the reason the tool exists). The goodbye
-stops the action she is running (`stopForGoodbye`). What keeps her: a line from
-the player that is hers to answer (not one that names only another companion,
-in chat or on a call, and not another person's when the adapter's `fromOwner`
-says so), also one that arrived just before the goodbye went out, and a call
-the player opens in that time. `last_action_result` then says that she said
-goodbye, is still here, and what was stopped. The turn that answers the line
-carries `NUDGES.goodbyeHeld`; another `quit_game` in that same response leaves
-without a second wait, a later one gets its own. If no turn can answer the line
-(its calls failed for good), the goodbye stands and a new wait starts. While she
-is leaving nothing of her own starts: idle, teammate and game-event turns are
+stops the action she is running (`stopForGoodbye`). What makes it wait: a line
+from the player that is hers to answer (not one that names only another
+companion, in chat or on a call, and not another person's when the adapter's
+`fromOwner` says so), also one that arrived just before the goodbye went out, and
+a call the player opens in that time. Whoever she said goodbye to counts as her
+player for this, also when `fromOwner` names someone else. `last_action_result`
+then says that she said goodbye, is still here, and what was stopped, and the
+turn on the line carries `NUDGES.goodbyeHeld`. That turn decides: `quit_game`
+leaves right away with no second goodbye (`farewell` is not sent), starting an
+action or a goal is staying. If it does neither, or its calls failed for good,
+the goodbye stands with a new wait, and one small call (`goodbyeQuestion`, tools
+`leave_game` / `stay_in_game`, the last lines as its only input) decides while the
+wait runs; no tool or a failed call means she leaves. What she said does not
+count, since "ok, staying" and "sleep well" look the same to the code. One such
+call per line, and after `MAX_FULL_WAITS` full waits the next ones are short. A
+call holds her only while it is open until the player has said something on it.
+While she is leaving, another person's line and an older line that is asked again
+get no turn. A call line of the player's that names only another companion gets
+one that says she is leaving (`NUDGES.goodbyeRunning`) and needs no reply: silence
+or `quit_game` changes nothing, starting something keeps her, and if she spoke the
+same small call decides. She is not taken out while a turn or that call is open.
+While she is leaving nothing of her own starts: idle, teammate and game-event turns are
 skipped, a hit or a death still gets its turn. When the brain stops first (world
 closed, connection lost, Stop, Sei quits) the goodbye goes through at once, and
 the `next_time` plan is saved then, not at the call. The interrupt button on a

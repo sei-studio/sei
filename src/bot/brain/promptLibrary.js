@@ -1292,7 +1292,12 @@ export const NUDGES = {
   },
   // They answered her goodbye before she was gone (leaving.js). Rides only the
   // turn that answers that line.
-  goodbyeHeld: 'You said goodbye a moment ago and called quit_game, and this line came before you were gone, so you are still in the game. If it belongs to the goodbye, like a thank you or a last word, they are still leaving: answer it with quit_game again, your last word in `farewell`, and you go right away. If they are still playing or want you here, stay and carry on with them.',
+  goodbyeHeld: 'You said goodbye a moment ago and called quit_game, and this line came before you were gone, so you are still in the game. If it belongs to the goodbye, like a thank you or a last word, they are still leaving: call quit_game again and you go right away. They already have your goodbye, so use say() only if their line needs an answer. If they are still playing or want you here, stay and carry on with them.',
+  // The same line, when her turn on it called nothing at all.
+  goodbyeUnanswered: (line) => `${line.who ? `${line.who} ` : 'The player '}said: "${line.tagged}". Your last turn called no tool, so they heard nothing back from you. If their line belongs to the goodbye, call quit_game again and go, they already have your goodbye. If they are still playing or want you here, answer them with one short say().`,
+  // A line of the player's that is not for her by itself (on a call, it names
+  // only another companion) while she is leaving. What she does decides.
+  goodbyeRunning: 'You said goodbye a moment ago and called quit_game, and you leave the game in a few seconds. If they want you to stay after all, tell them with say() that you are staying. Otherwise their line needs no answer: end the turn without say() and you go.',
   // 261227 (T820): their line again, after the turn that should have answered
   // it failed or was cut (owedLine.js). `said`: her own lines in between
   // (about a hit, or on her own), which may already cover it. Quoted, so she

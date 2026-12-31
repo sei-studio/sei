@@ -345,7 +345,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // read as a speaker and reset "has the player spoken since my last line".
       let line = null
       if (!evt.gameEvent) {
-        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true }) } catch {}
+        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true, speaker: evt.speaker }) } catch {}
       } else {
         // 261014: it still happened, so it is a "game:" line in the transcript.
         // The notice is written as an instruction; only its fact is recorded.
@@ -358,7 +358,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
       if (evt.suppressInterrupt) return
       // 261011: a real player line this bot should answer starts the
       // unanswered-chat clock (brain/actionStats.js). Counts only.
-      const forHer = evt.playerSpoke === true && !evt.gameEvent && evt.fromOwner !== false
+      const theirLine = evt.playerSpoke === true && !evt.gameEvent
+      const forHer = theirLine && (evt.fromOwner !== false || orchestrator.saidGoodbyeTo?.(line?.id) === true)
       if (forHer) orchestrator.noteLineForHer?.()
       if (evt.playerSpoke === true && !evt.gameEvent) {
         // 261216 (T701): who it was for (chat.js) and its shape (lineShape.js,
@@ -382,7 +383,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
         text: evt.text,
         addressed: evt.addressed,
         playerSpoke: evt.playerSpoke,
-        ...(forHer ? { forHer } : {}),
+        ...(theirLine ? { forHer } : {}),
         ...(line ? { lineId: line.id } : {}),
         ...(evt.gameEvent ? { gameEvent: true } : {}),
         ...(typeof evt.noticeShownAt === 'function' ? { noticeShownAt: evt.noticeShownAt } : {}),

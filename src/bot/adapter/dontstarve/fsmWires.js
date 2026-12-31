@@ -95,6 +95,7 @@ export function wireLinkEvents(link, handlers, opts) {
       addressed: isAddressed,
       // Left out when it is not known who her player is.
       ...(playerId && p.userid ? { fromOwner: p.userid === playerId } : {}),
+      ...(p.userid ? { speaker: String(p.userid) } : {}),
       nearby: true,
       suppressInterrupt,
     })
