@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,views,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,views,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback] [--size 1440x900] [--repo <other checkout>] [--faces <folder>] [--cast people.json with --only crowd]
  *
  * Launches the built Electron app on a synthetic profile with a local stand-in
  * for Ollama (island-app.mjs), so the quick chat goes through the real chat
@@ -32,8 +32,12 @@ function check(name, ok, detail = '') {
   if (!ok) failed += 1;
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
 }
+// --faces <folder with face-sui.png, face-lyra.png, face-marv.png>. Without it nobody has a portrait file, and the
+// app fetches them from the public library while the pictures are taken.
+const FACES = arg('faces', '');
+const faces = FACES ? { [SUI]: path.join(FACES, 'face-sui.png'), [LYRA]: path.join(FACES, 'face-lyra.png'), [MARV]: path.join(FACES, 'face-marv.png') } : {};
 const start = (o) =>
-  launch({ size: SIZE, hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), ...o });
+  launch({ faces, size: SIZE, hour: 12, repo: path.resolve(arg('repo', HERE)), onPageError: (e) => check('no page error', false, e), ...o });
 const startIsland = (o = {}) => start({ ...o, args: SOFT_GL, config: { home_view: 'island', ...localModel(model), ...o.config } });
 
 const shot = async (page, name) => {

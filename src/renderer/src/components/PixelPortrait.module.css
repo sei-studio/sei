@@ -40,3 +40,20 @@
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
+
+/* The island home (T900): the tile while a picture loads or when there is
+   none, in the island's own navy and blue (island/Island.module.css). */
+.root.calm {
+  background: #24406f;
+}
+
+.initial {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.initial text {
+  fill: #86beff;
+  font: 600 20px Rajdhani, 'Noto Sans', sans-serif;
+}

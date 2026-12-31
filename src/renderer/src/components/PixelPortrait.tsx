@@ -17,11 +17,17 @@
  *
  * Image override: if `portraitImage` is non-null and the <img> loads, we render
  * that instead of the canvas. Missing file → silent fallback to procedural (D-14).
+ *
+ * In the island home (T900) nobody is ever the sprite: a plain tile while the
+ * picture loads, the first letter of the name when there is none. A missing
+ * file is asked for once (lib/portraitMend.ts).
  */
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { portraitSrc } from '../lib/portraitSrc';
 import { pickPalette } from '../lib/portraitPalettes';
+import { mendPortrait } from '../lib/portraitMend';
+import { useIslandOn } from '../lib/stores/useIslandStore';
 import styles from './PixelPortrait.module.css';
 
 export const GRID_SIZE = 12;
@@ -168,6 +174,12 @@ export function generatePixelGrid(
   return grid;
 }
 
+/** First letter of the name; every caller's seed is the id with the name behind it. */
+export function initialOf(seed: string): string {
+  const name = seed.replace(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/i, '').trim();
+  return (Array.from(name)[0] ?? '').toUpperCase();
+}
+
 interface PixelPortraitProps {
   seed: string;
   /**
@@ -214,6 +226,8 @@ export function PixelPortrait({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   // 0 = portraitImage, 1 = fallbackImage, 2 = procedural sprite.
   const [stage, setStage] = useState<0 | 1 | 2>(0);
+  const calm = useIslandOn();
+  const [loaded, setLoaded] = useState<string | null>(null);
 
   // Lock the sprite to a theme-INDEPENDENT palette so it doesn't photo-negative
   // between light/dark (the two palette sets are luminance-reversed per index).
@@ -255,7 +269,7 @@ export function PixelPortrait({
         ctx.fillRect(x, y, 1, 1);
       }
     }
-  }, [grid, useImage]);
+  }, [grid, useImage, calm]);
 
   const containerStyle: React.CSSProperties = {
     width: size,
@@ -285,11 +299,12 @@ export function PixelPortrait({
     }
     setStage(2);
     onImageSettled?.();
+    if (calm) void mendPortrait(portraitImage);
   };
 
   return (
     <div
-      className={[styles.root, className ?? ''].filter(Boolean).join(' ')}
+      className={[styles.root, calm && (!useImage || loaded !== resolvedSrc) ? styles.calm : '', className ?? ''].filter(Boolean).join(' ')}
       style={containerStyle}
       role="img"
       aria-label={rest['aria-label'] ?? seed}
@@ -299,9 +314,18 @@ export function PixelPortrait({
           className={styles.imgOverride}
           src={resolvedSrc!}
           alt=""
-          onLoad={() => onImageSettled?.()}
+          onLoad={() => {
+            setLoaded(resolvedSrc);
+            onImageSettled?.();
+          }}
           onError={handleError}
         />
+      ) : calm ? (
+        <svg className={styles.initial} viewBox="0 0 40 40" aria-hidden="true">
+          <text x="20" y="21" textAnchor="middle" dominantBaseline="central">
+            {initialOf(seed)}
+          </text>
+        </svg>
       ) : (
         <canvas ref={canvasRef} className={styles.canvas} />
       )}

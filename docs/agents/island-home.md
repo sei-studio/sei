@@ -66,6 +66,7 @@ The app's own pages are used as they are, in the colors of the island. There is 
 
 - Her words hang over her head, the field is under her feet, and she stands in plain sight between them (`saySpot`, `fieldSpot` in `follow.ts`). The roof behind the words is hidden for that long (product call, 261231). Boxes about a building stay off the roofs (`freeSpot`, roofs from `buildingRects()`).
 - Companions of the account that are not on this computer have a muted face with "Stored in cloud" in the rail of the chat (`useCloudOnly.ts`), in the places the party leaves free.
+- **Faces** (`components/PixelPortrait.tsx`): in the island nobody is ever the pixel sprite of classic. A plain navy tile while the picture loads, the first letter of the name when there is none. A portrait whose file is missing is asked for once a minute at most (`lib/portraitMend.ts`: `charsOpenPrepare`, then a new address for the same file), and every face of that companion looks again; before, a face stayed the sprite until it was drawn anew, even with the file there. The floating call window has stores of its own and still shows the sprite for a missing file.
 
 ## The town and the companions
 
