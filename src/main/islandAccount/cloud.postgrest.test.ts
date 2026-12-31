@@ -89,7 +89,7 @@ describe.skipIf(!url || !secret)('the tables, through the client of the app', ()
         scope: () => B, turn: () => 1, switching: () => false, dir: (s) => path.join(root, name, s), session: async () => ({ userId: B, since: 5, cloud }),
         growth: async (fn) => ({ growth: (growth = fn(growth, Date.now(), 0)) }), card: async () => card, setCard: async (_was, to) => ((card = { ...card, ...to }), true),
         shrink: (p) => ({ mime: 'image/png', data: p }), lang: async () => 'en', atLeast: () => true, changed: () => {}, report: (e, p) => { throw new Error(`${e} ${JSON.stringify(p)}`); }, now: Date.now, random: Math.random,
-        town: () => ({ read: async () => null, remove: async () => true }),
+        town: () => ({ read: async () => null, remove: async () => true, aside: async () => true }),
       });
       return { a, card: () => card };
     };
