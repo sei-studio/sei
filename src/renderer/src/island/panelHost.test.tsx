@@ -382,7 +382,7 @@ describe('quick chat', () => {
     const s = await open();
     await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
     expect(page.find('[data-key="settings"]')).toBeNull();
-    await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
+    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
     expect(s.island.getState().box).toBeNull();
     expect(page.find('[data-key="settings"]')).not.toBeNull();
   });

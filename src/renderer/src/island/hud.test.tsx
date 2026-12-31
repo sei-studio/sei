@@ -275,15 +275,17 @@ describe('the tour', () => {
 
 describe('somebody new', () => {
   it('comes from the Terminal, and is marked until the player was with them', async () => {
-      const s = await open();
-      await page.act(() => s.data.setState({ characters: [...PARTY, who('b', 'Bo', 3)] } as never));
-      expect(shown()).toEqual(['Bo moved in']);
-      const { useUiStore } = await import('../lib/stores/useUiStore');
-      await page.act(() => new Promise((ok) => setTimeout(ok, 2500)));
-      expect(scenes.focus).toContain('b');
-      await page.act(() => useUiStore.getState().navigate({ kind: 'character', id: 'b' }));
-      await page.act(() => useUiStore.getState().navigate({ kind: 'home' }));
-      expect(shown()).toEqual([]);
-      expect(s.isl().seen?.homes).toContain('b');
+    const s = await open();
+    await page.act(() => s.data.setState({ characters: [...PARTY, who('b', 'Bo', 3)] } as never));
+    expect(shown()).toEqual(['Bo moved in']);
+    const { useUiStore } = await import('../lib/stores/useUiStore');
+    await settle();
+    await new Promise((ok) => setTimeout(ok, 1800));
+    await settle();
+    expect(scenes.focus).toContain('b');
+    await page.act(() => useUiStore.getState().navigate({ kind: 'character', id: 'b' }));
+    await page.act(() => useUiStore.getState().navigate({ kind: 'home' }));
+    expect(shown()).toEqual([]);
+    expect(s.isl().seen?.homes).toContain('b');
   });
 });

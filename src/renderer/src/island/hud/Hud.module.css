@@ -534,6 +534,14 @@ i.sideFace {
   white-space: nowrap;
 }
 
+/* A long title takes two lines. */
+.mail b {
+  display: -webkit-box;
+  white-space: normal;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
 .mail small {
   color: #fff;
 }

@@ -109,7 +109,8 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
         )}
       </div>
 
-      {quick ? null : (
+      {/* The letters take their place. */}
+      {quick || box === 'letters' ? null : (
         <>
           {/* The rail has its own star. */}
           {showRail ? null : (
