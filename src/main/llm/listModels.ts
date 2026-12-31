@@ -27,7 +27,8 @@ import { byokQuotaVerdict } from '../../bot/brain/llm/quotaRefusal.js';
 import { BYOK_QUOTA_TOKEN } from '../../shared/byokQuota';
 import { isRetiredModel } from '../../bot/brain/llm/modelRetirement.js';
 import { MODEL_NOT_FOUND_CODE } from '../../bot/brain/llm/modelRefusal.js';
-import { MODEL_NOT_FOUND_TOKEN } from '../../shared/modelUnavailable';
+import { MODEL_NOT_FOUND_TOKEN, MODEL_REFUSED_TOKEN } from '../../shared/modelUnavailable';
+import { refusesEveryRequest } from '../../bot/brain/llm/openaiRoute.js';
 import { isKeyRefusedError } from '../../bot/brain/llm/keyRefusal.js';
 import { surfaceErrorClass } from '../surfaceErrorClass';
 import { isWebPageAnswer, webPageError } from './webPage';
@@ -155,7 +156,8 @@ export async function listProviderModels(provider: ProviderKind, typedKey?: stri
         .map((m) => (m?.name ?? '').replace(/^models\//, ''))
         // 261221 (T759): Google still LISTS ids it no longer serves to new
         // users (gemini-2.5-flash, -flash-lite, -pro answer 404); hide them.
-        .filter((id) => Boolean(id) && !isRetiredModel('gemini', id));
+        // -flash-lite still runs for a player who has it saved (T898).
+        .filter((id) => Boolean(id) && id !== 'gemini-2.5-flash-lite' && !isRetiredModel('gemini', id));
     } else if (provider === 'anthropic') {
       const key = await keyFor(provider, typedKey);
       if (!key) return { models: [], error: 'no_api_key' };
@@ -173,7 +175,8 @@ export async function listProviderModels(provider: ProviderKind, typedKey?: stri
       const data = (await fetchJson(`${base}/models`, { authorization: `Bearer ${key}` })) as {
         data?: Array<{ id?: string }>;
       };
-      ids = (data?.data ?? []).map((m) => m?.id ?? '').filter(Boolean);
+      // 261231 (T898): a retired id would only run as its replacement.
+      ids = (data?.data ?? []).map((m) => m?.id ?? '').filter((id) => Boolean(id) && !isRetiredModel(provider, id, { baseURL: base }));
     }
     return { models: ids.map((id) => ({ id, vision: modelVision(provider, id) })) };
   } catch (err) {
@@ -232,6 +235,7 @@ export async function testProvider(provider: ProviderKind, model: string, typedK
   } catch (err) {
     const msg = String((err as Error)?.message ?? err ?? '');
     if (msg.includes('LOCAL_NO_API_KEY')) return { ok: false, error: 'no_api_key' };
+    if (provider === 'openai' && refusesEveryRequest(err)) return { ok: false, error: MODEL_REFUSED_TOKEN };
     return { ok: false, error: typedError(err), ...(isWebPageAnswer(err) ? { page: true as const } : {}) };
   }
 }

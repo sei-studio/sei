@@ -15,6 +15,7 @@ import { applyLlmSwitch } from '../llmInit.js'
 import { TERMINAL_CHATGPT_CODES } from './llm/responsesWire.js'
 import { isProviderRegionRefusal, providerRegionError, PROVIDER_REGION_CODE } from './llm/regionRefusal.js'
 import { isKeyRefusedError, keyRefusedMessage, KEY_REFUSED_CODE, KEY_REFUSED_LIMIT, KEY_REFUSED_SPAN_MS } from './llm/keyRefusal.js'
+import { isModelUnavailableError, modelUnavailableError, MODEL_NOT_FOUND_CODE } from './llm/modelRefusal.js'
 import { byokQuotaVerdict, byokQuotaError, BYOK_QUOTA_CODE } from './llm/quotaRefusal.js'
 import { VISION_MESSAGES_PATH } from './anthropicClient.js'
 import { createTokenBucket } from './rateLimiter.js'
@@ -1101,7 +1102,7 @@ export function createOrchestrator({ adapter, config, logger = console, sessionS
   // 'error' that onTerminalError emits — this is just defense in depth in
   // case the bot survives long enough to see more events first.
   let _halted = false
-  // T823: refused-key answers in a row (own key only).
+  // T823: refused-key or missing-model (T898) answers in a row (own key only).
   let _keyRefusals = 0
   let _keyRefusedSince = 0
   // 260513-wkd: _anthropicOverride is a verify-harness seam. The harness
@@ -6790,15 +6791,19 @@ function maybeWarnByteCap(loop, warned) {
         }
         // T823: the player's own key is refused. It stays refused until they
         // change it, and she only stood there mute: stop with the reason.
-        if (!config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && isKeyRefusedError(err)) {
+        // T898: the same for a model the provider no longer serves.
+        const noModel = isModelUnavailableError(err)
+        if (!config.anthropic?.cloudMode && !proxyWall && llmKind !== 'chatgpt' && llmKind !== 'ollama' && (noModel || isKeyRefusedError(err))) {
           if (_keyRefusals === 0) _keyRefusedSince = Date.now()
           _keyRefusals += 1
           if (_keyRefusals >= KEY_REFUSED_LIMIT && Date.now() - _keyRefusedSince >= KEY_REFUSED_SPAN_MS) {
             _halted = true
-            logger.warn?.(`[sei/orch] ${llmKind} refused the API key (stopping the session)`)
+            logger.warn?.(`[sei/orch] ${llmKind} ${noModel ? 'does not serve the picked model' : 'refused the API key'} (stopping the session)`)
             if (typeof onTerminalError === 'function') {
               try {
-                onTerminalError({ error: KEY_REFUSED_CODE, message: keyRefusedMessage(llmKind) })
+                onTerminalError(noModel
+                  ? { error: MODEL_NOT_FOUND_CODE, message: modelUnavailableError(llmKind).message }
+                  : { error: KEY_REFUSED_CODE, message: keyRefusedMessage(llmKind) })
               } catch (cbErr) {
                 logger.warn?.(`[sei/orch] onTerminalError callback threw: ${cbErr && cbErr.message}`)
               }
@@ -8272,7 +8277,7 @@ function maybeWarnByteCap(loop, warned) {
       // 261230 (T857): a refused answer is a failed call. Nothing in it counts
       // and it never reaches the history (runIterations, llm/refusedAnswer.js).
       if (isRefusedStop(resp?.stopReason)) throw refusedError(resp)
-      withholdLines(refusedTalk.passed(plan))
+      refusedTalk.passed(plan)
       owed.askAgain(refusedTalk.mayReturn)
       loop._ask = null
       loop._refusedReplay = false

@@ -17,6 +17,7 @@ import { t } from './i18n';
 import { MC_RANGE_VARS } from './mcVersions';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, providerFromRegionMessage } from '@shared/providerRegion';
 import { OWN_KEY_COPY, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
+import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
 import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
 import { resetsDaily } from '@shared/freePlayReset';
@@ -134,6 +135,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   PROVIDER_REGION_UNSUPPORTED: PROVIDER_REGION_COPY,
   // 261220 (T727): {provider} comes from the status message (errorCopyText).
   BYOK_QUOTA: BYOK_QUOTA_COPY,
+  MODEL_NOT_FOUND: MODEL_UNAVAILABLE_COPY,
   OLLAMA_MODEL_NO_TOOLS: "This Ollama model can't use tools, and your companion needs them to talk and act in games. Pick a model with tool support in Playtime, like qwen3 or qwen3-vl, then press Launch again.",
   // 261017 (issue #46): ChatGPT plan.
   CHATGPT_USAGE_LIMIT: "You've reached your ChatGPT plan's usage limit. Check Manage usage in ChatGPT to see when it resets, or switch to another AI option in Playtime.",
@@ -197,6 +199,7 @@ export function ownKeyErrorReason(cls: ErrorClass): OwnKeyReason | null {
   if (cls === 'LOCAL_NO_API_KEY') return 'no_key';
   if (cls === 'BYOK_QUOTA') return 'no_credit';
   if (cls === 'INVALID_API_KEY') return 'refused';
+  if (cls === 'MODEL_NOT_FOUND') return 'model';
   if (cls === 'PROVIDER_REGION_UNSUPPORTED') return 'region';
   if (cls === 'OLLAMA_NOT_RUNNING' || cls === 'OLLAMA_MODEL_MISSING' || cls === 'OLLAMA_MODEL_NO_TOOLS') return 'ollama';
   return null;

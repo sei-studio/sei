@@ -11,10 +11,11 @@ import path from 'node:path';
 import { getActiveScope, paths, SCOPE_LOCAL } from '../paths';
 import { configRecoveries, loadConfig } from '../configStore';
 import { isScopeSwitchPending, whenScopeSettled } from '../profile/scopeBarrier';
-import { emptyStartReason } from './emptyStart';
+import { emptyStartReason, isMoveOut } from './emptyStart';
 import { loadAnalytics } from '../lazyAnalytics';
 import { seilinkSupport } from './gate';
 import {
+  onSeilinkMove,
   restoreSeilinkHost,
   seilinkHostEvents,
   seilinkHostIdle,
@@ -26,6 +27,9 @@ import type { SeilinkHostStatus } from '../../shared/seilinkHost';
 import {
   bindOpenAtLogin,
   OPEN_AT_LOGIN_FILE,
+  openAtLoginMovedIn,
+  openAtLoginMovedOut,
+  openAtLoginSetBy,
   openAtLoginWanted,
   syncOpenAtLoginAtLaunch,
   type OpenAtLoginDeps,
@@ -75,6 +79,10 @@ export function startOpenAtLoginAtReady(): LoginLaunch {
   try {
     const deps = realDeps();
     bindOpenAtLogin(deps);
+    onSeilinkMove(async (move) => {
+      if (move === 'in') openAtLoginMovedIn();
+      else await switchOffWhenNobodyIsLeft();
+    });
     const outcome = syncOpenAtLoginAtLaunch(deps);
     if (outcome !== 'nothing' && outcome !== 'unsupported') log(`launch sync: ${outcome}`);
     const login = isLoginLaunch({
@@ -249,6 +257,35 @@ async function otherProfileHasRoom(): Promise<boolean> {
 }
 
 /**
+ * 261231 (T884): does anyone still live on this computer's desktop, in any
+ * profile? A saved move-in whose companion is gone from that profile (she went
+ * along to the account at sign-in) is nobody; a config that cannot be read may
+ * be someone.
+ */
+async function anyoneLeft(): Promise<boolean> {
+  const names = await readdir(paths.profilesDir()).catch(() => [] as string[]);
+  for (const name of names) {
+    const root = path.join(paths.profilesDir(), name);
+    try {
+      const cfg = JSON.parse(await readFile(path.join(root, 'config.json'), 'utf8')) as {
+        seilink_moved_in?: { character_id?: unknown } | null;
+      };
+      const id = cfg.seilink_moved_in?.character_id;
+      if (typeof id === 'string' && existsSync(path.join(root, 'characters', `${id}.json`))) return true;
+    } catch (err) {
+      if (!['ENOENT', 'ENOTDIR'].includes((err as NodeJS.ErrnoException).code ?? '')) return true;
+    }
+  }
+  return false;
+}
+
+/** T884: the last one moved out, so there is nothing to start with the computer for. */
+async function switchOffWhenNobodyIsLeft(): Promise<void> {
+  if (openAtLoginSetBy() !== 'setup' || (await anyoneLeft())) return;
+  if (openAtLoginMovedOut()) log('the last companion moved out: no longer starting with the computer');
+}
+
+/**
  * After bootstrap: judge a login launch once the startup restore has run
  * (quiet quit when there is no room), and follow the room from then on.
  *
@@ -292,6 +329,11 @@ export async function settleLoginLaunch(): Promise<void> {
         otherProfileHasRoom,
       });
   if (quitting) return;
+  const setBy = openAtLoginSetBy();
+  // T884: she moved out and Sei was gone before it could switch this off (a
+  // hidden login launch quits with her room), or the settings were reset.
+  if (!roomUp() && empty && isMoveOut(empty.reason)) await switchOffWhenNobodyIsLeft().catch(() => {});
+  if (quitting) return;
   // Her room can have come up while the reason was looked up.
-  launch.startupSettled(roomUp() ? null : empty, retried);
+  launch.startupSettled(roomUp() ? null : empty, retried, setBy);
 }

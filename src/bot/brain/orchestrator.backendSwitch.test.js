@@ -53,7 +53,7 @@ const cloudConfig = () =>
 const localOpenaiConfig = () =>
   ConfigSchema.parse(applyLlmInit(
     rawBase({ api_key: 'sk-local' }),
-    { provider: 'openai', model: 'gpt-5-mini', api_key: 'sk-local' },
+    { provider: 'openai', model: 'gpt-6-luna', api_key: 'sk-local' },
     'sk-local',
   ))
 
@@ -68,11 +68,11 @@ describe('orchestrator.setBackend — provider rebuild on kind change', () => {
 
     orch.setBackend({
       api_key: 'sk-local',
-      llm: { provider: 'openai', model: 'gpt-5-mini', api_key: 'sk-local' },
+      llm: { provider: 'openai', model: 'gpt-6-luna', api_key: 'sk-local' },
     })
 
     expect(orch._internal.anthropic.kind).toBe('openai')
-    expect(orch._internal.anthropic.model).toBe('gpt-5-mini')
+    expect(orch._internal.anthropic.model).toBe('gpt-6-luna')
     expect(config.anthropic.cloudMode).toBeUndefined()
     expect(config.llm.provider).toBe('openai')
     // The cached system was rebuilt by the NEW provider (openai-compat emits

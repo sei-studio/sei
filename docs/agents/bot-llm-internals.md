@@ -1485,15 +1485,14 @@ What happens to a refused line, in game and in the app:
   for the line that is the cause (tried and taken out): a refusal can come from
   two lines together, their age and a request, and clearing one alone takes away
   the reason for a no. The summary fold does read that talk.
-- A line refused with and without older talk gets no answer. It is left out, but
-  hidden for good (`withheld`, a refusal row in `chat.jsonl`) only when the next
-  request, without it, goes through. When that one is refused too, every request
-  may be refused (an outage, the persona), and nothing is learned about the
-  line: after a request went through again, the lines are read again in the app,
-  and in game each is asked once more on its own (`owedLine.askAgain`, within
-  45 s, three at most), so a "stop" or "help" from then is not lost. Only a
-  line that is refused then is hidden. In game it ends as `refused` in the owed
-  line stats.
+- A line refused with and without older talk gets no answer and is left out. It
+  is not hidden yet: every request may be refused just now (an outage, the
+  persona), or it was chance. After a request without it went through, it is
+  read again in the app, and in game asked once more on its own
+  (`owedLine.askAgain`, within 45 s, three lines at most), so a "stop" or "help"
+  is not lost. Only when it is refused then is it hidden for good (`withheld`, a
+  refusal row in `chat.jsonl`). One line and several go the same way (261231).
+  In game it ends as `refused` in the owed line stats.
 - The summary never reads a hidden line. That it exists stays known: the refusal
   row stays in `chat.jsonl`, `rowsFrom` (chat/transcript.ts) puts a row without
   words before every window that starts after it, and `launchContinuityFrom`

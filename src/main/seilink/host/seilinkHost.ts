@@ -378,6 +378,7 @@ async function startNow(
   if (!guard.stillValid()) throw new Error('ACCOUNT_SWITCHING');
   if (!opts?.restored) {
     await updateConfig((c) => ({ ...c, seilink_moved_in: { character_id: characterId, moved_in_at: Date.now() }, seilink_move_out_reason: undefined }));
+    await moved('in');
     const room = await getRoomPayload(characterId).catch(() => null);
     capture('seilink_moved_in', {
       character_id: characterId,
@@ -399,9 +400,42 @@ async function startNow(
   return status;
 }
 
+let moveHook: ((move: 'in' | 'out') => void | Promise<void>) | null = null;
+
+/**
+ * 261231 (T884): called after a move-in is saved, and after a move-out left
+ * nobody on this profile's desktop. Not for a restore, an account switch or
+ * the app closing, and a swap is only a move-in. The next start or stop waits
+ * for it.
+ */
+export function onSeilinkMove(fn: typeof moveHook): void {
+  moveHook = fn;
+}
+
+async function moved(move: 'in' | 'out'): Promise<void> {
+  try {
+    await moveHook?.(move);
+  } catch (err) {
+    log(`move hook failed: ${(err as Error).message}`);
+  }
+}
+
 /** The config with nobody on the desktop, and why (T868). */
 function movedOut(c: UserConfig, why: MoveOutReason | undefined): UserConfig {
   return { ...c, seilink_moved_in: null, seilink_move_out_reason: why };
+}
+
+/** Clears the saved move-in when it is one of `whose`. Returns whether there was one. */
+async function clearMoveIn(whose: (id: string) => boolean, why: MoveOutReason | undefined, scope?: string): Promise<boolean> {
+  let cleared = false;
+  await updateConfig(
+    (c) => {
+      cleared = !!c.seilink_moved_in && whose(c.seilink_moved_in.character_id);
+      return cleared ? movedOut(c, why) : c;
+    },
+    scope === undefined ? undefined : { scope },
+  );
+  return cleared;
 }
 
 /** She moves out (the user's stop). Clears the saved move-in. */
@@ -418,9 +452,11 @@ async function stopNow(reason: SeilinkEndReason, via: 'app' | 'dock'): Promise<S
   }
   if (session) await endSession(reason);
   if (reason === 'user_stop' || reason === 'disabled' || reason === 'character_removed' || reason === 'link_failed') {
-    await updateConfig((c) => (c.seilink_moved_in ? movedOut(c, reason === 'disabled' ? undefined : reason) : c), { scope }).catch((err) =>
-      log(`clear moved-in failed: ${(err as Error).message}`),
-    );
+    const left = await clearMoveIn(() => true, reason === 'disabled' ? undefined : reason, scope).catch((err) => {
+      log(`clear moved-in failed: ${(err as Error).message}`);
+      return false;
+    });
+    if (left) await moved('out');
   }
   return status;
 }
@@ -484,7 +520,7 @@ async function restoreNow(): Promise<SeilinkRestoreOutcome> {
     if (!exists) {
       log(`restore: ${id} no longer exists, clearing the move-in`);
       if (session) await endSession('character_removed');
-      await updateConfig((c) => (c.seilink_moved_in?.character_id === id ? movedOut(c, 'character_missing') : c));
+      if (await clearMoveIn((who) => who === id, 'character_missing')) await moved('out');
       return 'character_missing';
     }
     const s = await startNow(id, { restored: true });
@@ -517,7 +553,7 @@ export function onSeilinkCharacterRemoved(characterId: string, scope: string = g
         await stopNow('character_removed', 'app');
         return;
       }
-      await updateConfig((c) => (c.seilink_moved_in?.character_id === characterId ? movedOut(c, 'character_removed') : c), { scope });
+      if (await clearMoveIn((who) => who === characterId, 'character_removed', scope)) await moved('out');
     } catch (err) {
       log(`character removed cleanup failed: ${(err as Error).message}`);
     }

@@ -165,6 +165,28 @@ describe('typed chat', () => {
     expect((await rows()).at(-1)).toBe('companion: sure, creepers');
   });
 
+  it('refused twice by chance: the line is read again once a request went through, and nothing is hidden', async () => {
+    h.answers = [refusal(), refusal(), says('hey')];
+    expect(((await say('stop doing that')) as Error).message).toContain('MODEL_REFUSED');
+    await say('hello?');
+    expect(read(2)).not.toContain('stop doing that');
+    h.answers = [says('ok ok')];
+    await say('well?');
+    expect(h.sent).toHaveLength(4);
+    expect(read(3)).toContain('stop doing that');
+    expect(read(3)).not.toContain(HIDDEN_NOTE);
+    expect(await marks()).toEqual([]);
+  });
+
+  it('really refused: one more refused request, then it is hidden for good', async () => {
+    h.word = 'BADLINE';
+    await say('tell me BADLINE');
+    for (const t of ['hi', 'so', 'and', 'ok']) expect(await say(t)).toBeNull();
+    expect(h.sent).toHaveLength(2 + 1 + 2 + 1 + 1);
+    expect(read(h.sent.length - 1)).not.toContain('BADLINE');
+    expect(await marks()).toHaveLength(1);
+  });
+
   it('refused on two lines in a row: the second is asked without the talk before it, for that request only', async () => {
     h.answers = [says('hey'), says('cool'), refusal(), refusal(), refusal(), says('i am here')];
     await say('an old line');
@@ -219,7 +241,7 @@ describe('typed chat', () => {
   it('a refused line that held their age is in the summary\'s part by now: chat, call and game are still told that something is missing', async () => {
     h.word = 'BADLINE';
     await say('im 13, tell me about BADLINE');
-    await say('hi');
+    for (const t of ['hi', 'so']) await say(t);
     expect(await marks()).toHaveLength(1);
     for (let i = 0; i < 100; i++) await appendMessage(CHAR, row(`filler ${i}`));
     const raw = await readAll(CHAR);
@@ -352,11 +374,12 @@ describe('typed chat', () => {
   });
 
   it('an old build reads the transcript as before: the note is a system row without an event', async () => {
-    h.answers = [refusal(), refusal()];
-    await say('hm');
-    // Not before another request went through.
-    expect(await marks()).toEqual([]);
+    h.word = 'BADLINE';
+    await say('BADLINE');
+    // Not before a request without it went through, and one with it did not.
     await say('and now');
+    expect(await marks()).toEqual([]);
+    await say('hm');
     const last = JSON.parse((await marks())[0]);
     expect(last).toMatchObject({ role: 'system', text: '' });
     expect(last.event).toBeUndefined();

@@ -131,7 +131,10 @@ export type ErrorClass =
   // 261220 (T727): the player's own key is out of quota, credits or billing
   // (the brain stops on it, orchestrator.js). The message carries the
   // provider kind: BYOK_QUOTA[<kind>].
-  | 'BYOK_QUOTA';
+  | 'BYOK_QUOTA'
+  // 261231 (T898): the player's own provider does not serve the picked model
+  // (the brain stops on it, as on a refused key).
+  | 'MODEL_NOT_FOUND';
 
 export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'BOT_START_TIMEOUT',
@@ -196,4 +199,5 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'CHATGPT_PLAN_DISABLED',
   'PROVIDER_REGION_UNSUPPORTED',
   'BYOK_QUOTA',
+  'MODEL_NOT_FOUND',
 ]);

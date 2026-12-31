@@ -274,6 +274,47 @@ describe('seilink host start / stop / restore', () => {
     expect(state.config.seilink_move_out_reason).toBeUndefined();
   });
 
+  it('T884: tells when someone moved in, and when nobody is left; never for a swap, a restore, a switch or the app closing', async () => {
+    const moves: string[] = [];
+    host.onSeilinkMove(async (m) => {
+      await settle(5);
+      // The config already says so, and the next start waits for this.
+      moves.push(`${m}:${state.config.seilink_moved_in ? 'someone' : 'nobody'}`);
+      throw new Error('never breaks the move');
+    });
+    await host.startSeilinkHost(SUI);
+    expect(moves).toEqual(['in:someone']);
+    await host.startSeilinkHost(LYRA);
+    expect(moves).toEqual(['in:someone', 'in:someone']);
+    moves.length = 0;
+    await host.stopSeilinkHostForAccountSwitch();
+    await host.restoreSeilinkHost();
+    expect(host.seilinkRoomUp()).toBe(true);
+    expect(moves).toEqual([]);
+    await host.stopSeilinkHost('user_stop', 'dock');
+    await host.stopSeilinkHost('user_stop'); // nobody was there
+    await host.onSeilinkCharacterRemoved(LYRA); // nor this one
+    expect(moves).toEqual(['out:nobody']);
+    await host.startSeilinkHost(SUI);
+    await host.onSeilinkCharacterRemoved(LYRA); // someone else
+    await host.onSeilinkCharacterRemoved(SUI);
+    expect(moves.slice(1)).toEqual(['in:someone', 'out:nobody']);
+    // Removed while her room was not running, and gone when a start looked for her.
+    for (const gone of [() => host.onSeilinkCharacterRemoved(SUI), () => host.restoreSeilinkHost()]) {
+      moves.length = 0;
+      state.config = { seilink_moved_in: { character_id: SUI, moved_in_at: 1 } };
+      state.characters.delete(SUI);
+      await gone();
+      expect(moves).toEqual(['out:nobody']);
+    }
+    await host.startSeilinkHost(LYRA);
+    moves.length = 0;
+    host.stopSeilinkHostForQuit();
+    await settle();
+    expect(moves).toEqual([]);
+    host.onSeilinkMove(null);
+  });
+
   it('T868: a removal queued before an account switch leaves the next profile and its room alone', async () => {
     await host.startSeilinkHost(SUI);
     state.wroteTo = [];
