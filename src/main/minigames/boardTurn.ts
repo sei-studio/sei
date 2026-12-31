@@ -86,7 +86,10 @@ import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
 import { CHAT_TIMEOUT_MS } from '../chat/sdk';
 import { buildLlmProvider, providerTimeoutMs } from '../llm';
-import type { LlmMessage, LlmProvider } from '../llm/types';
+import type { LlmCallParams, LlmMessage, LlmProvider, LlmResult } from '../llm/types';
+import { noteEmptyAnswer } from '../llm/emptyAnswer';
+import { callUnlessRefused, REFUSED_RETRY_NOTE } from '../llm/refusedTurn';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
 import { buildSystemBlocks, markLastMessageCached } from '../chat/chatPrompts';
 import { readChatContext } from '../chat/continuity';
 import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
@@ -193,9 +196,6 @@ function commentAsk(shape: TurnShape): string {
     : 'Everything you write now is said out loud exactly as written, so write only the words you say, or nothing at all.';
 }
 
-/** Stop reasons that mean the provider cut the model off: what it wrote until then is not an answer. */
-const REFUSED = /^(refusal|content_filter|safety|prohibited_content|blocklist|recitation)$/i;
-
 /**
  * What a reply says. `line` '' = she chose to say nothing. null = refused,
  * empty, or a call with no line in it: nothing to say and nothing chosen.
@@ -204,7 +204,7 @@ const REFUSED = /^(refusal|content_filter|safety|prohibited_content|blocklist|re
 export function readReply(
   res: { content: ReadonlyArray<{ type: string }>; stopReason: string | null },
 ): { line: string | null; viaTool: boolean } {
-  if (REFUSED.test(res.stopReason ?? '')) return { line: null, viaTool: false };
+  if (isRefusedStop(res.stopReason)) return { line: null, viaTool: false };
   const call = res.content.find(
     (b): b is Anthropic.Messages.ToolUseBlock => b.type === 'tool_use' && (b as Anthropic.Messages.ToolUseBlock).name === ANSWER_TOOL.name,
   );
@@ -252,7 +252,7 @@ async function falseClaim(llm: LlmProvider, surface: string, input: LineCheckInp
       }),
       cut,
     ]);
-    const verdict = res && !REFUSED.test(res.stopReason ?? '') ? readLineCheck(res.content) : null;
+    const verdict = res && !isRefusedStop(res.stopReason) ? readLineCheck(res.content) : null;
     return verdict?.wrong ? verdict.why : null;
   } catch (err) {
     if (!own.signal.aborted) console.warn(`[sei/${surface}] line check failed, the line stands: ${(err as Error)?.message ?? err}`);
@@ -308,8 +308,8 @@ export interface TurnBlock {
 }
 
 export interface BoardTurnArgs {
-  /** Log tag, e.g. 'connect4'. */
-  surface: string;
+  /** Log tag and `surface_error` surface. */
+  surface: 'connect4' | 'battleship';
   characterId: string;
   kind: BoardTurnKind;
   /** Whole-game rules, cached (BuildSystemArgs.extraStable). */
@@ -700,8 +700,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     pinnedClock: a.clock,
   } as Parameters<typeof buildSystemBlocks>[0]);
 
-  const messagesFor = (sh: TurnShape, note = ''): LlmMessage[] => {
-    const thread: LlmMessage[] = toMessages(buildGameThread(history, a.gameLog, a.unansweredIds));
+  const messagesFor = (sh: TurnShape, note = '', rows: ChatMessage[] = history): LlmMessage[] => {
+    const thread: LlmMessage[] = toMessages(buildGameThread(rows, a.gameLog, a.unansweredIds));
     const endsOnUser = thread.length > 0 && thread[thread.length - 1].role === 'user';
     markLastMessageCached(endsOnUser ? thread.slice(0, -1) : thread);
     const { table } = a.turnBlock;
@@ -729,7 +729,16 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
     return thread;
   };
   let system = await systemFor(shape);
-  let messages = messagesFor(shape);
+  let messages: LlmMessage[] = [];
+  /** What the ask carries besides the turn itself, and where the messages of this turn's tool calls begin. */
+  let askNote = '';
+  let asked = 0;
+  const askWith = (note = ''): void => {
+    askNote = note;
+    messages = messagesFor(shape, note);
+    asked = messages.length;
+  };
+  askWith();
   let tools = boardTools(a.tools, shape);
 
   const limits = turnLimits(llm);
@@ -834,7 +843,8 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           `[sei/${a.surface}] turn char=${a.characterId.slice(0, 8)} kind=${a.kind} reaction ` +
             `in=${u?.input_tokens ?? '?'} out=${u?.output_tokens ?? '?'} cacheRead=${u?.cache_read_input_tokens ?? 0}`,
         );
-        if (REFUSED.test(res.stopReason ?? '')) a.onRefused?.();
+        if (isRefusedStop(res.stopReason)) a.onRefused?.();
+        noteEmptyAnswer(a.surface, res, a.characterId);
         const { line } = readReply(res);
         if (line === null) {
           a.onUnread?.(last ? 'lost' : 'asked_again');
@@ -875,6 +885,39 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   /** A move/place call was refused: the turn started over, and the next call must be the move. */
   let startedOver = false;
 
+  // An answer to the player goes the way chat and calls go (T857): refused, it
+  // is asked for once more without the talk before the line, and a line that is
+  // the cause stays out of the requests after it, the move turns included.
+  // Move and placement calls do not: Haiku 5.5 refuses those for how they are
+  // asked (see `startedOver`), so no line of the talk would be to blame.
+  const pending = new Set(a.unansweredIds ?? []);
+  const lineRow = history.find((m) => pending.has(m.id));
+  const callFor = (params: LlmCallParams): Promise<LlmResult> => {
+    if (a.kind !== 'chat-reply') return llm.call(params);
+    let second = false;
+    return callUnlessRefused(llm, params, {
+      surface: a.surface,
+      characterId: a.characterId,
+      retry: !askedAgain,
+      onRetry: () => {
+        second = true;
+        askedAgain = true;
+        a.onRefused?.();
+        a.onUnread?.('asked_again');
+      },
+      rows: {
+        history,
+        line: lineRow,
+        said: () => [...pending, ...spoken.map((m) => m.id)].filter((id) => id !== lineRow?.id),
+        // The note cannot follow her look at the table (a tool result), so it goes with the ask.
+        rebuild: (rows) => [
+          ...messagesFor(shape, [askNote, second && shape.look && a.turnBlock.table ? REFUSED_RETRY_NOTE : ''].filter(Boolean).join('\n'), rows),
+          ...messages.slice(asked),
+        ],
+      },
+    });
+  };
+
   try {
     // A game can outlive a backend switch: asked on every turn (a stored
     // verdict answers at once), so no call reaches Sei cloud for a persona
@@ -889,7 +932,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       watchQuiet(limits.quietMs);
       try {
         res = await Promise.race([
-          llm.call({
+          callFor({
             maxTokens: a.maxTokens,
             system,
             tools: tools as never,
@@ -915,8 +958,14 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       );
       if (stale()) break;
 
-      const refused = REFUSED.test(res.stopReason ?? '');
+      const refused = isRefusedStop(res.stopReason);
       if (refused) a.onRefused?.();
+      noteEmptyAnswer(a.surface, res, a.characterId, a.kind === 'chat-reply');
+      if (res.refused) {
+        // Asked twice already (callFor): the game goes on without a line.
+        a.onUnread?.('lost');
+        break;
+      }
       if (refused && privateText) {
         // Nothing of a refused call counts, a half-written move included, and
         // she does not see it again: with her refused working-out still in the
@@ -926,7 +975,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         // itself. Refused again: the attempt ends, the next one starts fresh.
         if (startedOver) break;
         startedOver = true;
-        messages = messagesFor(shape, lastRejection ? rejectedNote(lastRejection) : '');
+        askWith(lastRejection ? rejectedNote(lastRejection) : '');
         continue;
       }
       const toolUses = res.content.filter(
@@ -943,7 +992,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
         if (shape.answer && a.kind === 'chat-reply' && llm.toolsRefused?.()) {
           shape = turnShape(llm);
           system = await systemFor(shape);
-          messages = messagesFor(shape);
+          askWith();
           tools = boardTools(a.tools, shape);
           hop--;
           continue;
@@ -957,7 +1006,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
             // Asked once more with the reason; that second line is said as it is.
             corrected = true;
             for (const tu of toolUses) if (tu.name === 'remember') await rememberNote(a.characterId, tu.input);
-            messages = messagesFor(shape, falseLineNote(reply.line, why));
+            askWith(falseLineNote(reply.line, why));
             hop--;
             continue;
           }

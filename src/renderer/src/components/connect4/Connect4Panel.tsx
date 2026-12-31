@@ -29,6 +29,7 @@ import { Connect4Board3D } from './Connect4Board3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
 import { TableSoundButton } from '../tabletop/TableSoundButton';
 import { startErrorText } from '../tabletop/startError';
+import { noteBoardError, startErrorClass } from '../tabletop/boardErrors';
 import hud from '../tabletop/TabletopHud.module.css';
 
 export interface CONNECT4PanelProps {
@@ -109,11 +110,17 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
     if (gameStatus !== 'active') setConfirmResign(false);
   }, [gameStatus]);
 
+  const sceneDown = (why: 'scene_failed' | 'scene_context_lost'): void => {
+    noteBoardError('connect4', characterId, why);
+    setSceneFailed(true);
+  };
+
   const doStart = async (choice: SideChoice): Promise<void> => {
     setStartErr(null);
     try {
       await start(characterId, choice);
     } catch (err) {
+      noteBoardError('connect4', characterId, startErrorClass(err));
       setStartErr(startErrorText(err, name, t('Four in a Row is not available in this build yet.'), t));
     }
   };
@@ -125,14 +132,14 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
     <div className={`${hud.panel} ${hud.brightScene} ${hud.sunnyRoom}`} aria-label={t('Four in a Row with {name}', { name })}>
       <div className={hud.stage}>
         <div className={hud.boardFill}>
-          <SceneBoundary key={characterId} onFail={() => setSceneFailed(true)}>
+          <SceneBoundary key={characterId} onFail={() => sceneDown('scene_failed')}>
             <Connect4Board3D
               key={characterId}
               game={showLaunch ? null : game}
               companionName={name}
               onDrop={(column) => move(characterId, column)}
               onRetry={() => void retry(characterId)}
-              onSceneLost={setSceneFailed}
+              onSceneLost={(lost) => (lost ? sceneDown('scene_context_lost') : setSceneFailed(false))}
             />
           </SceneBoundary>
         </div>

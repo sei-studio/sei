@@ -1659,6 +1659,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           text: routedText,
           replyTo: args.replyTo,
           voiceCall: inCall,
+          typed: args.typed,
         });
         if (handled) return handled;
       }
@@ -1669,6 +1670,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           text: routedText,
           replyTo: args.replyTo,
           voiceCall: inCall,
+          typed: args.typed,
         });
         if (handled) return handled;
       }

@@ -416,6 +416,8 @@ export async function handlePlayerChat(args: {
   text: string;
   replyTo?: ChatMessage['replyTo'];
   voiceCall?: boolean;
+  /** Typed in the composer: on a call the line stays in the chat (ChatMessage.typed). */
+  typed?: boolean;
 }): Promise<ChatSendResult | null> {
   const s = sessions.get(args.characterId);
   if (!s || s.status === 'ended' || !s.queue) return null;
@@ -426,6 +428,7 @@ export async function handlePlayerChat(args: {
     ts: Date.now(),
     ...(args.replyTo ? { replyTo: args.replyTo } : {}),
     ...(args.voiceCall ? { voice: true } : {}),
+    ...(args.voiceCall && args.typed ? { typed: true } : {}),
   };
   // Whatever they say comes first: she answers it instead of finishing a
   // comment on her last move.

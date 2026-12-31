@@ -23,13 +23,14 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _setUserDataOverride } from '../paths';
 import { drainScopedWrites } from '../profile/scopeBarrier';
-import type { ChatMessage } from '../../shared/ipc';
+import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
 import type { BATTLESHIPPlacement } from '../../shared/battleshipIpc';
 import type { LlmCallParams, LlmProvider, LlmResult } from '../llm/types';
 
-const { getCharacterSpy, captureSpy, popupSpy } = vi.hoisted(() => ({
+const { getCharacterSpy, captureSpy, errorSpy, popupSpy } = vi.hoisted(() => ({
   getCharacterSpy: vi.fn(),
   captureSpy: vi.fn(),
+  errorSpy: vi.fn(),
   popupSpy: vi.fn(),
 }));
 vi.mock('../characterStore', () => ({ getCharacter: getCharacterSpy }));
@@ -37,7 +38,7 @@ vi.mock('../configStore', () => ({ loadConfig: vi.fn(async () => ({ preferred_na
 vi.mock('../chat/usageLimit', () => ({ raiseUsageLimitPopup: popupSpy }));
 vi.mock('../analytics', () => ({
   capture: captureSpy,
-  captureSurfaceError: vi.fn(),
+  captureSurfaceError: errorSpy,
   surfaceErrorClass: () => 'unknown',
 }));
 vi.mock('../chat/continuity', async (orig) => ({
@@ -49,6 +50,7 @@ import * as c4 from '../connect4/connect4Service';
 import * as bs from '../battleship/battleshipService';
 import * as chatStore from '../chat/chatStore';
 import { toMessages } from '../chat/transcript';
+import { REFUSED_RETRY_NOTE, _resetRefusedTalkForTests } from '../llm/refusedTurn';
 import {
   __setPersonaModerationDepsForTest,
   setPersonaBlockedHandler,
@@ -132,7 +134,7 @@ interface Game {
   retry: () => Promise<unknown>;
   end: () => Promise<unknown>;
   resign: () => Promise<unknown>;
-  chat: (t: string, voiceCall?: boolean) => Promise<unknown>;
+  chat: (t: string, voiceCall?: boolean, typed?: boolean) => Promise<unknown>;
   state: () => { aiTurnFailed?: unknown; aiThinking: boolean; status: string; gameId: string } | null;
   mine: () => boolean;
   /** The player's i-th move. */
@@ -157,7 +159,7 @@ const GAMES: Game[] = [
     retry: () => c4.retryAiTurn(CHAR),
     end: () => c4.endCONNECT4(CHAR),
     resign: () => c4.resign(CHAR),
-    chat: (text, voiceCall) => c4.handlePlayerChat({ characterId: CHAR, text, voiceCall }),
+    chat: (text, voiceCall, typed) => c4.handlePlayerChat({ characterId: CHAR, text, voiceCall, typed }),
     state: () => c4.getCONNECT4State(CHAR),
     mine: () => {
       const s = c4.getCONNECT4State(CHAR);
@@ -184,7 +186,7 @@ const GAMES: Game[] = [
     retry: () => bs.retryAiTurn(CHAR),
     end: () => bs.endBATTLESHIP(CHAR),
     resign: () => bs.resign(CHAR),
-    chat: (text, voiceCall) => bs.handlePlayerChat({ characterId: CHAR, text, voiceCall }),
+    chat: (text, voiceCall, typed) => bs.handlePlayerChat({ characterId: CHAR, text, voiceCall, typed }),
     state: () => bs.getBATTLESHIPState(CHAR),
     mine: () => {
       const s = bs.getBATTLESHIPState(CHAR);
@@ -232,6 +234,8 @@ beforeEach(async () => {
   openingReply = () => ({ content: [tool('answer', { facts: 'none', line: '' })] });
   chatPushed = [];
   captureSpy.mockReset();
+  errorSpy.mockReset();
+  _resetRefusedTalkForTests();
   popupSpy.mockReset();
   popupSpy.mockImplementation(async () => null);
   getCharacterSpy.mockImplementation(async () => ({
@@ -624,7 +628,6 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
   });
 
   it.each<[string, Reply]>([
-    ['refused', REFUSAL],
     ['empty', { content: [] }],
     ['cut off inside facts', { content: [said(`answer(facts="${SECRET}`)], stopReason: 'max_tokens' }],
     ['a call without a line', { content: [tool('answer', { facts: SECRET })], stopReason: 'max_tokens' }],
@@ -639,6 +642,54 @@ describe.each(GAMES)('$name: what an answer rests on stays with her', (g) => {
     const end = events(`${g.surface}_game_ended`)[0];
     expect(end).toMatchObject({ answers_asked_again: 1, answers_lost: 0 });
     expect(JSON.stringify(captureSpy.mock.calls)).not.toContain(SECRET);
+  });
+
+  it('refused: asked once more with the note chat uses, and the second answer is said', async () => {
+    await ask([REFUSAL, answer('none', 'pretty well for me')]);
+    expect(lines()).toEqual(['pretty well for me']);
+    expect(calls).toHaveLength(2);
+    const [first, second] = calls.map((c) => JSON.stringify(c.messages));
+    expect(first).not.toContain(REFUSED_RETRY_NOTE);
+    expect(second.split(REFUSED_RETRY_NOTE)).toHaveLength(2);
+    expect(second).toContain('how is it going?');
+    expect(second).toContain('What you see on the table');
+    expect(second).not.toContain('We need to give the ships');
+    await waitFor(() => errorSpy.mock.calls.length > 0);
+    expect(errorSpy.mock.calls).toEqual([[g.surface, 'model_refusal', CHAR, expect.objectContaining({ refusal_retry: 'answered' })]]);
+    await g.resign();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ answers_asked_again: 1, answers_lost: 0, refused_calls: 1 });
+  });
+
+  it('empty, then refused: never a third request', async () => {
+    await ask([{ content: [] }, REFUSAL, answer('none', 'too late')]);
+    expect(calls).toHaveLength(2);
+    expect(lines()).toEqual([]);
+    await g.resign();
+    expect(events(`${g.surface}_game_ended`)[0]).toMatchObject({ answers_asked_again: 1, answers_lost: 1, refused_calls: 1 });
+  });
+
+  it('a line refused twice is not in the requests after it, her moves included; the chat keeps it', async () => {
+    await ask([REFUSAL]);
+    script(g);
+    calls = [];
+    expect((await g.move(1)).ok).toBe(true);
+    await waitFor(() => calls.length > 0);
+    await waitFor(g.mine);
+    expect(JSON.stringify(calls[0].messages)).not.toContain('how is it going?');
+    expect(await stored()).toContain('how is it going?');
+  });
+
+  it('a line typed on a call stays in the chat, a spoken one does not (as in chat)', async () => {
+    script(g);
+    await g.open();
+    await waitFor(g.mine);
+    reply = () => answer('none', 'ok');
+    await g.chat('I type this', true, true);
+    await g.chat('I say this', true);
+    await g.chat('no call here', false, true);
+    await drainScopedWrites();
+    const shown = (await chatStore.readAll(CHAR)).filter((m) => m.role === 'user' && !chatRowHidden(m)).map((m) => m.text);
+    expect(shown).toEqual(['I type this', 'no call here']);
   });
 
   it('twice nothing: no line, no stand-in for one, and the game goes on', async () => {

@@ -35,6 +35,7 @@ import { FleetBoard3D } from './FleetBoard3D';
 import { SceneBoundary, SceneFailedNotice } from '../tabletop/SceneGuard';
 import { TableSoundButton } from '../tabletop/TableSoundButton';
 import { startErrorText } from '../tabletop/startError';
+import { noteBoardError, startErrorClass } from '../tabletop/boardErrors';
 import hud from '../tabletop/TabletopHud.module.css';
 
 export interface BattleshipPanelProps {
@@ -105,11 +106,17 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
     else setRematching(false);
   }, [gameStatus]);
 
+  const sceneDown = (why: 'scene_failed' | 'scene_context_lost'): void => {
+    noteBoardError('battleship', characterId, why);
+    setSceneFailed(true);
+  };
+
   const doStart = async (): Promise<void> => {
     setStartErr(null);
     try {
       await start(characterId);
     } catch (err) {
+      noteBoardError('battleship', characterId, startErrorClass(err));
       setStartErr(startErrorText(err, name, t('Fleet Battle is not available in this build yet.'), t));
     }
   };
@@ -120,6 +127,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
     try {
       await rematch(characterId);
     } catch (err) {
+      noteBoardError('battleship', characterId, startErrorClass(err));
       setStartErr(startErrorText(err, name, t('Fleet Battle is not available in this build yet.'), t));
     } finally {
       setRematching(false);
@@ -134,7 +142,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
     <div className={`${hud.panel} ${hud.openSea}`} aria-label={t('Fleet Battle with {name}', { name })}>
       <div className={hud.stage}>
         <div className={hud.boardFill}>
-          <SceneBoundary key={characterId} onFail={() => setSceneFailed(true)}>
+          <SceneBoundary key={characterId} onFail={() => sceneDown('scene_failed')}>
             <FleetBoard3D
               key={characterId}
               game={showLaunch ? null : game}
@@ -142,7 +150,7 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
               onFire={(row, col) => move(characterId, row, col)}
               onPlaceFleet={(ships) => placeFleet(characterId, ships)}
               onRetry={() => void retry(characterId)}
-              onSceneLost={setSceneFailed}
+              onSceneLost={(lost) => (lost ? sceneDown('scene_context_lost') : setSceneFailed(false))}
             />
           </SceneBoundary>
         </div>
