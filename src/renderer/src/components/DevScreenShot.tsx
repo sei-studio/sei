@@ -32,8 +32,8 @@
  *     &nomic=none|busy|check  (same places) the call has no microphone: the
  *                    line and the box to type in; check = busy, with the list
  *                    of microphones open; &group=1 (call) a second companion
- *                    on it; &expanded=1 (chat, &game=1) the chat is hidden
- *                    (270101)
+ *                    on it; &full=1 (chat, &game=1) the game in fullscreen,
+ *                    so the chat is hidden (270101)
  *     &callfail=1  (chat, &game=1: a call from the game could not start)
  *     &ttsfail=1     (call) the voice could not load: notice + unvoiced line
  *                    as the caption with captions off (261121)
@@ -88,7 +88,6 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useCallMicStore } from '../lib/voice/callMic';
-import { writeGameLayout } from '../lib/gameLayoutPref';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
@@ -484,8 +483,9 @@ function seed(): void {
       useBackseatStore.setState({ stream: new MediaStream(), sharingFor: SUI, sourceName: 'Stardew Valley' });
     }
     if (params.get('game') === '1') {
-      if (params.get('expanded') === '1') writeGameLayout({ expanded: true, split: null });
       useMcDashboardStore.getState().setLaunch(SUI, true);
+      // Late: the game view clears the flag as it mounts and unmounts.
+      if (params.get('full') === '1') setTimeout(() => useUiStore.getState().setGameFullscreen(true), 1_000);
     }
   }
   // 261231 (T854): screen=chat&game=1&callfail=1, a call pressed over a game
