@@ -39,6 +39,8 @@ vi.mock('./sceneFactory', () => ({
   },
 }));
 vi.mock('../components/UpdateRailButton', () => ({ UpdateRailButton: () => null }));
+// Draws pixels: the small DOM has no canvas.
+vi.mock('./hud/watchPicture', () => ({ drawWatch: () => undefined, W: 72, H: 40 }));
 vi.mock('../components/PixelPortrait', () => ({ PixelPortrait: () => null }));
 
 // The first test loads half the app; a busy machine needs a while for that.
@@ -61,7 +63,7 @@ beforeEach(async () => {
   scenes.made = 0;
   scenes.fail = false;
   Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [], walks: [] });
-  page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
+  page = await openPage(vi.stubGlobal, { track, town: undefined, islandAccount: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
   await page.unmount();
@@ -310,7 +312,7 @@ describe('the other view', () => {
   it('one quiet button without a word goes there and back, and leaves while a companion is clicked or a page is open', async () => {
     const s = await open();
     const view = (): MiniElement | null => page.find('[data-key="view"]');
-    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', 'Flat or diagonal view', '', false]);
+    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', null, 'View', false]);
     await page.click(view());
     expect(scenes.view).toBe('flat');
     await page.click(view());
@@ -863,7 +865,7 @@ describe('the corners', () => {
   it('the player top left, letters, view, settings and labels top right, three buttons below', async () => {
     const s = await open();
     expect(page.document.querySelectorAll('[data-key]').map((b) => b.getAttribute('data-key')).filter((k) => !/^(face|place):/.test(k!))).toEqual(['you', 'letter', 'view', 'settings', 'help', 'star', 'chat', 'call', 'play']);
-    expect(page.find('[data-key="you"]')!.textContent).toBe('You');
+    expect(page.find('[data-key="you"]')!.textContent).toBe('YouYour card');
     await page.click(page.find('[data-key="you"]'));
     expect(s.island.getState().box).toEqual({ kind: 'card' });
     await page.click(page.find('[data-card-look]'));

@@ -128,7 +128,7 @@ describe('call', () => {
   it('without a model that sees, the switch is off and says why, and the call still goes', async () => {
     const s = await open();
     const { useUiStore } = await import('../lib/stores/useUiStore');
-    await page.act(() => useUiStore.setState({ llmVision: false, llmModel: 'some-model' } as never));
+    await page.act(() => useUiStore.setState({ llmVision: 'no', llmModel: 'some-model' } as never));
     await page.click(page.find('[data-key="call"]'));
     expect(page.find('[data-call-backseat]')!.hasAttribute('disabled')).toBe(true);
     expect(page.find('#island-call-blind')!.textContent.length).toBeGreaterThan(10);
@@ -149,7 +149,7 @@ describe('the card', () => {
     await page.key('Enter');
     await settle();
     expect(cfg.preferred_name).toBe('Mika');
-    expect(page.find('[data-key="you"]')!.textContent).toBe('Mika');
+    expect(page.find('[data-key="you"]')!.textContent).toBe('MikaYour card');
     expect(s.isl().box?.kind).toBe('card');
   });
 });
@@ -275,20 +275,15 @@ describe('the tour', () => {
 
 describe('somebody new', () => {
   it('comes from the Terminal, and is marked until the player was with them', async () => {
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-    try {
       const s = await open();
       await page.act(() => s.data.setState({ characters: [...PARTY, who('b', 'Bo', 3)] } as never));
       expect(shown()).toEqual(['Bo moved in']);
       const { useUiStore } = await import('../lib/stores/useUiStore');
-      await page.act(() => vi.advanceTimersByTime(1500));
+      await page.act(() => new Promise((ok) => setTimeout(ok, 1500)));
       expect(scenes.focus).toContain('b');
       await page.act(() => useUiStore.getState().navigate({ kind: 'character', id: 'b' }));
       await page.act(() => useUiStore.getState().navigate({ kind: 'home' }));
       expect(shown()).toEqual([]);
       expect(s.isl().seen?.homes).toContain('b');
-    } finally {
-      vi.useRealTimers();
-    }
   });
 });

@@ -25,8 +25,12 @@ const check = (name, ok, detail = '') => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
 };
 
-const book = { v: 1, days: [], quests: {}, spots: [], land: [], card: { show: 'picture', title: null } };
-const view = (o = {}) => ({ book, points: {}, finished: [], days: 1, sync: 'saved', unread: 0, unsent: [], ...o });
+const book = () => ({
+  v: 1, quests: {}, titles: {}, talk: {}, today: {}, here: {}, counts: {}, keeps: {}, letters: {},
+  worn: { is: null, at: 0 }, theme: { is: null, at: 0 },
+  card: { since: Date.UTC(2026, 10, 3), show: { is: 'picture', at: 0 }, name: { is: '', at: 0 }, look: { is: null, at: 0 }, picture: { is: null, at: 0 } },
+});
+const view = (o = {}) => ({ book: book(), points: {}, finished: [], days: 1, sync: 'saved', unread: 0, unsent: [], ...o });
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 31, 10);
 const LETTERS = [
@@ -41,7 +45,7 @@ const account = (a, v, letters = [], reply = { ok: true, state: 'sent' }) =>
     for (const [ch, r] of Object.entries({ look, letters: list, read: null, take: true, answer: said, act: look })) {
       ipcMain.removeHandler(`island-account:${ch}`);
       ipcMain.handle(`island-account:${ch}`, (_e, x) => {
-        if (ch === 'act' && x?.do === 'show') look.book.card.show = x.show;
+        if (ch === 'act' && x?.do === 'show') look.book.card.show = { is: x.show, at: 1 };
         return r;
       });
     }
@@ -58,7 +62,7 @@ const shot = async (page, name) => {
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(OUT, `${name}.png`), timeout: 120_000 });
 };
-const key = (page, k) => page.locator(`[data-hud] [data-key="${k}"]`).click();
+const key = (page, k) => page.locator(`[data-key="${k}"]`).click();
 const box = (page, k) => page.locator(`[data-island-box="${k}"]`);
 const esc = async (page) => { await page.keyboard.press('Escape'); await page.waitForTimeout(300); };
 
@@ -85,6 +89,8 @@ async function tidy(page, what) {
       for (let j = i + 1; j < tops.length; j++) {
         const a = tops[i].getBoundingClientRect(), b = tops[j].getBoundingClientRect();
         const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
+        // The card grows out of the player's corner.
+        if ([tops[i], tops[j]].some((e) => e.matches('[data-key="you"]')) && [tops[i], tops[j]].some((e) => e.matches('[data-island-box="card"]'))) continue;
         if (w > 1 && h > 1) out.push(`over each other: ${tops[i].textContent.slice(0, 20) || tops[i].className} / ${tops[j].textContent.slice(0, 20) || tops[j].className} ${Math.round(w)}x${Math.round(h)}`);
       }
     return [...new Set(out)];

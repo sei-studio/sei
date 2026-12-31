@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { newcomersOf } from './useNewcomers';
+
+// The store behind it wants the bridge of a window.
+vi.mock('../../lib/ipcClient', () => ({ sei: {} }));
 
 const party = (...ids: string[]): { id: string; name: string }[] => ids.map((id) => ({ id, name: id }));
 

@@ -1,6 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { TOUR_DONE } from '../../lib/stores/useIslandStore';
 import { boxLight, light, stepAfter, STEPS, tourSpot, tourStep } from './tour';
+
+// The store behind it wants the bridge of a window.
+vi.mock('../../lib/ipcClient', () => ({ sei: {} }));
 
 const box = { w: 460, h: 240 };
 const meets = (p: { x: number; y: number }, r: { left: number; top: number; right: number; bottom: number }): boolean =>
