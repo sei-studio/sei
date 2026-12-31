@@ -547,8 +547,8 @@ img.youFace {
   display: inline-flex;
 }
 
-/* On the icon itself: `.rail svg` gives every icon its own blue. */
-.rail .lowStar > svg {
+/* On the icon itself: `.town svg` gives every icon its own blue. */
+.town .lowStar > svg {
   color: #5b6c93;
 }
 
