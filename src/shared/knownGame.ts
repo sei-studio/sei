@@ -24,6 +24,7 @@
 
 import { GAME_CATALOG } from './games';
 import { backseatGame } from './backseatGames';
+import { WATCH_GAMES, type WatchGame } from './watchGames';
 
 export interface KnownGameMatch {
   /** Catalog id ('roblox', 'minecraft'): what the hint opens and analytics send. */
@@ -125,22 +126,34 @@ function slips(a: string, b: string): number {
   return d[a.length][b.length];
 }
 
+interface Hit {
+  gameId: string;
+  /** The words of the name, or -1 inside a script without spaces. */
+  from: number;
+  to: number;
+  at: number;
+}
+
 /**
- * The catalog game the text names, or null. `text` is the form's free text;
- * nothing here leaves the renderer.
+ * The first of `list` the words name: spelled right, else with a slip or two.
+ * `other` says when the words around a name make it a different game, and
+ * `counts` whether a slip is one (`typed`, `name`).
  */
-export function matchKnownGame(text: string): KnownGameMatch | null {
-  if (!text.trim()) return null;
-  const toks = words(text);
+function findGame(
+  toks: ReadonlyArray<{ w: string }>,
+  list: readonly Key[],
+  other: (gameId: string, next: string | undefined, prev: string | undefined) => boolean,
+  counts: (typed: string, name: string) => boolean = () => true,
+): Hit | null {
   const joined = toks.map((t) => t.w).join('');
-  let best: { gameId: string; from: number; to: number; at: number } | null = null;
+  let best: Hit | null = null;
   const better = (gameId: string, from: number, to: number, at: number): void => {
     if (!best || at < best.at || (at === best.at && to - from > best.to - best.from)) {
       best = { gameId, from, to, at };
     }
   };
 
-  for (const k of keys()) {
+  for (const k of list) {
     if (k.noSpaces) {
       const i = joined.indexOf(k.compact);
       // No word span to cut out of a run of hanzi or kana, so no query.
@@ -156,8 +169,7 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
         acc += toks[j].w;
         if (!k.compact.startsWith(acc)) break;
         if (acc === k.compact) {
-          const next = toks[j + 1]?.w;
-          if (!next || !DIFFERENT_GAME_AFTER[k.gameId]?.includes(next)) better(k.gameId, i, j, offset);
+          if (!other(k.gameId, toks[j + 1]?.w, toks[i - 1]?.w)) better(k.gameId, i, j, offset);
           break;
         }
       }
@@ -168,7 +180,7 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
   // Nothing spelled right: the same whole words, with a slip or two. The first
   // letter has to be right, which keeps other games out.
   if (!best) {
-    for (const k of keys()) {
+    for (const k of list) {
       const allowed = k.noSpaces ? 0 : slipsAllowed(k.compact.length);
       if (!allowed) continue;
       let offset = 0;
@@ -178,16 +190,24 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
           acc += toks[j].w;
           if (acc.length > k.compact.length + allowed) break;
           if (acc.length < k.compact.length - allowed || slips(acc, k.compact) > allowed) continue;
-          const next = toks[j + 1]?.w;
-          if (!next || !DIFFERENT_GAME_AFTER[k.gameId]?.includes(next)) better(k.gameId, i, j, offset);
+          if (!counts(acc, k.compact)) continue;
+          if (!other(k.gameId, toks[j + 1]?.w, toks[i - 1]?.w)) better(k.gameId, i, j, offset);
         }
         offset += toks[i].w.length;
       }
     }
   }
+  return best;
+}
 
-  if (!best) return null;
-  const hit: { gameId: string; from: number; to: number } = best;
+/**
+ * The catalog game the text names, or null. `text` is the form's free text;
+ * nothing here leaves the renderer.
+ */
+export function matchKnownGame(text: string): KnownGameMatch | null {
+  const toks = words(text);
+  const hit = findGame(toks, keys(), (id, next) => !!next && !!DIFFERENT_GAME_AFTER[id]?.includes(next));
+  if (!hit) return null;
   const entry = GAME_CATALOG.find((g) => g.id === hit.gameId);
   if (!entry) return null;
   const bs = entry.backseat ? backseatGame(entry.id) : undefined;
@@ -201,6 +221,29 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
     if (query) match.query = query;
   }
   return match;
+}
+
+let WATCH_KEYS: Key[] | null = null;
+const digits = (s: string): string => s.replace(/\D/g, '');
+
+/**
+ * The game of WATCH_GAMES the text names, or null (261231): not in our catalog,
+ * but your companion can watch it. A number is never a slip and never left
+ * over: "Counter-Strike 1.6" and "Valheim 2" are not the games on the list.
+ */
+export function matchWatchGame(text: string): WatchGame | null {
+  WATCH_KEYS ??= WATCH_GAMES.flatMap((g) =>
+    [g.name, ...(g.aliases ?? [])].map((n) => ({ gameId: g.id, compact: compact(n), noSpaces: false })),
+  );
+  const game = (id: string): WatchGame | undefined => WATCH_GAMES.find((g) => g.id === id);
+  const hit = findGame(
+    words(text),
+    WATCH_KEYS,
+    (id, next = '', prev = '') =>
+      /^\d/.test(next) || !!game(id)?.otherGameAfter?.includes(next) || !!game(id)?.otherGameBefore?.includes(prev),
+    (typed, name) => digits(typed) === digits(name),
+  );
+  return (hit && game(hit.gameId)) ?? null;
 }
 
 /**
