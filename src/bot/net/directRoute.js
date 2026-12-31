@@ -33,8 +33,11 @@ export const OPEN_HEADER = 'x-sei-route'
  * It is also the size from which a request without an answer may be sent
  * again after a stalled check: Cloudflare hands a request to our server only
  * once the whole body is in, and the server reads the whole body before it
- * reserves any playtime. If 40 KB could not get through, a body of at least
- * that size did not either, so nothing was charged and nobody answered it.
+ * reserves any playtime. If 40 KB cannot get through, a body of at least that
+ * size most likely did not either, so it was not charged. Likely, not certain:
+ * the check runs on a connection of its own. On a line that stalls only some
+ * connections, a request that did arrive and is merely slow can be sent and
+ * charged a second time. Only an id the server recognises would rule it out.
  */
 export const CHECK_BYTES = 40 * 1024
 
@@ -176,7 +179,8 @@ export class DirectRoute {
   }
 
   /** The check saw this address take a connection and then go quiet, so a big
-   * request that is still waiting there never arrived.
+   * request that is still waiting there most likely never arrived
+   * (CHECK_BYTES).
    * @param {string} origin */
   isStalled(origin) {
     return this.state.stalled === true && origin !== this.origin

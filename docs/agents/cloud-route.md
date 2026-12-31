@@ -30,6 +30,10 @@ changes: no extra request, no extra wait.
   is free (`REPEATABLE_POSTS`), or when it is bigger than the check and the
   check saw the address stall. Never after an answer began. A new POST that
   costs playtime must not go into `REPEATABLE_POSTS`.
+- Known gap: the check uses its own connection. If the line stalls only some
+  connections, a big request that did arrive and is just slow is sent again
+  and charged twice (a test pins this). Closing it needs a request id the
+  server recognises.
 - The login token goes to the two hosts in `directRoute.js` and nowhere else.
   With `SEI_PROXY_URL` set the whole thing is off.
 - Install it after the system proxy: it sits in front, so the system proxy is

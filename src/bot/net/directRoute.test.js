@@ -268,6 +268,22 @@ describe('the normal address is broken', () => {
     expect(p.events.find((e) => e.name === 'cloud_route_switched').reason).toBe('answer_stopped')
   })
 
+  // Not wanted, but how it is: see CHECK_BYTES. If the server learns to
+  // recognise a repeated request, this becomes one charge.
+  it('KNOWN GAP: only new connections stall, the slow request had arrived: a big one is charged twice, a small one not', async () => {
+    slowMs = 1_000
+    for (const [body, ways] of [[BIG, ['main', 'direct']], [SMALL, ['main']]]) {
+      relays.main.mode = 'ok'
+      charged = []
+      const p = await app()
+      const done = p.post('/v1/messages', body)
+      while (!charged.length) await wait(5)
+      relays.main.mode = { cut: 16_384 }
+      expect(await (await done).text()).toBe(`answer via ${ways.at(-1)}`)
+      expect(charged.map((c) => c.way)).toEqual(ways)
+    }
+  })
+
   it('early: the first request already starts the check', async () => {
     relays.main.mode = { cut: 16_384 }
     const p = await app({ route: { early: true } })

@@ -13,8 +13,9 @@
 //   - nothing of it had been sent (no connection yet), or
 //   - it reads, or costs the player nothing (REPEATABLE_POSTS), or
 //   - it is at least CHECK_BYTES big and the check saw this address take a
-//     connection and go quiet: it cannot have arrived whole, and the server
-//     charges only for a request it has read whole, or
+//     connection and go quiet: it most likely never arrived whole, and the
+//     server charges only for a request it has read whole (the case where
+//     this is wrong: CHECK_BYTES in directRoute.js), or
 //   - the direct address refused it at the door (403 forbidden_origin).
 // Anything else might have been answered and charged, so it is left alone and
 // ends the way it always did. Once an answer has begun nothing is repeated.
