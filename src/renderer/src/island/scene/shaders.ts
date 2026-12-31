@@ -112,24 +112,30 @@ void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff),sz=textureSize(tA,0),
   if(uSelOn>.5){bool in_=abs((ghost?b2.a:b.a)*255.-uSel)<.5;if(!in_){int r=int(uLine);for(int i=0;i<8&&!in_;i++)for(int q=1;q<=r;q++){vec2 d=i<4?vec2(i==0?1:i==1?-1:0,i==2?1:i==3?-1:0):vec2(i<6?1:-1,(i&1)==0?1:-1);if(i>3&&q*10>r*8)break;ivec2 e=p+ivec2(d)*q;if(e.x<0||e.y<0||e.x>=sz.x||e.y>=sz.y)continue;float v=uGhost>.5?texelFetch(tB2,e,0).a:texelFetch(tB,e,0).a;if(abs(v*255.-uSel)<.5){in_=true;on=1.;c=vec3(1.,.972,.89);break;}}}}
  }
  o=vec4(c,on);}`
-export const manVS = `precision highp float;in vec3 position;uniform vec4 uBox;uniform vec2 uSize;out vec2 vP;void main(){vec2 p=uBox.xy+position.xy*uBox.zw;vP=position.xy*uBox.zw;gl_Position=vec4(p/uSize*2.-1.,0.,1.);}`
-export const manFS = (lights: Light[]): string => `precision highp float;precision highp int;precision highp sampler2D;in vec2 vP;uniform sampler2D tMan,tA,tB;uniform vec2 uOff,uCell;uniform vec3 uFoot;uniform float uShadow;uniform vec3 uWorld;out vec4 o;
+/** uView: from picture pixels to the target, either the small picture or, while the camera glides, the screen itself. uPad: room round the cell for its soft edge. */
+export const manVS = `precision highp float;in vec3 position;uniform vec4 uBox,uView;uniform float uPad;out vec2 vP,vS;void main(){vS=uBox.xy-uPad+position.xy*(uBox.zw+2.*uPad);vP=vS-uBox.xy;gl_Position=vec4(vS*uView.xy+uView.zw,0.,1.);}`
+export const manFS = (lights: Light[]): string => `precision highp float;precision highp int;precision highp sampler2D;in vec2 vP,vS;uniform sampler2D tMan,tA,tB;uniform vec4 uBox;uniform float uPart;      // half a screen pixel in picture pixels while the camera glides, else 0
+uniform vec2 uOff,uCell;uniform vec3 uFoot;uniform float uShadow;uniform vec3 uWorld;out vec4 o;
 uniform float uBit,uRim,uSel,uFade;      // a small part of the Portal: how far its front is before its middle, less than 0 for figures | the light line round it | the Portal's number | how much of it there is
+vec4 cell(ivec2 c){return c.x<0||c.y<0||c.x>=int(uBox.z)||c.y>=int(uBox.w)?vec4(0.):texelFetch(tMan,ivec2(uCell)+c,0);}
 bool of_(vec2 c){return all(greaterThanEqual(c,vec2(0.)))&&all(lessThan(c,vec2(${PART}.)))&&texelFetch(tMan,ivec2(uCell+c),0).a>.5;}
 ${night(lights)}float dep(vec4 b){return b.a>.999?99.:dot(floor(b.xyz*255.+.5),vec3(65536.,256.,1.))/16777215.*80.-40.;}
-void main(){ivec2 s=ivec2(gl_FragCoord.xy),p=s+ivec2(uOff);float z=dep(texelFetch(tB,p,0));vec2 f=vec2(s)-uFoot.xy;
+void main(){ivec2 p=ivec2(floor(vS))+ivec2(uOff);float z=dep(texelFetch(tB,p,0));vec2 g=floor(vP),f=g+uBox.xy-uFoot.xy;      // p: the ground behind; f: from their foot, in steps of their own pixels
  if(uShadow>0.){int fl=int(texelFetch(tA,p,0).a*255.+.5);vec2 e=vec2((f.x-1.)/12.,f.y/4.2)/uShadow;if(dot(e,e)>=1.||(fl&4)==0||abs(z-uFoot.z)>.8)discard;o=vec4(.14,.2,.16,.26);return;}
  if(uBit>=0.){vec2 c=floor(vP)-uRim;if(uFoot.z-uBit>=z)discard;
   if(of_(c)){ivec2 q=ivec2(uCell+c);vec3 a=texelFetch(tMan,q,0).rgb;if(uNight>0.)a=mix(a,texelFetch(tMan,q+ivec2(0,${LIT_BELOW}),0).r>.5?min(a*1.04+.02,1.):night_(a,uWorld,0,p),uNight);o=vec4(a,uFade);return;}
   if(uRim>.5&&abs(texelFetch(tB,p,0).a*255.-uSel)>.5)for(float r=1.;r<=uRim;r++)for(int i=0;i<8;i++){if(i>3&&r*10.>uRim*8.)break;vec2 d=i<4?vec2(i==0?1:i==1?-1:0,i==2?1:i==3?-1:0):vec2(i<6?1:-1,(i&1)==0?1:-1);if(of_(c+d*r)){o=vec4(1.,.972,.89,uFade);return;}}
   discard;}
- vec4 t=texelFetch(tMan,ivec2(uCell+floor(vP)),0);if(t.a<.5||uFoot.z-.25-max(-f.y,0.)/29.39*.5>=z)discard;vec3 c=t.rgb;if(uNight>0.)c=mix(c,night_(c,uWorld+vec3(0.,0.,max(-f.y,0.)/29.39),0,p),uNight);o=vec4(c,1.);}`
+ vec4 t=cell(ivec2(g));
+ if(uPart>0.){vec2 a=vP-uPart,b=vP+uPart;ivec2 i=ivec2(floor(a));vec2 w=clamp((vec2(i+1)-a)/(b-a),0.,1.);vec4 c=vec4(0.);      // each screen pixel takes its share, as the ground does
+  for(int n=0;n<4;n++){ivec2 d=ivec2(n&1,n>>1);vec4 q=cell(i+d);if(q.a>.5)c+=vec4(q.rgb*q.rgb,1.)*(d.x==0?w.x:1.-w.x)*(d.y==0?w.y:1.-w.y);}t=c.a>.01?vec4(sqrt(c.rgb/c.a),c.a):vec4(0.);}
+ if(t.a<(uPart>0.?.01:.5)||uFoot.z-.25-max(-f.y,0.)/29.39*.5>=z)discard;vec3 c=t.rgb;if(uNight>0.)c=mix(c,night_(c,uWorld+vec3(0.,0.,max(-f.y,0.)/29.39),0,ivec2(floor(uBox.xy+.5)+g+uOff)),uNight);o=vec4(c,uPart>0.?t.a:1.);}`
 export const blitFS = `precision highp float;precision highp int;precision highp sampler2D;uniform sampler2D tS,tSky,tSkyN;uniform float uNight;uniform vec3 uK;uniform vec2 uSh,uSky;out vec4 o;
 vec4 isle(ivec2 i){return texelFetch(tS,min(i,textureSize(tS,0)-1),0);}
 vec4 sky(ivec2 i){ivec2 n=textureSize(tSky,0),j=ivec2(((i.x%n.x)+n.x)%n.x,clamp(i.y,0,n.y-1));vec4 c=texelFetch(tSky,j,0);return uNight>0.?mix(c,texelFetch(tSkyN,j,0),uNight):c;}
 void part(vec2 p,out ivec2 i,out vec2 w){vec2 a=(p-.5)/uK.x,b=(p+.5)/uK.x;i=ivec2(floor(a));w=clamp((vec2(i+1)-a)/(b-a),0.,1.);}
 void main(){vec2 p=vec2(gl_FragCoord.x,uK.z-gl_FragCoord.y),s=p+uSh,q=p+uSky;
  if(uK.y<.5){vec4 c=isle(ivec2(s/uK.x));o=vec4(c.a>.5?c.rgb:sky(ivec2(floor(q/uK.x))).rgb,1.);return;}      // whole steps: plain squares
- ivec2 i,j;vec2 w,v;part(s,i,w);part(q,j,v);vec4 c=vec4(0.);vec3 k=vec3(0.);                                  // part steps, only on very fine phone screens: each device pixel takes its share
+ ivec2 i,j;vec2 w,v;part(s,i,w);part(q,j,v);vec4 c=vec4(0.);vec3 k=vec3(0.);                                  // part steps, while the camera glides: each device pixel takes its share, so nothing hops and the squares stay even
  for(int n=0;n<4;n++){ivec2 d=ivec2(n&1,n>>1);float a=(d.x==0?w.x:1.-w.x)*(d.y==0?w.y:1.-w.y),b=(d.x==0?v.x:1.-v.x)*(d.y==0?v.y:1.-v.y);vec4 t=isle(i+d),g=sky(j+d);if(t.a>.5)c+=vec4(t.rgb*t.rgb,1.)*a;k+=g.rgb*g.rgb*b;}
  o=vec4(sqrt(c.rgb+k*(1.-c.a)),1.);}`

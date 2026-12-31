@@ -1,11 +1,11 @@
 /**
- * Playtime page (261110): the Sei / ChatGPT / My keys tabs, the own-key
+ * Playtime page (261110): the Sei / ChatGPT / API key tabs, the own-key
  * spend estimate and alert, the Sei-voices fallback notices, and the
  * Settings row that opens the page.
  */
 export const ZH_PLAYTIME_261110: Record<string, string> = {
   "Playtime": "游玩时长",
-  "My keys": "我的密钥",
+  "Use your own AI account": "使用你自己的 AI 账号",
   "Open Playtime": "打开游玩时长",
   "Brain, voice and plan": "大脑、声音和方案",
   "Brain": "大脑",
@@ -23,8 +23,8 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "this week": "本周",
   "Replies per day": "每日回复",
   "Use your own API key or a model on your computer.": "使用你自己的 API 密钥，或电脑上的模型。",
-  "Switch to my keys": "切换到我的密钥",
-  "Switch to my keys?": "切换到我的密钥？",
+  "Switch to API key": "切换到 API 密钥",
+  "Switch to API key?": "切换到 API 密钥？",
   "No key needed": "无需密钥",
   "Change key": "更换密钥",
   "Add key": "添加密钥",
@@ -60,12 +60,12 @@ export const ZH_PLAYTIME_261110: Record<string, string> = {
   "[the free on-device voice couldn't download, try again later]": "[免费的本机语音下载失败，请稍后再试]",
   "[there's no free on-device voice for this language yet, add an ElevenLabs key in Playtime]": "[这个语言还没有免费的本机语音，可以在 Playtime 里添加 ElevenLabs 密钥]",
   "[on-device voice ready]": "[本机语音已就绪]",
-  // T822: My keys waits for the key, and the way back to Sei.
+  // T822: API key waits for the key, and the way back to Sei.
   "You stay on {name} until your key is saved.": "保存密钥之前，仍会使用 {name}。",
-  "i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.": "我没法回复：「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在那里添加密钥，或切换回 Sei。",
+  "i can't reply: Playtime is set to API key, but no key is saved yet. add one there, or switch back to Sei.": "我没法回复：「游玩时长」里选的是「API 密钥」，但还没有保存密钥。请在那里添加密钥，或切换回 Sei。",
   "i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.": "我没法回复：还没有保存 API 密钥。请在「游玩时长」中添加，或登录后使用 Sei。",
   "You're back on Sei. Send your message again.": "已切换回 Sei。请再发一次消息。",
-  "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.": "「游玩时长」里选的是「我的密钥」，但还没有保存密钥。请在「游玩时长」中添加密钥，再一起玩。",
+  "Playtime is set to API key, but no key is saved yet. Add one in Playtime to play together.": "「游玩时长」里选的是「API 密钥」，但还没有保存密钥。请在「游玩时长」中添加密钥，再一起玩。",
   // Ollama in games (T891, 261231).
   "Your Ollama model is slow in games: one answer takes about {seconds} seconds. Pick a smaller model in Playtime, or switch to Sei.": "你的 Ollama 模型在游戏里很慢：一次回答大约要 {seconds} 秒。请在「游玩时长」中选一个更小的模型，或切换到 Sei。",
   "Your Ollama model is too slow for games. Pick a smaller model in Playtime, or switch to Sei.": "你的 Ollama 模型太慢，不适合玩游戏。请在「游玩时长」中选一个更小的模型，或切换到 Sei。",

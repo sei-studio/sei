@@ -41,7 +41,7 @@ export interface ProviderSelectProps {
   onChange: (next: Provider) => void;
   /** Denser trigger sizing for inline use (Settings / modal). */
   compact?: boolean;
-  /** Providers not offered here (Playtime > My keys leaves out the ChatGPT plan, its own tab). */
+  /** Providers not offered here (Playtime > API key leaves out the ChatGPT plan, its own tab). */
   exclude?: readonly Provider[];
 }
 

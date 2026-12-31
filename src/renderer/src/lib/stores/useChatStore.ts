@@ -292,7 +292,7 @@ export function chatFailureLine(err: unknown, named = true): string {
   const own = ownKeyFailureOf(err);
   if (own?.reason === 'no_key') {
     return signedIn()
-      ? t("i can't reply: Playtime is set to My keys, but no key is saved yet. add one there, or switch back to Sei.")
+      ? t("i can't reply: Playtime is set to API key, but no key is saved yet. add one there, or switch back to Sei.")
       : t("i can't reply: no API key is saved yet. add one in Playtime, or sign in to use Sei.");
   }
   if (own?.reason === 'timeout') {

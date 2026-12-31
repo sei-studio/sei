@@ -1,5 +1,5 @@
 /**
- * What a Claude model costs, for the two places one is picked (My keys and
+ * What a Claude model costs, for the two places one is picked (API key and
  * the first-run setup). Product call 261227: an own Anthropic key answers with
  * the picked model, so the price stands next to each. The numbers and their
  * date are in shared/llmUsage.ts.

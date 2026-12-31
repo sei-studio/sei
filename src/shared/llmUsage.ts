@@ -4,7 +4,7 @@
  * Off the Sei cloud, the app keeps its OWN count of what the brain used so
  * the Playtime page can show it: ChatGPT-plan replies this week (the plan's
  * real meter lives at chatgpt.com, we never guess its percent or reset), and
- * for "My keys" an ESTIMATED spend from per-request tokens times the public
+ * for "API key" an ESTIMATED spend from per-request tokens times the public
  * list price of the model. Unknown models are never priced as free: they
  * show tokens only.
  *

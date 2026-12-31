@@ -24,7 +24,7 @@ describe('Playtime deep links', () => {
     expect(read('components/IconRail.tsx')).toContain("onClick={() => navigate({ kind: 'credits', from: 'nav' })}");
   });
 
-  it('the credit wall: ChatGPT to the ChatGPT tab, own key to My keys', () => {
+  it('the credit wall: ChatGPT to the ChatGPT tab, own key to API key', () => {
     const s = read('components/HardStopModal.tsx');
     expect(s).toContain("navigate({ kind: 'credits', tab: 'chatgpt' })");
     expect(s).toContain("navigate({ kind: 'credits', tab: 'mykeys' })");
@@ -37,7 +37,7 @@ describe('Playtime deep links', () => {
     expect(read('lib/popupActions.ts')).toContain("kind: 'credits', tab: 'chatgpt'");
   });
 
-  it('the spend alert opens My keys', () => {
+  it('the spend alert opens API key', () => {
     expect(read('components/playtime/SpendAlertBanner.tsx')).toContain("navigate({ kind: 'credits', tab: 'mykeys' })");
   });
 

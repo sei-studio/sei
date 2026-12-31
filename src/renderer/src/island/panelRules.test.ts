@@ -1,7 +1,7 @@
 /** Panel rules (T845): what is a panel, where Back goes, Escape, and the pause. */
 import { describe, expect, it } from 'vitest';
 import type { View } from '../lib/stores/useUiStore';
-import { escapeStep, isForm, isPanel, nextBack, panelLayout, placeOf, scenePaused, SIDE_MIN_W, type Place } from './panelRules';
+import { escapeStep, hasRail, isForm, isPanel, nextBack, panelLayout, placeOf, scenePaused, SIDE_MIN_W, type Place } from './panelRules';
 
 const at = (view: View, world = false): Place => ({ view, world });
 const home = at({ kind: 'home' });
@@ -46,6 +46,15 @@ describe('layout', () => {
   });
 });
 
+describe('the other companions at the side', () => {
+  it('of a chat, without the rail of the app, and of the page before a call always', () => {
+    const before: View = { kind: 'call', characterId: 'a' };
+    expect([hasRail(chat.view, false, true), hasRail(chat.view, true, true), hasRail(chat.view, false, false)]).toEqual([true, false, false]);
+    expect([hasRail(before, false, true), hasRail(before, true, true), hasRail(before, false, false)]).toEqual([true, true, false]);
+    expect([hasRail(call.view, false, true), hasRail(settings.view, false, true)]).toEqual([false, false]);
+  });
+});
+
 describe('back', () => {
   it('a panel opened from the town has no Back', () => {
     expect(route(chat)).toBeNull();
@@ -75,7 +84,12 @@ describe('back', () => {
   });
   it('the same screen again changes nothing', () => {
     expect(route(chat, page, at({ kind: 'character', id: 'a' }))).toEqual(chat);
-    expect(route(chat, at({ kind: 'chat', characterId: 'b' }))).toEqual(chat);
+    expect(route(settings, chat, at({ kind: 'chat', characterId: 'b' }))).toEqual(settings);
+  });
+  it('another companion on the same page is no step', () => {
+    expect(route(chat, at({ kind: 'chat', characterId: 'b' }))).toBeNull();
+    expect(route(at({ kind: 'call', characterId: 'a' }), at({ kind: 'call', characterId: 'b' }), call)).toBeNull();
+    expect(route(page, at({ kind: 'character', id: 'b' }))).toEqual(page);
   });
 });
 

@@ -1123,7 +1123,7 @@ export const UserConfigSchema = z.object({
   web_search_provider: z.enum(['auto', 'brave', 'tavily', 'serper', 'ddg', 'bing', 'wikipedia']).optional(),
   web_search_api_key: z.string().optional(),
   /**
-   * 261110 Playtime > My keys: "Alert me at $N a month". When on, a one-line
+   * 261110 Playtime > API key: "Alert me at $N a month". When on, a one-line
    * notice shows once a calendar month after the own-key spend ESTIMATE
    * (shared/llmUsage.ts) reaches spend_alert_usd. It only warns, never
    * blocks. spend_alert_fired_month (`YYYY-MM`, main-owned) remembers that

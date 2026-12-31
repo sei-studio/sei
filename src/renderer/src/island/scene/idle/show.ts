@@ -4,7 +4,7 @@ import { SPEED } from '../crowd';
 import type { Engine } from '../engine';
 import { project } from '../camera';
 import { STROLL_SPEED } from '../acts/player';
-import type { Vec3 } from '../math';
+import { clamp, type Vec3 } from '../math';
 import { panOf, Round, SOFT_S, uvOf, type Pose, type Quiet, type Somebody, type World } from './timeline';
 
 export interface IdleOptions {
@@ -26,6 +26,10 @@ export interface Stage {
 }
 /** ms until the player has their view back */
 export const BACK_MS = 320;
+/** Less than this many screen pixels is no other picture. */
+const STILL = 0.004;
+/** Seconds a walker takes from the pixels of the ground to going between them, and back. */
+const FREE_S = 0.3;
 
 function wayOf(w: Walker): number {
   if (!w.going && !w.route.length) return 0;
@@ -40,13 +44,17 @@ function somebody(w: Walker): Somebody {
 
 export class IdleShow {
   pose: Pose | null = null;
-  private drawn = '';
+  /** Where the last picture was, in screen pixels. */
+  private drawn: [number, number] = [NaN, NaN];
+  /** Who walks, 0..1: on whole pixels of the ground, or anywhere between. */
+  private readonly free = new Map<string, number>();
   private readonly round: Round;
   private readonly had: { yaw: number; k: number; pan: [number, number] };
   private readonly world: World;
 
   constructor(private readonly s: Stage, o: IdleOptions) {
     const e = s.engine, [u, v] = uvOf(e.pan, e.yaw);
+    e.glides = true;
     this.had = { yaw: e.yaw, k: e.k, pan: e.pan };
     this.round = new Round({ seed: o.seed ?? Date.now(), seconds: o.seconds, from: { k: e.k, yaw: e.yaw, u, v } });
     this.world = {
@@ -61,14 +69,20 @@ export class IdleShow {
     };
   }
 
-  /** The view is another pixel now than in the last picture. */
-  get due(): boolean { return this.s.engine.offset().join() !== this.drawn; }
-  drew(): void { this.drawn = this.s.engine.offset().join(); }
+  private at(): [number, number] { const e = this.s.engine, o = e.offset(); return [o[0] * e.k + o[2], o[1] * e.k + o[3]]; }
+  /** The view has moved since the last picture. */
+  get due(): boolean { const [x, y] = this.at(), [a, b] = this.drawn; return !(Math.hypot(x - a, y - b) < STILL); }
+  drew(): void { this.drawn = this.at(); }
+  freeOf(id: string): number { return this.free.get(id) ?? 0; }
 
   /** `dt` in seconds. */
   step(dt: number): void {
     const e = this.s.engine, p = this.round.step(dt, this.world);
     if (p.soft) { this.s.paint(); fadeOver(this.s.canvas, SOFT_S * 1000); }
+    for (const w of this.s.crowd.all.values()) {
+      const f = this.freeOf(w.person.id), n = clamp(f + (w.going || w.route.length ? dt : -dt) / FREE_S, 0, 1);
+      if (n !== f) this.free.set(w.person.id, n);
+    }
     if (p.yaw !== e.yaw) { e.yaw = p.yaw; e.dirty = true; }
     e.level(p.k);
     e.pan = panOf(p.u, p.v, p.yaw);
@@ -79,6 +93,7 @@ export class IdleShow {
   end(seen = true): void {
     const e = this.s.engine, h = this.had;
     if (seen) { this.s.paint(); fadeOver(this.s.canvas, BACK_MS); } else over.get(this.s.canvas)?.remove();
+    e.glides = false;
     if (e.yaw !== h.yaw) { e.yaw = h.yaw; e.dirty = true; }
     e.level(h.k);
     e.pan = h.pan;

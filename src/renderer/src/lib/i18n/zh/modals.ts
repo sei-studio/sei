@@ -571,7 +571,6 @@ export const ZH_MODALS: Record<string, string> = {
     'Sei 将停止使用托管云积分，改为使用这台设备上保存的 API 密钥。正在运行的机器人会立即生效。你的订阅在取消前会继续续费。',
   'Switching…': '切换中…',
   'Switch to cloud': '切换到云端',
-  'Switch to my key': '切换到我的密钥',
 
   // ── TopUpModal ──
   'Buy extra credits': '购买额外积分',

@@ -1,8 +1,8 @@
 /**
- * Playtime > My keys (261110, product call 261110; mocks 04 and 05; the
+ * Playtime > API key (261110, product call 261110; mocks 04 and 05; the
  * mocks call it "Local").
  *
- * Not in use: one line and "Switch to my keys". With no key saved that opens
+ * Not in use: what it is and "Switch to API key". With no key saved that opens
  * MyKeysSetup in its place (T822): the switch waits for the key.
  * In use: Brain (provider, model, the saved key masked with Change key: the
  * BYOK rows that used to live in Settings > AI), what this week and this
@@ -65,9 +65,12 @@ export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: M
   if (!active) {
     return (
       <div className={styles.invite} data-testid="mykeys-invite">
-        <p className={styles.inviteLine}>{t('Use your own API key or a model on your computer.')}</p>
+        <div>
+          <p className={styles.inviteLine}>{t('Use your own AI account')}</p>
+          <p className={styles.inviteSub}>{t('Use your own API key or a model on your computer.')}</p>
+        </div>
         <Button kind="primary" size="md" onClick={onSwitch}>
-          {t('Switch to my keys')}
+          {t('Switch to API key')}
         </Button>
       </div>
     );

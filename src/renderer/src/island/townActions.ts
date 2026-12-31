@@ -10,10 +10,10 @@ import { isGameSurfaceOpen, startOrOpenCall } from '../lib/callLaunch';
 import { launchBackseat } from '../lib/gameLaunch';
 import { visionBlocked, visionGateReason } from '../lib/visionGate';
 import { useDataStore } from '../lib/stores/useDataStore';
-import { useIslandStore, type WhoAction } from '../lib/stores/useIslandStore';
+import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
-import { residentOf, type PartyMember } from './people';
+import { lastWith, residentOf, type PartyMember } from './people';
 
 const ui = (): ReturnType<typeof useUiStore.getState> => useUiStore.getState();
 const closeBox = (): void => useIslandStore.getState().setBox(null);
@@ -81,35 +81,31 @@ export function openTerminal(partyFull: boolean): void {
   }
 }
 
-function act(action: WhoAction, id: string, at?: TownBuilding): string | null {
-  if (action === 'chat') openChat(id);
-  else if (action === 'call') openCall(id);
-  else if (action === 'play') openPlay(id, at);
-  else return openShare(id);
-  return null;
+/** The page of one companion with one Call button. It never dials by itself. */
+export function openCallPage(id: string): void {
+  closeBox();
+  ui().navigate({ kind: 'call', characterId: id });
 }
 
-/** An action that needs a companion: straight there with one, else ask who. */
-export function startAction(action: WhoAction, party: readonly PartyMember[], at?: TownBuilding): string | null {
-  if (action === 'call') {
-    const { participants, status } = useVoiceStore.getState();
-    if (participants.length > 0 && (status === 'live' || status === 'connecting')) {
-      closeBox();
-      startOrOpenCall(participants[0]);
-      return null;
-    }
-  }
-  if (party.length === 0) {
-    openTerminal(false);
+export type TownAction = 'chat' | 'call' | 'play' | 'share';
+
+/** An action that needs a companion opens with the last one (lastWith); the page it opens has the others. Returns a line to show, if any. */
+export function startAction(action: TownAction, party: readonly PartyMember[], at?: TownBuilding): string | null {
+  const { participants, status } = useVoiceStore.getState();
+  const onCall = participants.length > 0 && (status === 'live' || status === 'connecting') ? participants[0] : null;
+  if (action === 'call' && onCall) {
+    closeBox();
+    startOrOpenCall(onCall);
     return null;
   }
-  if (party.length === 1) return act(action, party[0].id, at);
-  useIslandStore.getState().setBox({ kind: 'who', action, at });
+  // A share belongs to the call that is running.
+  const who = (action === 'share' && party.find((c) => c.id === onCall)) || lastWith(party);
+  if (!who) openTerminal(false);
+  else if (action === 'chat') openChat(who.id);
+  else if (action === 'call') openCallPage(who.id);
+  else if (action === 'play') openPlay(who.id, at);
+  else return openShare(who.id);
   return null;
-}
-
-export function runWho(action: WhoAction, id: string, at?: TownBuilding): string | null {
-  return act(action, id, at);
 }
 
 /** A click on a building: every one opens something, at once. Returns a line to show, if any. */

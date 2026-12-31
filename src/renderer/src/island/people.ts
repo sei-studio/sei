@@ -8,7 +8,7 @@ import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
 import { byJoining, housesOf, rosterOf, type Roster, type TownMember, type TownSnapshot } from '@shared/town';
 import { playOf } from '@shared/townActs';
 
-export { housesOf };
+export { byJoining, housesOf };
 
 export const PLAYER_ID = 'player';
 export const HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const satisfies readonly BuildingId[];
@@ -16,6 +16,16 @@ export const HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as cons
 export type PartyMember = TownMember;
 
 export type Activity = 'game' | 'call' | 'share' | null;
+
+/**
+ * Whom a button means that names nobody: the companion the player was with
+ * last (the party comes in that order). Before the first chat that is Sui.
+ */
+export function lastWith<T extends PartyMember & { last_launched?: string | null; last_chatted?: string | null }>(party: readonly T[]): T | null {
+  const first = party[0] ?? null;
+  if (!first || first.last_chatted || first.last_launched) return first;
+  return party.find((c) => c.id === DEFAULT_CHARACTER_UUIDS.sui) ?? first;
+}
 
 /** The party member living in this house, or null when it stands empty. */
 export function residentOf<T extends PartyMember>(party: readonly T[], house: BuildingId): T | null {

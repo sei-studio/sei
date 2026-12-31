@@ -5,7 +5,7 @@
  * - ChatGPT tab: On this device / ElevenLabs key. Sei voices (signed in
  *   only, with the "Free allowance" meter) is built but stays hidden until
  *   SEI_VOICES_FOR_CHATGPT_ENABLED (shared/ttsEngine.ts) is turned on.
- * - My keys tab: On this device / ElevenLabs key / Fish Audio key.
+ * - API key tab: On this device / ElevenLabs key / Fish Audio key.
  *
  * The on-device engine (Fast or Kokoro) is a small select inside the "On
  * this device" choice, not a row of its own (founder feedback 261110).

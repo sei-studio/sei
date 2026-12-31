@@ -1,6 +1,6 @@
 /**
  * Playtime page tabs (261110, product call 261110): Sei (the Sei plan on
- * the cloud), ChatGPT (the user's ChatGPT plan as the brain) and My keys
+ * the cloud), ChatGPT (the user's ChatGPT plan as the brain) and API key
  * (own API keys or a local model). Pure, so the selection rules are tested
  * without React.
  */
@@ -12,7 +12,7 @@ export const PLAYTIME_TABS: readonly PlaytimeTab[] = ['sei', 'chatgpt', 'mykeys'
 /**
  * The tab that matches the current setup, where the page opens: the cloud
  * (or a backend main has not reported yet) is Sei; the local backend is
- * ChatGPT when the ChatGPT plan is the provider, otherwise My keys.
+ * ChatGPT when the ChatGPT plan is the provider, otherwise API key.
  */
 export function playtimeTabForSetup(
   backend: 'cloud-proxy' | 'local' | null | undefined,

@@ -458,7 +458,7 @@ export function ChessPanel({ characterId }: ChessPanelProps): React.ReactElement
             ) : null}
             {/* No API key (261203): the engine plays while the companion is
                 quiet. One line, with the same setup action as the usage-limit
-                popup's own-key option (Playtime, My keys). */}
+                popup's own-key option (Playtime, API key). */}
             {game.status === 'active' && game.aiSetup === 'no_api_key' && !game.drawOffer ? (
               <div className={styles.offerBanner} role="status">
                 <span>{t('{name} is quiet until you add an API key.', { name })}</span>

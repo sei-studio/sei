@@ -16,7 +16,7 @@
  *      slot is taken (260731b)
  *   6. Flex spacer
  *   7. Playtime icon — StarIcon (4-point). 261110: opens the Playtime page on
- *      every backend (it has the Sei / ChatGPT / My keys tabs and every
+ *      every backend (it has the Sei / ChatGPT / API key tabs and every
  *      switch, with the sign-in a signed-out "Switch to Sei" needs). Before,
  *      the local backend's star opened its own cloud-switch prompt.
  *   8. Settings icon

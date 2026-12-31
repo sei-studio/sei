@@ -17,7 +17,7 @@ import { FALL_ID, WATER_ID, type Drawn, type Look } from './hit';
 import { bitsAt, PART, PORTAL_MODEL, stepAt, type Bit } from './portal';
 
 /** A figure to draw. */
-export interface Actor { id: string; at: Vec3; row: number; frame: number; sheet: Figure }
+export interface Actor { id: string; at: Vec3; row: number; frame: number; sheet: Figure; /** 0 on whole picture pixels like the ground, 1 anywhere between (only while the camera glides) */ free?: number }
 /** A thing somebody has: a picture that hangs on a foot, theirs or its own. Never clicked. */
 export interface Extra {
   at: Vec3;
@@ -28,6 +28,8 @@ export interface Extra {
   shade: number;
   /** before (-1) or after (1) the figures at the same distance */
   over: number;
+  /** like the figure that has it */
+  free?: number;
 }
 
 /** Row of the sky picture that lies behind the middle of the island. */
@@ -77,6 +79,8 @@ export class Engine {
   night = 0;
   flame = 1;
   dirty = true;
+  /** The camera glides: the picture moves by parts of a screen pixel, and people are drawn on the screen itself, not on the pixels of the ground. */
+  glides = false;
   actors: Actor[] = [];
   extras: Extra[] = [];
   /** Changes when land comes: the picture is bigger then. */
@@ -164,7 +168,7 @@ export class Engine {
     keep(this.manGeo);
     const { uOff, uSize } = this.light.uniforms;
     this.man = keep(material(S.manVS, S.manFS(LIGHTS), {
-      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uBit: { value: -1 }, uRim: { value: 0 }, uSel: { value: 0 }, uFade: { value: 1 }, uWorld: { value: new Vector3() },
+      uLP, uLN, uNight, uFlame, uOff, uSize, tMan: { value: null }, tA: { value: null }, tB: { value: null }, uBox: { value: new Vector4() }, uView: { value: new Vector4() }, uPad: { value: 0 }, uPart: { value: 0 }, uCell: { value: new Vector2() }, uFoot: { value: new Vector3() }, uShadow: { value: 0 }, uBit: { value: -1 }, uRim: { value: 0 }, uSel: { value: 0 }, uFade: { value: 1 }, uWorld: { value: new Vector3() },
     }, { ...FLAT, transparent: true, blending: NormalBlending }));
     keep(data.portal.parts.tex);
     this.blit = keep(material(S.quadVS, S.blitFS, { uNight, tSky, tSkyN, tS: { value: null }, uK: { value: new Vector3() }, uSh: { value: new Vector2() }, uSky: { value: new Vector2() } }, FLAT));
@@ -285,7 +289,7 @@ export class Engine {
 
   private applyK(k: number): void {
     this.k = k;
-    const w = Math.ceil(this.cw / k) + 1, h = Math.ceil(this.ch / k) + 1;
+    const w = Math.ceil(this.cw / k) + 2, h = Math.ceil(this.ch / k) + 2;
     if (!this.S || this.S.width !== w || this.S.height !== h) {
       this.S?.dispose();
       this.S = new WebGLRenderTarget(w, h, { depthBuffer: false, minFilter: NearestFilter, magFilter: NearestFilter, generateMipmaps: false });
@@ -322,19 +326,20 @@ export class Engine {
   /** Art pixels the whole town stands lower than usual, so that a small window does not cut off the highest building. */
   get low(): number {
     if (this.k > this.fit) return 0;
-    if (this.lowFor[0] !== this.yaw || this.lowFor[1] !== this.ch / this.k) this.lowFor = [this.yaw, this.ch / this.k, lowerBy(this.items, this.yaw, this.ch / this.k)];
-    return this.lowFor[2];
+    const h = this.ch / this.k;
+    if (this.lowFor[0] !== this.yaw || this.lowFor[1] !== h || this.lowFor[2] !== this.glides) this.lowFor = [this.yaw, h, this.glides, lowerBy(this.items, this.yaw, h, this.glides)];
+    return this.lowFor[3];
   }
-  private lowFor: [number, number, number] = [NaN, 0, 0];
+  private lowFor: [number, number, boolean, number] = [NaN, 0, false, 0];
   /** the picture pixel in the middle of the screen */
   private centre(): [number, number] {
     const [c, s] = this.cam, X = this.pan[0] * c - this.pan[1] * s, Y = this.pan[0] * s + this.pan[1] * c;
     return [this.origin[2] + (X - Y) * 24, this.origin[3] + AXIS + (X + Y) * 12 - this.low];
   }
-  /** whole picture pixels, then the rest in screen pixels, so nothing trembles by a whole picture pixel */
+  /** whole picture pixels, then the rest in screen pixels, so nothing trembles by a whole picture pixel; whole screen pixels but for a camera that glides */
   offset(): [number, number, number, number] {
     const [x, y] = this.centre(), k = this.k, a = x - this.cw / 2 / k, b = y - this.ch / 2 / k, i = Math.floor(a), j = Math.floor(b);
-    return [i, j, Math.round((a - i) * k), Math.round((b - j) * k)];
+    return this.glides ? [i, j, (a - i) * k, (b - j) * k] : [i, j, Math.round((a - i) * k), Math.round((b - j) * k)];
   }
   /** a spot of the island in canvas pixels */
   screen(p: Vec3): [number, number] {
@@ -381,6 +386,12 @@ export class Engine {
   }
   private get front(): WebGLRenderTarget { return this.ghostReady && this.ghost > 0.5 && this.B ? this.B : this.A; }
 
+  /** A foot in the picture. The ground has whole pixels and so has who stands on it; who walks while the camera glides goes on between them. */
+  foot(a: { at: Vec3; free?: number }): Vec3 {
+    const q = project(a.at, this.cam, this.origin), f = this.glides ? a.free ?? 0 : 0, x = Math.round(q[0]), y = Math.round(q[1]);
+    return [x + (q[0] - x) * f, y + (q[1] - y) * f, q[2]];
+  }
+
   /** Corner of the figure's cell, and its foot, in the picture. */
   private place(a: Actor): { x: number; y: number; footX: number; footY: number; depth: number } {
     const q = project(a.at, this.cam, this.origin), footX = Math.round(q[0]), footY = Math.round(q[1]);
@@ -406,7 +417,12 @@ export class Engine {
       this.men.push(m);
     }
     const far = [...this.actors, ...this.extras, ...bits].map((a) => ['front' in a ? a.order : project(a.at, this.cam, this.origin)[2] - ('tex' in a ? a.over * 0.01 : 0), a] as const).sort((p, q) => q[0] - p[0]);
-    this.men.forEach((m, i) => { const n = i >> 1, a = far[n]?.[1] ?? null; m.mesh.visible = !!a && !(m.shadow && ('front' in a || ('tex' in a && !a.shade))); m.actor = a; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
+    this.men.forEach((m, i) => { const n = i >> 1, a = far[n]?.[1] ?? null; m.actor = a; m.mesh.renderOrder = m.shadow ? n : 1000 + n; });
+    this.only(() => true);
+  }
+  /** Shows only these of what castFigures has laid out. */
+  private only(f: (a: Actor | Extra | Bit) => boolean): void {
+    for (const m of this.men) m.mesh.visible = !!m.actor && f(m.actor) && !(m.shadow && ('front' in m.actor || ('tex' in m.actor && !m.actor.shade)));
   }
   private setBit(a: Bit): void {
     const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, id = this.portal!.id, rim = this.selected === id ? (this.light.uniforms.uLine.value as number) : 0;
@@ -428,7 +444,7 @@ export class Engine {
   }
   private setMan(a: Actor | Extra | Bit, shadow: boolean): void {
     if ('front' in a) { this.setBit(a); return; }
-    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, q = project(a.at, this.cam, this.origin), x = Math.round(q[0]) - o.x, y = Math.round(q[1]) - o.y, g = this.front;
+    const u = this.man.uniforms, o = this.light.uniforms.uOff.value as Vector2, q = this.foot(a), x = q[0] - o.x, y = q[1] - o.y, g = this.front;
     if (shadow) u.uBox.value.set(x - 12, y - 5, 27, 11);
     if ('tex' in a) {
       if (!shadow) u.uBox.value.set(x + a.dx, y + a.dy, a.w, a.h);
@@ -464,16 +480,26 @@ export class Engine {
     const c = this.centre(), turns = ((this.yaw % 360) + 360) % 360;
     const X = 480 - this.cw / 2 / k - (turns / 360) * sw + (c[0] - this.origin[2]) * 0.35 + sw * 8, Y = SKY_ROW - this.ch / 2 / k + (c[1] - this.origin[3] - AXIS) * 0.35;
     u.uSky.value.set(Math.round(X - dx / k), Math.round(Y - dy / k));
-    b.uSky.value.set(Math.round((X % sw) * k), Math.round(Y * k));
+    if (this.glides) b.uSky.value.set((X % sw) * k, Y * k); else b.uSky.value.set(Math.round((X % sw) * k), Math.round(Y * k));
     b.uSh.value.set(dx, dy);
     this.castFigures();
     r.setRenderTarget(this.S);
     r.render(this.quads.light, this.none);
+    const m = this.man.uniforms;
+    m.uView.value.set(2 / this.S!.width, 2 / this.S!.height, -1, -1);
+    m.uPart.value = m.uPad.value = 0;
+    if (this.glides) this.only((a) => 'front' in a);
     r.render(this.folk, this.none);
     b.tS.value = this.S!.texture;
-    b.uK.value.set(k, k % 1 ? 1 : 0, this.ch);
+    b.uK.value.set(k, k % 1 || this.glides ? 1 : 0, this.ch);
     r.setRenderTarget(null);
     r.render(this.quads.blit, this.none);
+    if (!this.glides) return;
+    m.uView.value.set((2 * k) / this.cw, (-2 * k) / this.ch, (-2 * dx) / this.cw - 1, (2 * dy) / this.ch + 1);
+    m.uPart.value = 0.5 / k;
+    m.uPad.value = 1;
+    this.only((a) => !('front' in a));
+    r.render(this.folk, this.none);
   }
 
   /** True while something is see-through; look(..., true) then tells what. */

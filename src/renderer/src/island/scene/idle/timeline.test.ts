@@ -86,7 +86,7 @@ function watch(o: { frame: Frame; seed: number; folk: number; seconds?: number; 
       // in screen widths a second; a walker is the fastest there is
       const v = (Math.hypot(p.u - old.u, p.v - old.v) * p.k) / o.frame.w / dt, most = p.move === 'walk' ? (SPEED * 36 * 1.2 * p.k) / o.frame.w : 0.03, step = 1.5 * p.k / o.frame.w / dt;
       if (v > most + step) throw new Error(`${p.move} jumps ${(v * o.frame.w * dt).toFixed(1)} px`);
-      if (Math.abs(p.yaw - old.yaw) > 5 * dt) throw new Error(`turns by ${p.yaw - old.yaw}`);
+      if (Math.abs(p.yaw - old.yaw) > 7.1 * dt) throw new Error(`turns by ${p.yaw - old.yaw}`);
       if (p.move !== 'walk' && Math.abs(v - speed) > 0.03 * dt * 15 + step) throw new Error(`${p.move} starts or stops at once`);
       speed = v;
     }
@@ -188,19 +188,25 @@ describe('what a move is about', () => {
     expect(at).toBeGreaterThan(40);
     expect(at).toBeLessThan(47);
   });
-  it('a walker does not tremble: the ground moves in the same steps as the figure', () => {
-    const a = one('a', 4, 7.2, { way: 40, to: [1, 0] }), r = new Round({ seed: 2, from: START }), on: number[] = [];
-    for (let i = 0; i < 900; i++) {
-      if (a.way > 0) Object.assign(a, { at: [a.at[0] + SPEED / 30 / 4, 7.2, 1.9], way: a.way - 1 / 30 });
-      const p = r.step(1 / 30, world(f, [a]));
-      if (p.move !== 'walk') continue;
-      const q = project(a.at, camera(p.yaw), [PIVOT[0], PIVOT[1], 0, 0]);
-      on.push((Math.round(q[0]) - p.u) * p.k);
+  it('has no jump of its speed in any move, also while it follows somebody who turns corners', () => {
+    const dt = 1 / 60, a = one('a', 5, 7), b = one('b', 11, 9), c = one('c', 11.7, 9.3), r = new Round({ seed: 6, from: START }), most = new Map<Move, number>();
+    let far = 0, x: [Pose, Pose] | null = null;
+    for (let i = 0; i < 60 * 400 && r.rounds < 3; i++) {
+      // A walk round a square, now and then.
+      const on = i % (60 * 60) < 60 * 30;
+      if (on) { far = (far + SPEED * dt) % 20; const n = Math.floor(far / 5), q = far % 5; a.to = ([[1, 0], [0, 1], [-1, 0], [0, -1]] as const)[n]; a.at = [n === 0 ? 5 + q : n === 1 ? 10 : n === 2 ? 10 - q : 5, n === 1 ? 7 + q : n === 2 ? 12 : n === 3 ? 12 - q : 7, 1.9]; }
+      a.way = on ? 30 - (i % 3600) / 60 : 0;
+      const p = r.step(dt, world(f, [a, b, c]));
+      if (p.soft) x = null;
+      else if (x && x[0].move === p.move) {
+        const q = (g: (o: Pose) => number): number => (g(p) - 2 * g(x![1]) + g(x![0])) * p.k;
+        most.set(p.move, Math.max(most.get(p.move) ?? 0, Math.hypot(q((o) => o.u), q((o) => o.v)), Math.abs(q((o) => o.yaw)) * 5));
+      }
+      x = p.soft ? null : [x?.[1] ?? p, p];
     }
-    expect(on.length).toBeGreaterThan(100);
-    // Once the camera is under way the figure drifts over the screen by less than a pixel from one picture to the next.
-    const d = on.slice(1).map((x, i) => Math.abs(x - on[i]));
-    expect(Math.max(...d.slice(20))).toBeLessThan(2.5);
+    expect([...most.keys()].sort()).toEqual(['near', 'small', 'turn', 'walk', 'way', 'wide']);
+    // Screen pixels from one refresh to the next: far less than the one whole pixel an eye can see hop.
+    for (const [m, v] of most) expect(v, m).toBeLessThan(m === 'walk' ? 0.12 : 0.02);
   });
   it('things in front of houses are solid before the island turns, and turn both ways in turn', () => {
     const { poses } = run([]), t = poses.filter((p) => p.move === 'turn');

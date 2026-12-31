@@ -151,7 +151,7 @@ describe('the fallback', () => {
     const { useIslandStore, isIslandOn } = await import('./useIslandStore');
     const s = useIslandStore.getState();
     s.hydrate({ home_view: 'island' });
-    s.setBox({ kind: 'menu' });
+    s.setBox({ kind: 'guild' });
     s.fail('scene_failed');
     s.fail('context_lost');
     expect(isIslandOn()).toBe(false);
@@ -183,14 +183,15 @@ describe('buildings', () => {
     for (const id of BUILDING_IDS) {
       useIslandStore.getState().setBox(null);
       useUiStore.getState().navigate({ kind: 'home' });
+      useUiStore.setState({ modal: null });
       openBuilding(id, { party, partyFull: false });
-      opened[id] = useIslandStore.getState().box ?? useUiStore.getState().view;
+      opened[id] = useIslandStore.getState().box ?? useUiStore.getState().modal ?? useUiStore.getState().view;
     }
     expect(opened).toEqual({
-      portal: { kind: 'who', action: 'play', at: 'portal' },
-      arcade: { kind: 'who', action: 'play', at: 'arcade' },
-      campfire: { kind: 'who', action: 'call', at: 'campfire' },
-      tower: { kind: 'who', action: 'share', at: 'tower' },
+      portal: { kind: 'games-picker', characterId: 'a', shown: 'portal' },
+      arcade: { kind: 'games-picker', characterId: 'a', shown: 'arcade' },
+      campfire: { kind: 'call', characterId: 'a' },
+      tower: { kind: 'share-screen', characterId: 'a' },
       terminal: { kind: 'awaken' },
       yourHouse: { kind: 'your-house' },
       guild: { kind: 'guild' },

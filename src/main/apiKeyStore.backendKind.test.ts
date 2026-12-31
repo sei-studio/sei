@@ -79,7 +79,7 @@ describe('onAiBackendKindChanged', () => {
     expect(seen).toEqual(['cloud-proxy']);
   });
 
-  it("T823: a key saved for another provider still says My keys, at boot and at sign-in", async () => {
+  it("T823: a key saved for another provider still says API key, at boot and at sign-in", async () => {
     // ChatGPT plan in use, an OpenAI key kept in the slot, no recorded choice.
     setActiveScope('22222222-2222-4222-8222-222222222222');
     const { paths } = await import('./paths');

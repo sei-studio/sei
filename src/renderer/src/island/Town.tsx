@@ -23,6 +23,7 @@ import { QuickChat } from './QuickChat';
 import { createIslandScene, type BuildingId, type BuildingRect, type Hit, type IslandScene } from './sceneFactory';
 import { PlaceBox } from './TownBoxes';
 import { TownIcons } from './TownIcons';
+import { TownPlaces } from './TownPlaces';
 import { openBuilding, openChat, openLook } from './townActions';
 import { useArrowKeys } from './useArrowKeys';
 import { useCloudOnly } from './useCloudOnly';
@@ -295,7 +296,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
 
   const quick = quickWho ? party.find((c) => c.id === quickWho) : undefined;
   // The building a small box belongs to.
-  const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'your-house' ? 'yourHouse' : box?.kind === 'who' || box?.kind === 'empty-house' ? (box.at ?? null) : null;
+  const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'your-house' ? 'yourHouse' : box?.kind === 'empty-house' ? box.at : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
   const roofs = useCallback((): readonly BuildingRect[] => scene?.buildingRects() ?? [], [scene]);
@@ -307,7 +308,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
         ref={hostRef}
         className={idle ? `${styles.stage} ${idleStyles.idle}` : `${styles.stage} ${idleStyles.stage}`}
         data-island-paused={paused}
-        // A press anywhere in the town puts the menu and pickers away; the
+        // A press anywhere in the town puts a building's box away; the
         // quick chat stays until the click lands on something.
         onPointerDown={() => {
           forgetControl();
@@ -316,18 +317,17 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
       />
       {scene && !layout ? (
         <>
-          {/* Before the controls: a heart over a head must not lie on an open menu. */}
+          {/* Before the controls: a heart over a head must not lie on an open box. */}
           <TownIcons town={snapshot} gestures={gestures} scene={scene} drawn={drawn} except={quickWho} />
           <Hud
             party={party}
-            cloud={cloud}
-            activityOf={activityOf}
-            onFace={(id) => setBox({ kind: 'quick-chat', characterId: id })}
+            playerName={playerName}
             onView={() => {
               if (!resting()) scene.setView(scene.view() === 'flat' ? 'diagonal' : 'flat');
             }}
             say={say}
           />
+          <TownPlaces party={party} scene={scene} drawn={drawn} onPerson={(id) => setBox({ kind: 'quick-chat', characterId: id })} onBuilding={(id) => onHit({ kind: 'building', id })} />
           {quick ? (
             <QuickChat
               key={quick.id}
@@ -336,8 +336,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
               drawn={drawn}
             />
           ) : null}
-          {box && place && box.kind !== 'quick-chat' && box.kind !== 'menu' ? (
-            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} say={say} />
+          {box && place && box.kind !== 'quick-chat' ? (
+            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} />
           ) : null}
           {note && !idle ? (
             <p className={styles.toast} role="status">

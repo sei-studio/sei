@@ -144,7 +144,7 @@ describe('SettingsScreen (ui-A1 mode gating)', () => {
     expect(src.includes('useCreditsStore((s) => s.ai_backend_kind)')).toBe(true);
   });
 
-  it('A1.2: provider + api-key rows live on the My keys tab, shown only while it is the setup in use', () => {
+  it('A1.2: provider + api-key rows live on the API key tab, shown only while it is the setup in use', () => {
     const src = readFileSync(MYKEYS_TSX, 'utf-8');
     expect(src.includes('if (!active) {')).toBe(true);
     expect(src.indexOf('<ProviderSelect')).toBeGreaterThan(src.indexOf('if (!active) {'));
@@ -167,7 +167,7 @@ describe('SettingsScreen (ui-A1 mode gating)', () => {
     expect(preamble.includes("aiBackendKind === 'local'")).toBe(false);
   });
 
-  it('A1.4: ProviderSelect is rendered compact on My keys, without the ChatGPT plan (its own tab)', () => {
+  it('A1.4: ProviderSelect is rendered compact on API key, without the ChatGPT plan (its own tab)', () => {
     const src = readFileSync(MYKEYS_TSX, 'utf-8');
     expect(src.includes("from '../ProviderSelect'")).toBe(true);
     expect(src.includes('compact exclude={NO_CHATGPT}')).toBe(true);
@@ -292,7 +292,7 @@ describe('SettingsScreen (D-FIX reset-all-memories unconditional)', () => {
 });
 
 // 261110: the model picker moved to Playtime (PlaytimeParts' ModelSelect,
-// used by the ChatGPT and My keys tabs). The Test probe row was dropped with
+// used by the ChatGPT and API key tabs). The Test probe row was dropped with
 // the move: a bad key or model shows its error line under the Brain row.
 describe('Playtime model picker (W5 china-compat, moved 261110)', () => {
   it('W5.1: the model list rides the typed llm IPC', () => {
@@ -323,9 +323,9 @@ describe('Playtime model picker (W5 china-compat, moved 261110)', () => {
   });
 });
 
-// 261110: voice moved to Playtime (VoicePanel on the ChatGPT and My keys tabs).
+// 261110: voice moved to Playtime (VoicePanel on the ChatGPT and API key tabs).
 describe('Playtime voice panel (W5 china-compat: TTS packs + SenseVoice, moved 261110)', () => {
-  it('V.1: Settings has no Voice group; the voice panel sits on the ChatGPT and My keys tabs', () => {
+  it('V.1: Settings has no Voice group; the voice panel sits on the ChatGPT and API key tabs', () => {
     expect(readFileSync(SETTINGS_TSX, 'utf-8').includes('>Voice<')).toBe(false);
     expect(readFileSync(resolve(PT_DIR, 'ChatgptTab.tsx'), 'utf-8').includes('<VoicePanel mode="chatgpt"')).toBe(true);
     expect(readFileSync(MYKEYS_TSX, 'utf-8').includes('<VoicePanel mode="mykeys"')).toBe(true);

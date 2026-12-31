@@ -1,5 +1,5 @@
 /**
- * T822: choosing My keys never leaves a player with nothing that can answer.
+ * T822: choosing API key never leaves a player with nothing that can answer.
  * Drives the real PlaytimeScreen handlers (flatRender, no DOM) against a fake
  * main that holds the config, the one key slot and the backend.
  */
@@ -71,7 +71,7 @@ async function open(opts: { cfg: Cfg; key?: string | null; owner?: string; signe
   return page;
 }
 
-/** "Switch to my keys", and the confirm when one opens. */
+/** "Switch to API key", and the confirm when one opens. */
 async function pressSwitch(page: FlatRender): Promise<void> {
   page.find(MyKeysTab)!.onSwitch();
   await page.settle();
@@ -126,7 +126,7 @@ beforeEach(() => {
   });
 });
 
-describe('My keys with no key saved', () => {
+describe('API key with no key saved', () => {
   it('a signed-in Sei player who presses the switch and leaves is still on Sei', async () => {
     const page = await open({ cfg: { ai_backend_kind: 'cloud-proxy' } });
     await pressSwitch(page);
@@ -283,7 +283,7 @@ describe('My keys with no key saved', () => {
   });
 });
 
-describe('My keys from a working ChatGPT plan', () => {
+describe('API key from a working ChatGPT plan', () => {
   // The slot may hold a key from before the plan; it is no use to a new provider.
   for (const key of [null, 'sk-older-vendor']) {
     it(`keeps the plan answering until a key is in (${key ? 'old key in the slot' : 'empty slot'})`, async () => {

@@ -680,7 +680,7 @@ export function SettingsScreen(): React.ReactElement {
         ) : null}
 
         {/* ── AI (261110): every AI, model and voice setting moved to the
-            Playtime page (tabs Sei / ChatGPT / My keys); this row opens it.
+            Playtime page (tabs Sei / ChatGPT / API key); this row opens it.
             Web search stays under Games & search. ── */}
         <div className={styles.group}>
           <h3 className={styles.groupTitle}>{t('AI') /* >AI< */}</h3>

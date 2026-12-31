@@ -1,5 +1,5 @@
 /**
- * T823: "Change key" on My keys. A bad key used to replace the working one
+ * T823: "Change key" on API key. A bad key used to replace the working one
  * unchecked, and every message after that failed.
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -48,7 +48,7 @@ async function typeKey(value: string): Promise<FlatRender> {
   return page;
 }
 
-describe('Change key on My keys', () => {
+describe('Change key on API key', () => {
   it('a refused key does not replace the saved one', async () => {
     verdict = 'rejected';
     const page = await typeKey('sk-bad');

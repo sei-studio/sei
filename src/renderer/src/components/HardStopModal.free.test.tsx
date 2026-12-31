@@ -184,7 +184,7 @@ describe('HardStopModal: free options at the wall', () => {
     expect(navigations).toEqual([{ kind: 'credits', tab: 'chatgpt' }]);
   });
 
-  it('F.3: "Use your own API key or a local model" tracks, dismisses first, then opens the Playtime My keys tab', () => {
+  it('F.3: "Use your own API key or a local model" tracks, dismisses first, then opens the Playtime API key tab', () => {
     render();
     button('Use your own API key or a local model').onClick?.();
     expect(h.order).toEqual(['track:own_key', 'acknowledge', 'navigate']);

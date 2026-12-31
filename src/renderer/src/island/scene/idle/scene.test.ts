@@ -4,17 +4,17 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const seen = vi.hoisted(() => ({ drawn: 0, still: 0, views: [] as string[] }));
 vi.mock('../engine', () => ({
   Engine: class {
-    cw = 0; ch = 0; dpr = 1; k = 1; fit = 1; most = 3; pan = [0, 0]; fine = 2; ghost = 0; ghostReady = false; dirty = true; night = 0; actors: unknown[] = []; origin = [7.75, 6.5, 500, 400]; fading = false; cam = [1, 0, 1]; yaw = 0;
+    cw = 0; ch = 0; dpr = 1; k = 1; fit = 1; most = 3; pan = [0, 0]; fine = 2; ghost = 0; ghostReady = false; dirty = true; night = 0; actors: unknown[] = []; origin = [7.75, 6.5, 500, 400]; fading = false; glides = false; cam = [1, 0, 1]; yaw = 0;
     size(w: number, h: number): void { this.cw = w; this.ch = h; }
     level(k: number): void { this.k = k; }
-    offset(): number[] { return [Math.round((this.pan[0] - this.pan[1]) * 24 * this.k), Math.round((this.pan[0] + this.pan[1]) * 12 * this.k)]; }
+    offset(): number[] { const at = [(this.pan[0] - this.pan[1]) * 24, (this.pan[0] + this.pan[1]) * 12]; return [...(this.glides ? at : at.map((v) => Math.round(v * this.k) / this.k)), 0, 0]; }
     reach(): number[] { return [-500, 460, -450, 220]; }
     fadeSet(): number[] { return [1]; }
     drawStill(): void { this.dirty = false; this.ghostReady = false; seen.still++; }
     prepareGhost(): boolean { this.ghostReady = true; return true; }
     setNightSky(): void {}
     held(): number[] { return this.pan; }
-    draw(): void { if (this.dirty) this.drawStill(); seen.drawn++; seen.views.push(`${this.k} ${this.yaw.toFixed(2)} ${this.pan.map((v) => v.toFixed(2)).join(' ')} ${this.ghost.toFixed(1)} ${this.offset()[0]}`); }
+    draw(): void { if (this.dirty) this.drawStill(); seen.drawn++; seen.views.push(`${this.k} ${this.yaw.toFixed(2)} ${this.pan.map((v) => v.toFixed(2)).join(' ')} ${this.ghost.toFixed(1)} ${this.offset()[0] * this.k}`); }
     drawn(): unknown[] { return []; }
     look(): () => object { return () => ({ id: 255, depth: 99 }); }
     pixel(x: number, y: number): number[] { return [x, y]; }
@@ -71,6 +71,7 @@ describe('the idle camera on the scene', () => {
       expect(view()).toBe(had);
     }
     expect(scene.view()).toBe('flat');
+    expect((e as unknown as { glides: boolean }).glides).toBe(false); // whole screen pixels again
   });
   it.each<[string, (t: Awaited<ReturnType<typeof town>>) => void]>([
     ['focus', (t) => t.scene.focus('a')], ['a turn', (t) => t.scene.setView('flat')], ['a new size', (t) => { t.canvas.clientWidth = 1000; size(); }], ['a pause', (t) => t.scene.setPaused(true)], ['a hidden window', () => { doc.hidden = true; hide(); }], ['lost graphics', () => { lose(); }], ['reduced motion', (t) => t.scene.setReducedMotion(true)], ['the end', (t) => t.scene.dispose()],
@@ -123,25 +124,20 @@ describe('the idle camera on the scene', () => {
     expect(seen.drawn - m).toBeGreaterThan(10);
     expect(scene.setIdle({ seed: 1 })).toBe(true);
   });
-  it('draws at most 30 pictures a second, 16 while the island turns, and each pixel of a slow look when it is due', async () => {
-    const { scene, e } = await town();
-    scene.setIdle({ seed: 1 });
-    seen.views = [];
-    run(12_000);
-    const wide = seen.views.map((v) => v.split(' ')[5]), steps = wide.filter((v, i) => i > 0 && v !== wide[i - 1]);
-    expect(steps.length).toBeGreaterThan(20);
-    for (let i = 1; i < steps.length; i++) expect(Math.abs(Number(steps[i]) - Number(steps[i - 1]))).toBeLessThanOrEqual(1);
-    expect(seen.views.length).toBeLessThan(12 * 24);
-    let most = 0, turning = 0;
-    for (let s = 0; s < 170; s++) {
-      const n = seen.drawn, all = seen.still, from = e.yaw;
-      run(1000);
-      most = Math.max(most, seen.drawn - n);
-      if (e.yaw !== from) turning = Math.max(turning, seen.still - all);
+  it('draws a picture for every refresh of a usual screen while it moves, and every second one of a fast screen', async () => {
+    for (const [hz, each] of [[60, 1], [120, 2], [144, 2]] as const) {
+      const { scene } = await town();
+      scene.setIdle({ seed: 1 });
+      run(4000, 1000 / hz); // the first look has faded in and is under way
+      seen.views = [];
+      run(8000, 1000 / hz);
+      expect(Math.abs(seen.views.length - (8 * hz) / each), `${hz}`).toBeLessThan(3);
+      const at = seen.views.map((v) => Number(v.split(' ')[5])), d = at.slice(1).map((v, i) => v - at[i]);
+      // Always the same way by almost the same, and never by a whole pixel at once.
+      expect(Math.max(...d.map(Math.abs))).toBeLessThan(0.5);
+      expect(Math.max(...d.slice(1).map((v, i) => Math.abs(v - d[i])))).toBeLessThan(0.01);
+      scene.dispose();
     }
-    expect(most).toBeLessThanOrEqual(33);
-    expect(turning).toBeGreaterThan(8);
-    expect(turning).toBeLessThanOrEqual(17);
   });
   it('at rest it asks for no more pictures than a town nobody looks at, and goes on at once', async () => {
     const { scene } = await town();

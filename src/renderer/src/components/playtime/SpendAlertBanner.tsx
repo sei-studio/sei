@@ -38,7 +38,7 @@ export function SpendAlertBanner(): React.ReactElement | null {
     setAlert(null);
     void Promise.resolve(sei.usageSpendAlertAck?.()).catch(() => undefined);
   };
-  // One line: the text opens My keys, the x dismisses it.
+  // One line: the text opens API key, the x dismisses it.
   return (
     <div className={styles.alertBanner} role="status" data-testid="spend-alert-banner">
       <button

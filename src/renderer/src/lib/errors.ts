@@ -38,7 +38,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   LAN_NOT_OPEN: "We can't see an open LAN world. In Minecraft, press Esc, choose Open to LAN, then click Start LAN World.",
   // T823: any provider, named by errorCopyText from the tagged message.
   INVALID_API_KEY: OWN_KEY_COPY.refused,
-  LOCAL_NO_API_KEY: "Playtime is set to My keys, but no key is saved yet. Add one in Playtime to play together.",
+  LOCAL_NO_API_KEY: "Playtime is set to API key, but no key is saved yet. Add one in Playtime to play together.",
   RATE_LIMITED: "Anthropic is throttling requests. Wait a minute and try again.",
   NETWORK_OFFLINE: "No internet connection. Reconnect and try again.",
   // 260916: the button this sits under says Launch, not Summon, and "stopped

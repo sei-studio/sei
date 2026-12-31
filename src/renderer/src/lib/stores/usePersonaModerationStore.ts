@@ -7,7 +7,7 @@
  *     the choice.
  *   - 'block': main refused a cloud interaction with a flagged character
  *     (moderation:persona-blocked push). I understand closes it; Switch to
- *     local mode opens Playtime on the My keys tab, the same place the credit
+ *     local mode opens Playtime on the API key tab, the same place the credit
  *     wall's own-key option goes.
  *
  * 261207 follow-up: the quiet window after a close is per character AND

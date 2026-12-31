@@ -11,7 +11,7 @@
  *     &fishkey=1                        a Fish Audio key is saved
  *     &cloudvoice=fish                  Fish picked in Sei > Voice > Advanced
  *     &nokey=1                          no provider key saved (T822: the switch
- *                                       to My keys opens the key setup)
+ *                                       to API key opens the key setup)
  *     &refuse=1                         the provider refuses every key
  *     &alert=1                          the monthly spend alert is on
  *     &part=settings                    the Settings screen instead

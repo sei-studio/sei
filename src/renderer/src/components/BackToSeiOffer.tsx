@@ -2,7 +2,7 @@
  * BackToSeiOffer (T822, T823): one tap back to Sei, shown under a failure of
  * the player's own key or model (the chat line, the game launch panels).
  *
- * An offer, never automatic: the player did press "Switch to my keys". Signed
+ * An offer, never automatic: the player did press "Switch to API key". Signed
  * out there is no Sei plan to go back to, so it renders nothing.
  */
 import React, { useState } from 'react';

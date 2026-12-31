@@ -7,12 +7,12 @@ import { useT } from '../../lib/i18n';
 import { sei } from '../../lib/ipcClient';
 import { useIslandStore } from '../../lib/stores/useIslandStore';
 import { readLook, type Look } from '../figure/look';
-import { pictureKept, pictureSoon, sheetNow, sheetSoon } from '../figure/soon';
-import type { Pixels } from '../figure/sheet';
+import { sheetNow, sheetSoon } from '../figure/soon';
 import type { Dir } from '../figure/types';
 import { IslandIcon } from '../IslandIcon';
 import background from './background.png';
-import { choose, CROPS, rowsOf, START, surprise, TABS, type Crop, type Row, type Tab } from './maker';
+import { Figure } from './Figure';
+import { choose, rowsOf, START, surprise, TABS, type Row, type Tab } from './maker';
 import styles from './YourLook.module.css';
 
 const SIDES: Dir[] = ['f', 'r', 'b', 'l'];
@@ -21,19 +21,6 @@ const UNDO_STEPS = 100;
 const REST_MS = 500;
 /** Longer for a name that is being typed. */
 const NAME_REST_MS = 2000;
-
-/** One standing figure. Keeps the last picture until the next one is there. */
-function Figure({ look, dir = 'f', crop = 'whole', className }: { look: Look; dir?: Dir; crop?: Crop; className?: string }): React.ReactElement {
-  const ref = useRef<HTMLCanvasElement | null>(null);
-  const { x, y, w, h } = CROPS[crop];
-  useLayoutEffect(() => {
-    const show = (p: Pixels): void => ref.current?.getContext('2d')?.putImageData(new ImageData(p.data, p.width, p.height), -x, -y);
-    const kept = pictureKept(look, dir);
-    if (kept) return show(kept);
-    return pictureSoon(look, dir, show);
-  }, [look, dir, x, y]);
-  return <canvas ref={ref} className={className} width={w} height={h} data-crop={crop} aria-hidden="true" />;
-}
 
 /** The arrow keys walk through a row of buttons; Tab leaves it. */
 function onArrows(e: React.KeyboardEvent<HTMLDivElement>): void {

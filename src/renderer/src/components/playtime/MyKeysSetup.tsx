@@ -1,5 +1,5 @@
 /**
- * Playtime > My keys, before the switch (T822): pick a provider and paste its
+ * Playtime > API key, before the switch (T822): pick a provider and paste its
  * key while Sei (or the ChatGPT plan) keeps running. "Save & switch" has
  * PlaytimeScreen's applySwitch check the key, then save it and switch, or
  * leave everything as it was and pass `error` back here (T823).
@@ -119,7 +119,7 @@ export function MyKeysSetup({
                 : busy
                   ? t('Switching…')
                   : keyless || useSaved
-                    ? t('Switch to my keys')
+                    ? t('Switch to API key')
                     : t('Save & switch')}
             </Button>
             {onAnyway && !busy && !edited ? (

@@ -46,7 +46,7 @@ describe('save mode', () => {
 });
 
 describe('block mode', () => {
-  it('shows once, Switch to local mode goes to My keys and is tracked', () => {
+  it('shows once, Switch to local mode goes to API key and is tracked', () => {
     const s = usePersonaModerationStore.getState();
     s.showBlocked({ ...ev, characterId: 'b1' });
     expect(usePersonaModerationStore.getState().prompt).toMatchObject({ mode: 'block', characterId: 'b1', surface: 'call' });

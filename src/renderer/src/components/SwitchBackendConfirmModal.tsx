@@ -39,7 +39,7 @@ export interface SwitchBackendConfirmModalProps {
 
 /**
  * What else a switch does, one line each: the free on-device voice it
- * downloads, and a paid Sei plan that keeps renewing. Shared with the My keys
+ * downloads, and a paid Sei plan that keeps renewing. Shared with the API key
  * setup (T822), which switches without this modal.
  */
 export function useSwitchNotes(direction: 'cloud-proxy' | 'local', via?: 'chatgpt'): string[] {
@@ -110,7 +110,7 @@ export function SwitchBackendConfirmModal({
     ? t('Switch to Sei?')
     : toChatgpt
       ? t('Use your ChatGPT plan?')
-      : t('Switch to my keys?');
+      : t('Switch to API key?');
   const line = toCloud
     ? t('Your companions will think and speak with Sei, on your Sei plan.')
     : toChatgpt
@@ -124,7 +124,7 @@ export function SwitchBackendConfirmModal({
       ? t('Switch to Sei')
       : toChatgpt
         ? t('Use ChatGPT plan')
-        : t('Switch to my keys');
+        : t('Switch to API key');
 
   return (
     <ModalShell

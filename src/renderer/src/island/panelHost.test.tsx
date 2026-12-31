@@ -230,23 +230,13 @@ describe('Escape', () => {
 
 describe('the return tile and the town', () => {
   const tile = (): MiniElement | null => page.document.querySelectorAll('button').find((b) => b.textContent === 'Call' && !b.hasAttribute('data-key') && !b.closest('[data-island-quick-chat]') && !b.className.includes('ico')) ?? null;
-  it('steps aside for the "who?" list and comes back', async () => {
+  it('steps aside for a box over a building, and comes back', async () => {
     const s = await open();
     await call(s);
     expect(tile()).not.toBeNull();
-    await page.click(page.button('Play'));
-    expect(page.find('[data-island-who]')).not.toBeNull();
-    expect(tile()).toBeNull();
-    await page.key('Escape');
-    expect(page.find('[data-island-who]')).toBeNull();
-    expect(tile()).not.toBeNull();
-  });
-  it('steps aside for a box over a building, but not for the menu', async () => {
-    const s = await open();
-    await call(s);
     await page.act(() => scenes.hit({ kind: 'building', id: 'guild' }));
     expect(tile()).toBeNull();
-    await page.click(page.button('Menu'));
+    await page.key('Escape');
     expect(tile()).not.toBeNull();
   });
 });
@@ -263,7 +253,7 @@ describe('the line under a clicked companion', () => {
     for (const b of quick().querySelectorAll('button')) expect([b.getAttribute('title'), b.textContent, b.hasAttribute('tabindex')]).toEqual([b.getAttribute('aria-label'), '', false]);
     expect(page.document.activeElement).toBe(quick().querySelector('input'));
   });
-  it('the face opens their page, and closing that goes back to the face in the corner', async () => {
+  it('the face opens their page, and closing that gives the focus back', async () => {
     await open();
     await page.act(() => page.button('Ann')!.focus());
     await page.click(page.button('Ann'));
@@ -388,10 +378,10 @@ describe('quick chat', () => {
   it('goes when she is removed from elsewhere, and the corner buttons are back', async () => {
     const s = await open();
     await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
-    expect(page.find('[data-key="menu"]')).toBeNull();
+    expect(page.find('[data-key="settings"]')).toBeNull();
     await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
     expect(s.island.getState().box).toBeNull();
-    expect(page.find('[data-key="menu"]')).not.toBeNull();
+    expect(page.find('[data-key="settings"]')).not.toBeNull();
   });
   it('stays when somebody else is removed', async () => {
     const s = await open();
@@ -402,15 +392,10 @@ describe('quick chat', () => {
 });
 
 describe('the buildings with games', () => {
-  it.each(['portal', 'arcade'] as const)('the %s opens the picker with its own games, also after "who?"', async (id) => {
-    const s = await open({}, [PARTY[0]]);
+  it.each(['portal', 'arcade'] as const)('the %s opens the picker with its own games and the companion of the last time', async (id) => {
+    const s = await open({}, [PARTY[0], { ...PARTY[1], last_chatted: '2026-02-01' }]);
     await page.act(() => scenes.hit({ kind: 'building', id }));
-    expect(s.ui.getState().modal).toEqual({ kind: 'games-picker', characterId: 'a', shown: id });
-    await page.act(() => { s.ui.setState({ modal: null }); s.data.setState({ characters: PARTY } as never); });
-    await page.act(() => scenes.hit({ kind: 'building', id }));
-    expect(s.island.getState().box).toEqual({ kind: 'who', action: 'play', at: id });
-    await page.click(page.find('[data-island-who]')!.querySelectorAll('button')[0]);
-    expect(s.ui.getState().modal).toMatchObject({ kind: 'games-picker', shown: id });
+    expect(s.ui.getState().modal).toEqual({ kind: 'games-picker', characterId: 'bb', shown: id });
   });
   it('Play in the corner has all of them', async () => {
     const s = await open({}, [PARTY[0]]);
@@ -637,9 +622,9 @@ describe('when the graphics go', () => {
 });
 
 describe('the keyboard', () => {
-  it('a menu takes the focus and the arrow keys, and gives the focus back', async () => {
+  it('a list takes the focus and the arrow keys, and gives the focus back', async () => {
     await open();
-    await page.act(() => page.button('Menu')!.focus());
+    await page.act(() => page.button('Your house')!.focus());
     await page.key('Enter');
     const items = page.document.querySelectorAll('[role^="menuitem"]');
     const now = (): number => items.indexOf(page.document.activeElement);
@@ -654,9 +639,19 @@ describe('the keyboard', () => {
     await page.key('End');
     expect(now()).toBe(items.length - 1);
     await page.key('Escape');
-    expect(focused()).toBe('menu');
+    expect(focused()).toBe('place:yourHouse');
   });
-  it('goes back to what opened a screen, a list or a box', async () => {
+  it('reaches every companion and every building, by name', async () => {
+    const s = await open();
+    const names = page.find('[aria-label="Places"]')!.querySelectorAll('button').map((b) => b.textContent);
+    expect(names).toEqual(['Ann', 'Ben', 'Portal', 'Arcade', 'Guild', 'Campfire', 'Tower', 'Terminal', 'Workshop', 'Your house', 'Empty house', "Ann's house", "Ben's house", 'Empty house', 'Empty house']);
+    await page.act(() => page.button('Campfire')!.focus());
+    await page.key('Enter');
+    expect(s.ui.getState().view).toMatchObject({ kind: 'call' });
+    await page.key('Escape');
+    expect(focused()).toBe('place:campfire');
+  });
+  it('goes back to what opened a screen or a box', async () => {
     await open();
     const from = async (label: string): Promise<void> => {
       await page.act(() => page.button(label)!.focus());
@@ -667,41 +662,32 @@ describe('the keyboard', () => {
     await page.key('Escape');
     expect(focused()).toBe('face:a');
     await from('Chat');
-    expect(focused()).toBe('menuitem');
-    await page.key('Enter');
     expect(panel()).toBe('chat');
     await page.key('Escape');
     expect(focused()).toBe('chat');
-    await from('Menu');
-    await page.click(page.button('Guild'));
+    await from('Guild');
     expect(page.find('[data-island-box]')).not.toBeNull();
     await page.key('Escape');
-    expect(focused()).toBe('menu');
+    expect(focused()).toBe('place:guild');
   });
   it('stays where it is after a click on the island itself', async () => {
     await open();
-    await page.click(page.button('Menu'));
+    await page.click(page.button('Your house'));
     await page.click(page.find('[data-island-paused]'));
     expect(page.find('[role="menu"]')).toBeNull();
     expect(page.document.active).toBeNull();
   });
+});
+
+describe('the way to everybody', () => {
   it('faces say what somebody is doing, in the words of the side rail', async () => {
     const s = await open();
     await call(s);
     await page.act(() => s.data.setState({ summons: { bb: { kind: 'online' } } } as never));
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'a' }));
     expect(page.button('Ann, on a call')).not.toBeNull();
     expect(page.button('Ben, playing a game')).not.toBeNull();
   });
-});
-
-describe('the menu and the party row', () => {
-  it('has no line that only repeats a button, and none for a building that does nothing yet', async () => {
-    await open();
-    await page.click(page.button('Menu'));
-    const lines = [...page.document.querySelectorAll('[role^="menuitem"]')].map((e) => e.textContent);
-    expect(lines).toEqual(['Awaken a companion', 'Your look', 'Share your screen', 'Guild', 'Settings', 'Side rail', 'Classic home']);
-  });
-
   it('opening World from the town counts as browsing it', async () => {
     const full = [...PARTY, who('ccc', 'Cat'), who('dddd', 'Dan')];
     const s = await open({}, full);
@@ -713,10 +699,13 @@ describe('the menu and the party row', () => {
     merged.mockResolvedValue({ characters: [{ id: 'far', name: 'Far', source: 'cloud' }, { id: 'a', name: 'Ann', source: 'both' }, { id: 'gone', name: 'Gone', source: 'cloud' }] });
     const s = await open({}, [...PARTY, who('ccc', 'Cat')]);
     await page.act(() => s.data.setState({ recentlyDeletedIds: new Set(['gone']) }));
+    // They take a place: with three others the terminal has only World left.
+    await page.act(() => scenes.hit({ kind: 'building', id: 'terminal' }));
+    expect(s.ui.getState().homeTab).toBe('world');
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'a' }));
     const face = page.button('Far, Stored in cloud');
     expect(face?.getAttribute('data-cloud')).toBe('true');
     expect(page.document.querySelectorAll('[data-cloud]')).toHaveLength(1);
-    expect(page.button('Awaken a companion')).toBeNull();
     await page.click(face);
     expect(s.ui.getState().view).toEqual({ kind: 'chat', characterId: 'far' });
   });
@@ -727,6 +716,92 @@ describe('the menu and the party row', () => {
     await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
     await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
     expect(merged).not.toHaveBeenCalled();
+  });
+});
+
+describe('the companions beside a page', () => {
+  const rail = (): MiniElement | null => page.find('[data-island-rail]');
+  const faces = (): string[] => rail()!.querySelectorAll('button').map((b) => b.getAttribute('aria-label')!);
+  const viewOf = (s: Stores): unknown => s.ui.getState().view;
+
+  it('Chat opens with the last one; the rail changes to another, and closing leads to the town', async () => {
+    const party = [PARTY[0], { ...PARTY[1], last_chatted: '2026-02-01' }];
+    const s = await open({}, party);
+    // Opening a chat reads that companion again.
+    Object.assign((globalThis as unknown as { window: { sei: object } }).window.sei, { getCharacter: async (id: string) => party.find((c) => c.id === id) });
+    await page.click(page.find('[data-key="chat"]'));
+    expect(viewOf(s)).toEqual({ kind: 'chat', characterId: 'bb' });
+    expect(faces()).toEqual(['Ann', 'Ben']);
+    expect(rail()!.querySelector('[aria-current]')!.getAttribute('aria-label')).toBe('Ben');
+    await page.click(rail()!.querySelectorAll('button')[0]);
+    expect(viewOf(s)).toEqual({ kind: 'chat', characterId: 'a' });
+    expect(page.find('[data-island-back]')).toBeNull();
+    await page.key('Escape');
+    expect(panel()).toBeNull();
+  });
+  it('before anybody was talked to it is Sui', async () => {
+    const sui = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
+    const s = await open({}, [...PARTY, { ...who(sui, 'Sui'), created: '2020-01-01' }]);
+    await page.click(page.find('[data-key="chat"]'));
+    expect(viewOf(s)).toEqual({ kind: 'chat', characterId: sui });
+  });
+  it('Call and the campfire show one companion and one button; only that button dials', async () => {
+    const s = await open();
+    for (const go of [() => page.click(page.find('[data-key="call"]')), () => page.act(() => scenes.hit({ kind: 'building', id: 'campfire' }))]) {
+      await go();
+      expect(viewOf(s)).toMatchObject({ kind: 'call' });
+      expect(page.document.querySelectorAll('[data-island-call]')).toHaveLength(1);
+      await page.click(rail()!.querySelectorAll('button')[0]);
+      await page.click(rail()!.querySelectorAll('button')[1]);
+      expect(viewOf(s)).toEqual({ kind: 'call', characterId: 'bb' });
+      await page.click(page.find('[data-island-call]'));
+      expect(viewOf(s)).toEqual({ kind: 'voice-call', characterId: 'bb' });
+      expect(rail()).toBeNull();
+      await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    }
+  });
+  it('Call with a call running goes to that call', async () => {
+    const s = await open();
+    await call(s);
+    await page.click(page.find('[data-key="call"]'));
+    expect(viewOf(s)).toEqual({ kind: 'voice-call', characterId: 'a' });
+  });
+  it('is not there with one companion, nor for the chat next to the rail of the app', async () => {
+    const s = await open({}, [PARTY[0]]);
+    await page.click(page.find('[data-key="call"]'));
+    expect([panel(), rail()]).toEqual(['call', null]);
+    await page.act(() => { s.data.setState({ characters: PARTY } as never); s.island.setState({ showRail: true }); });
+    expect(rail()).not.toBeNull();
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'a' }));
+    expect(rail()).toBeNull();
+  });
+  it('the page before a call closes when that companion is removed elsewhere', async () => {
+    const s = await open();
+    await page.act(() => s.ui.getState().navigate({ kind: 'call', characterId: 'a' }));
+    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
+    expect(panel()).toBeNull();
+  });
+  it('nobody to talk to: every button leads to the terminal', async () => {
+    const s = await open({}, []);
+    for (const key of ['chat', 'call', 'screen', 'play']) {
+      await page.click(page.find(`[data-key="${key}"]`));
+      expect(viewOf(s), key).toEqual({ kind: 'awaken' });
+      await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    }
+  });
+});
+
+describe('the corners', () => {
+  it('the player top left, view and settings top right with room for the inbox, and no menu or faces', async () => {
+    const s = await open();
+    expect(page.document.querySelectorAll('[data-key]').map((b) => b.getAttribute('data-key')).filter((k) => !/^(face|place):/.test(k!))).toEqual(['you', 'view', 'settings', 'star', 'chat', 'call', 'screen', 'play']);
+    expect(page.find('[data-island-slot="inbox"]')!.hasAttribute('hidden')).toBe(true);
+    expect(page.find('[data-key="you"]')!.textContent).toBe('You');
+    await page.click(page.find('[data-key="you"]'));
+    expect(panel()).toBe('look');
+    await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    await page.click(page.find('[data-key="settings"]'));
+    expect(panel()).toBe('settings');
   });
 });
 

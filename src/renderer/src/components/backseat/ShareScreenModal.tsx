@@ -54,6 +54,8 @@ import {
   pickHintedSource,
   type BackseatGameSelection,
 } from '../../../../shared/backseatGames';
+import { CompanionSwitch } from '../CompanionSwitch';
+import { launchBackseat } from '../../lib/gameLaunch';
 import { ModalShell, ModalFooter } from '../ModalShell';
 import { Button } from '../Button';
 import { Toggle } from '../Toggle';
@@ -108,6 +110,9 @@ export function ShareScreenModal({
   const onCall = useVoiceStore(
     (s) => s.participants.includes(characterId) && s.status !== 'error',
   );
+
+  // Any call, with anyone: the share belongs to it then.
+  const inCall = useVoiceStore((s) => s.participants.length > 0 && s.status !== 'error');
 
   // macOS Screen Recording (260929): 'checking' until main has answered,
   // 'blocked' shows ScreenAccessGate instead of the picker, 'ready' lists.
@@ -313,6 +318,8 @@ export function ShareScreenModal({
       onClose={closeModal}
     >
       <div className={styles.root}>
+        {/* A share that starts a call can still be with somebody else (island, T845). */}
+        {!inCall && !game ? <CompanionSwitch characterId={characterId} onPick={launchBackseat} /> : null}
         {/* The second sentence appears only when there is no call yet: telling
             someone they are about to start a call they are already on is
             noise. One paragraph, not two, because .root's flex gap would put a

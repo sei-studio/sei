@@ -8,11 +8,12 @@
  *
  * The picture is only ever shown in whole steps of size, because anything between makes some pixels wider than others. So the
  * camera never zooms: it moves at one size, comes to rest, and a pose with `soft` says that the picture before it should fade
- * over into this one. Within one size there is no jump, ever.
+ * over into this one. Within one size there is no jump, ever, and no jump of the speed either: every move starts and ends
+ * slowly, also when it ends early or loses the one it follows.
  *
  * Places are kept as [u, v]: how far the middle of the screen lies from the island's axis, in picture pixels to the right and down.
  */
-import { AXIS, camera, DIAGONAL, ease, FLAT, nearest, project } from '../camera';
+import { AXIS, camera, DIAGONAL, FLAT, nearest, project } from '../camera';
 import { PIVOT } from '../layout';
 import { clamp, type Vec3 } from '../math';
 import { SMALL, WAYS } from './spots';
@@ -23,7 +24,9 @@ export const VIEWS = [FLAT, DIAGONAL] as const;
 /** Seconds one move takes, and one picture takes to become another. */
 export const MOVE_S = 30, SOFT_S = 1.6;
 /** A turn is not made shorter than this for filming: it would only be faster. */
-const TURN_S = 22, TURN_LEAST = 16;
+const TURN_S = 14, TURN_LEAST = 12;
+/** Seconds until a move has its speed, and from there back to rest; the same when it has to end early, or soon. */
+const RAMP_S = 2.4, STOP_S = 2, RUSH_S = 1.2;
 /** Things in front of houses are see-through. Before a turn they come back, in this time. */
 const CLEAR_S = 0.7;
 /** How fast, in screen widths a second. */
@@ -34,6 +37,8 @@ const WALKS_S = 2.4, WALKS_FAR_S = 4;
 const STAY_S = 4;
 /** How far the camera looks ahead of a walker, in tiles, and how lazily it follows, in seconds. */
 const AHEAD = 1.4, LAZY = 0.9;
+/** Seconds in which the camera looks the other way after a corner. */
+const TURNS_S = 0.7;
 /** How much of half a screen may lie past the end of the island; less where all of it is seen, it only drifts to the side there. */
 const PAST = 0.5, PAST_WIDE = 0.35;
 const BODY = 0.7;
@@ -101,6 +106,24 @@ export function uvOf([x, y]: readonly [number, number], yaw: number): UV {
   return [(X - Y) * 24, (X + Y) * 12];
 }
 
+/** 0 to 1, with a speed and a change of speed that start and end at 0. */
+export const soften = (f: number): number => { f = clamp(f, 0, 1); return Math.min(1, f * f * f * (f * (f * 6 - 15) + 10)); };
+/** How far along a way of `all` one is after `t` seconds: slowly up to `fast`, along, and slowly to rest. `ends`: when it is there. */
+export function along(all: number, fast: number, t: number): { at: number; ends: number } {
+  const top = Math.min(fast, all / RAMP_S), ends = top > 0 ? all / top + RAMP_S : 0;
+  /** What the ramp adds up to until x of it: at its end half of what the full speed would have gone. */
+  const ramp = (x: number): number => top * RAMP_S * (x * x * x - (x * x * x * x) / 2);
+  if (t >= ends) return { at: all, ends };
+  if (t < RAMP_S) return { at: ramp(t / RAMP_S), ends };
+  if (t > ends - RAMP_S) return { at: all - ramp((ends - t) / RAMP_S), ends };
+  return { at: top * (t - RAMP_S / 2), ends };
+}
+/** The nearest spot where every picture pixel fills whole screen pixels: there a move begins and ends, so that a picture at rest is sharp. */
+export function sharp([u, v]: UV, f: Frame, k: number): UV {
+  const on = (x: number, half: number): number => (Math.round((x - half) * k) + half * k) / k;
+  return [on(u, f.w / 2 / k), on(v, f.h / 2 / k)];
+}
+
 /** The three sizes: all of it, the middle, close. */
 export function sizes(f: Frame): [number, number, number] {
   const close = clamp(Math.floor(Math.min(f.w / LEAST_W, f.h / LEAST_H)), f.fit + 1, f.most);
@@ -127,7 +150,7 @@ export class Way {
   private readonly s: number[] = [0];
   constructor(points: readonly UV[]) {
     let p = [...points];
-    for (let n = 0; n < 4 && p.length > 2; n++) {
+    for (let n = 0; n < 6 && p.length > 2; n++) {
       const q: UV[] = [p[0]];
       for (let i = 0; i < p.length - 1; i++) { if (i > 0) q.push(mix(p[i], p[i + 1], 0.25)); if (i < p.length - 2) q.push(mix(p[i], p[i + 1], 0.75)); }
       p = [...q, p[p.length - 1]];
@@ -139,7 +162,7 @@ export class Way {
   at(d: number): UV {
     const { p, s } = this;
     let i = 1;
-    while (i < p.length - 1 && s[i] < d) i++;
+    for (let hi = p.length - 1; i < hi;) { const m = (i + hi) >> 1; if (s[m] < d) i = m + 1; else hi = m; }
     return p.length < 2 || s[i] === s[i - 1] ? p[0] : mix(p[i - 1], p[i], clamp((d - s[i - 1]) / (s[i] - s[i - 1]), 0, 1));
   }
   /** `long` of it, from `from` on. */
@@ -155,7 +178,7 @@ export function dice(seed: number): () => number {
   return () => { a = (a + 0x6d2b79f5) >>> 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 }
 
-interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; /** nothing moves */ hold?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; s: number; v: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; snap: UV; left: boolean; stay: number } }
+interface Shot { move: Move; k: number; yaw: number; soft: boolean; t: number; /** seconds it may take */ last: number; ending: boolean; /** ends for somebody who walks */ rush?: boolean; /** nothing moves */ hold?: boolean; turn?: { from: number; to: number; a: UV; b: UV }; way?: Way; fast: number; /** seconds of its way that are done; `rate` of 1 while it is under way, on to 0 when it ends early */ done: number; rate: number; rest: number; who?: string[]; cam?: { v: [number, number]; aim: UV; /** the way they look, turned to slowly */ to: [number, number]; left: boolean; stay: number } }
 
 export class Round {
   private readonly roll: () => number;
@@ -190,9 +213,9 @@ export class Round {
     s.t += dt;
     // The new picture stands still until it can be seen.
     if (!s.soft || s.t > SOFT_S * 0.35 || s.cam) this.go(s, dt, w);
-    if (s.turn) this.yaw = s.turn.from + (s.turn.to - s.turn.from) * ease((s.t - this.lead(s)) / this.turnS);
+    if (s.turn) this.yaw = s.turn.from + (s.turn.to - s.turn.from) * soften((s.t - this.lead(s)) / this.turnS);
     const turning = !!s.turn && s.t > this.lead(s) && this.yaw !== s.turn.to;
-    return { move: s.move, k: s.k, yaw: this.yaw, u: this.at[0] + (s.cam?.snap[0] ?? 0), v: this.at[1] + (s.cam?.snap[1] ?? 0), soft, turning, clear: s.turn && this.yaw !== s.turn.to ? clamp((this.lead(s) - s.t) / CLEAR_S, 0, 1) : 1, rest: !!s.hold };
+    return { move: s.move, k: s.k, yaw: this.yaw, u: this.at[0], v: this.at[1], soft, turning, clear: s.turn && this.yaw !== s.turn.to ? clamp((this.lead(s) - s.t) / CLEAR_S, 0, 1) : 1, rest: !!s.hold };
   }
 
   private get turnS(): number { return Math.max(TURN_LEAST, Math.min(TURN_S, (this.seconds * TURN_S) / MOVE_S)); }
@@ -207,16 +230,16 @@ export class Round {
 
   private go(s: Shot, dt: number, w: World): void {
     if (s.hold) return;
-    if (s.turn) { this.at = mix(s.turn.a, s.turn.b, ease((s.t - this.lead(s)) / this.turnS)); return; }
+    if (s.turn) { this.at = mix(s.turn.a, s.turn.b, soften((s.t - this.lead(s)) / this.turnS)); return; }
     if (s.cam) { if (w.quiet === 2) s.cam.left = true; this.follow(s, dt, w); return; }
     if (!s.rush && this.better(s, w)) s.rush = s.ending = true;
-    const all = s.way!.length, stop = s.rush ? 0.7 : 1.4;
-    if (s.t > s.last - stop * 1.5 || w.quiet === 2 || this.empty(s, w)) s.ending = true;
-    const want = s.ending ? 0 : Math.min(s.fast, (all - s.s) / stop + 0.2);
-    s.v += clamp(want - s.v, (-s.fast * dt) / stop, (s.fast * dt) / 2);
-    s.s = Math.min(all, s.s + s.v * dt);
-    this.at = s.way!.at(s.s);
-    if ((s.ending && s.v < 0.05) || s.s >= all - 0.3) s.rest += dt;
+    const all = s.way!.length, stop = s.rush ? RUSH_S : STOP_S, { ends } = along(all, s.fast, 0);
+    if (s.t > s.last - stop || w.quiet === 2 || this.empty(s, w)) s.ending = true;
+    // `rate` slows the clock of the way down, evenly at its start and end, wherever on the way that happens.
+    if (s.ending) s.rate = Math.max(0, s.rate - dt / stop);
+    s.done += dt * s.rate * s.rate * (3 - 2 * s.rate);
+    this.at = s.way!.at(along(all, s.fast, s.done).at);
+    if (s.rate === 0 || s.done >= ends) s.rest += dt;
   }
 
   /** Somebody sets out on a long way, and nobody was followed yet: this move comes to its end. */
@@ -234,12 +257,13 @@ export class Round {
     const c = s.cam!, p = w.people.find((q) => q.id === s.who![0]);
     if (!p || (s.t > s.last && p.way > 0)) c.left = true; // let them go on alone
     if (!c.left && p) {
-      const on = seat(p.at, s.yaw), look = seat([p.at[0] + p.to[0] * AHEAD, p.at[1] + p.to[1] * AHEAD, p.at[2] + BODY], s.yaw);
+      const f = 1 - Math.exp(-dt / TURNS_S);
+      c.to = mix(c.to, [...p.to], f);
+      const look = seat([p.at[0] + c.to[0] * AHEAD, p.at[1] + c.to[1] * AHEAD, p.at[2] + BODY], s.yaw);
       c.aim = inside(look, room(w.frame, s.k, s.yaw));
-      // Figures stand on whole picture pixels and the ground can move by less: moving along in the same steps keeps them from trembling.
-      c.snap = [Math.round(on[0]) - on[0], Math.round(on[1]) - on[1]];
       c.stay = p.way > 0 ? 0 : c.stay + dt;
     }
+    if (c.left) c.aim = sharp(c.aim, w.frame, s.k);
     const n = Math.max(1, Math.ceil(dt / 0.05)), h = dt / n, o = 2 / LAZY;
     let [u, v] = this.at;
     for (let i = 0; i < n; i++) {
@@ -248,7 +272,7 @@ export class Round {
       u = c.aim[0] + (du + tu) * e; v = c.aim[1] + (dv + tv) * e;
     }
     this.at = [u, v];
-    if ((c.left || c.stay > Math.min(STAY_S, this.seconds / 3) || s.t > s.last) && Math.hypot(...c.v) < 1) s.rest += dt;
+    if ((c.left || c.stay > Math.min(STAY_S, this.seconds / 3) || s.t > s.last) && Math.hypot(...c.v) < 0.5) s.rest += dt;
   }
 
   // ---- which one is next
@@ -256,7 +280,7 @@ export class Round {
   private next(w: World): Shot {
     if (w.quiet === 2) {
       const all = w.frame.fit, soft = !this.goesOn(all);
-      if (soft) this.at = inside([0, 0], room(w.frame, all, this.yaw));
+      if (soft) this.at = sharp(inside([0, 0], room(w.frame, all, this.yaw)), w.frame, all);
       this.fresh = false;
       return { ...EMPTY, move: 'wide', k: all, yaw: this.yaw, soft, hold: true };
     }
@@ -294,17 +318,17 @@ export class Round {
     }
     if (m === 'turn') {
       if (w.quiet) return null;
-      const to = yaw === FLAT ? DIAGONAL : FLAT, soft = !this.goesOn(all), a = soft ? inside([0, 0], room(w.frame, all, yaw)) : this.at;
+      const to = yaw === FLAT ? DIAGONAL : FLAT, soft = !this.goesOn(all), a = soft ? sharp(inside([0, 0], room(w.frame, all, yaw)), w.frame, all) : this.at;
       if (soft) this.at = a;
-      return { ...EMPTY, move: m, k: all, yaw, soft, turn: { from: yaw, to, a, b: inside(mix(a, [0, 0], 0.7), room(w.frame, all, to)) } };
+      return { ...EMPTY, move: m, k: all, yaw, soft, turn: { from: yaw, to, a, b: sharp(inside(mix(a, [0, 0], 0.7), room(w.frame, all, to)), w.frame, all) } };
     }
     if (m === 'walk') {
       const p = this.walker(w, WALKS_S);
       if (!p) return null;
-      const r = room(w.frame, middle, yaw), aim = inside(seat([p.at[0] + p.to[0] * AHEAD, p.at[1] + p.to[1] * AHEAD, p.at[2] + BODY], yaw), r), soon = inside(seat([p.at[0] + p.to[0] * (AHEAD + 2.6), p.at[1] + p.to[1] * (AHEAD + 2.6), p.at[2] + BODY], yaw), r);
+      const aim = sharp(inside(seat([p.at[0] + p.to[0] * AHEAD, p.at[1] + p.to[1] * AHEAD, p.at[2] + BODY], yaw), room(w.frame, middle, yaw)), w.frame, middle);
       this.at = aim;
-      // It moves along from the start: the picture before is still fading then.
-      return { ...EMPTY, move: m, k: middle, yaw, soft: true, last: this.seconds, who: [p.id], cam: { v: [soon[0] - aim[0], soon[1] - aim[1]], aim, snap: [0, 0], left: false, stay: 0 } };
+      // It starts from rest while they go on: they get a little ahead, and it catches up.
+      return { ...EMPTY, move: m, k: middle, yaw, soft: true, last: this.seconds, who: [p.id], cam: { v: [0, 0], aim, to: [...p.to], left: false, stay: 0 } };
     }
     if (m === 'near') {
       const g = this.pick('near', this.together(w), (q) => q.map((p) => p.id).sort().join(' '));
@@ -333,15 +357,15 @@ export class Round {
   /** The camera is at this size and side already, so it can simply go on from where it is. */
   private goesOn(k: number): boolean { return !this.fresh && this.k === k; }
   private any(r: { lo: UV; hi: UV }): UV { return [r.lo[0] + this.roll() * (r.hi[0] - r.lo[0]), r.lo[1] + (0.3 + this.roll() * 0.4) * (r.hi[1] - r.lo[1])]; }
-  /** How far a move gets in its time, but for its slow start and end. */
-  private long(m: keyof typeof FAST, w: World, k: number): number { return (FAST[m] * w.frame.w) / k * Math.max(1, this.seconds - SOFT_S - 2.5); }
+  /** How far a move gets in its time, with its slow start and end. */
+  private long(m: keyof typeof FAST, w: World, k: number): number { return (FAST[m] * w.frame.w) / k * Math.max(1, this.seconds - SOFT_S - RAMP_S - 1); }
   private across(mid: UV, long: number, r: { lo: UV; hi: UV }): UV[] {
     const a = (this.roll() - 0.5) * 0.7 + (this.roll() < 0.5 ? 0 : Math.PI), du = (Math.cos(a) * long) / 2, dv = (Math.sin(a) * long) / 2;
     return [inside([mid[0] - du, mid[1] - dv], r), inside([mid[0] + du, mid[1] + dv], r)];
   }
   private glide(move: Move, w: World, k: number, way: UV[], soft: boolean): Shot {
     this.fresh = false;
-    const line = new Way(way), fast = (FAST[move as keyof typeof FAST] * w.frame.w) / k;
+    const line = new Way(way.map((p, i) => (i && i < way.length - 1 ? p : sharp(p, w.frame, k)))), fast = (FAST[move as keyof typeof FAST] * w.frame.w) / k;
     // At the end of the island there is less way to go: slower then, but never so slow that it moves in single steps one can count.
     return { ...EMPTY, move, k, yaw: this.yaw, soft, last: this.seconds, way: line, fast: Math.min(fast, Math.max(fast * 0.6, line.length / (this.seconds * 0.85))) };
   }
@@ -374,4 +398,4 @@ export class Round {
   }
 }
 
-const EMPTY: Shot = { move: 'wide', k: 1, yaw: 0, soft: false, t: 0, last: Infinity, ending: false, fast: 1, s: 0, v: 0, rest: 0 };
+const EMPTY: Shot = { move: 'wide', k: 1, yaw: 0, soft: false, t: 0, last: Infinity, ending: false, fast: 1, done: 0, rate: 1, rest: 0 };

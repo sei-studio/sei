@@ -39,21 +39,7 @@
   margin: 0;
 }
 
-/* Only on the island (T845): who it is with, and a way out. */
-.who {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 0;
-  font-weight: 700;
-}
-
-.who span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
+/* Only on the island (T845): a way out. */
 .close {
   display: flex;
   align-items: center;

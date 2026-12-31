@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { PLAYTIME_TABS, isActiveSetupTab, playtimeTabForSetup } from './playtimeTabs';
 
 describe('playtimeTabForSetup', () => {
-  it('cloud is Sei; local is ChatGPT on the plan, else My keys', () => {
+  it('cloud is Sei; local is ChatGPT on the plan, else API key', () => {
     expect(playtimeTabForSetup('cloud-proxy', 'chatgpt')).toBe('sei');
     expect(playtimeTabForSetup('local', 'chatgpt')).toBe('chatgpt');
     expect(playtimeTabForSetup('local', 'anthropic')).toBe('mykeys');

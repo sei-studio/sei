@@ -567,6 +567,14 @@
   color: var(--text);
 }
 
+.inviteSub {
+  margin: var(--space-xs) 0 0;
+  font-family: var(--sans);
+  font-size: 14px;
+  line-height: 1.4;
+  color: var(--muted);
+}
+
 /* The key editor inside a row. */
 .editor {
   display: inline-flex;

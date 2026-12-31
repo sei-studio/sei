@@ -1,7 +1,7 @@
 /**
- * Moving to My keys (T822): the switch waits until something can answer.
+ * Moving to API key (T822): the switch waits until something can answer.
  *
- * "Switch to my keys" used to put the app on the local backend at once, key
+ * "Switch to API key" used to put the app on the local backend at once, key
  * or no key. A player who then left without adding one had companions that
  * could not answer anywhere, and their free Sei playtime never came back to
  * them, because they were no longer on Sei. Now a player with a working setup
@@ -17,7 +17,7 @@ import type { ProviderKind } from '@shared/llmCatalog';
 import { sei } from './ipcClient';
 import { useCreditsStore } from './stores/useCreditsStore';
 
-/** Ollama runs on the player's computer: the one My keys provider with no key. */
+/** Ollama runs on the player's computer: the one API key provider with no key. */
 export function isKeylessProvider(provider: string): boolean {
   return provider === 'ollama';
 }

@@ -8,6 +8,9 @@
  *   grow      what grew (T845): node browser.mjs grow <out folder> <view.json,...> [sides, 0,2] [n for night too]
  *   idle      one round of the idle camera as pictures, by a clock of its own (T845): node browser.mjs idle <out folder> [seconds a move, 5]
  *             [pictures a second, 10] [seed] [full | people=3 | view=flat | turn=2: every second picture of the turn | growth.json ...]; and is the view the same after it?
+ *   smooth    how even the idle camera moves (T845): node browser.mjs smooth - [seconds a move, 30] [seed] [size=1440x900x1] [hz=60] [view=flat] [rows=file.json].
+ *             Every screen refresh of a round by a clock of its own, nothing drawn; prints for each move how much the speed on
+ *             the screen changes from one refresh to the next. 0 is perfectly even, 1 a hop of one screen pixel.
  *   life      focus, pause, lost graphics, open and close 20 times
  *   cost      times and memory
  */
@@ -168,6 +171,73 @@ const modes = {
     await p.evaluate(() => { const { stats } = window.__island; stats.crowd.set([]); window.__island.scene.setIdle(null); });
     const same = await p.evaluate(() => { const e = window.__island.stats.engine; return [e.yaw, e.k, ...e.pan, document.querySelectorAll('canvas').length]; });
     console.log('back at', same.join(' '), 'first picture', before.length);
+  },
+
+  async smooth() {
+    const [seconds = '30', seed = '1', ...more] = args, has = (n, d) => more.find((m) => m.startsWith(`${n}=`))?.slice(n.length + 1) ?? d;
+    const [w, h, dpr = 1] = has('size', '1440x900x1').split('x').map(Number), hz = Number(has('hz', '60')), p = await open('?bare', w, h, dpr);
+    const { rows, turnedIn, turnDraws } = await p.evaluate(async ([seconds, seed, hz, flat]) => {
+      const { scene, stats } = window.__island, crowd = stats.crowd, e = stats.engine;
+      let a = seed; Math.random = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
+      while (![...scene.figures.values()].every(Boolean)) await new Promise((r) => setTimeout(r, 100));
+      if (flat) scene.setView('flat');
+      await new Promise((r) => setTimeout(r, 3000));
+      while (scene.turning || e.dirty) await new Promise((r) => setTimeout(r, 200));
+      window.requestAnimationFrame = () => 1;
+      await new Promise((r) => setTimeout(r, 300));
+      // What a picture would show, instead of the picture. `look` still needs a real one of the town at rest.
+      let seen = null, draws = 0;
+      const RIM = [1, 12, 1.5];
+      e.draw = () => {
+        draws++;
+        if (e.dirty) { if (scene.idle?.pose?.turning) e.dirty = false; else e.drawStill(); }
+        const o = e.offset(), k = e.k, at = (q) => { const s = e.screen(q); return [(s[0] + o[2]) / k + o[0], (s[1] + o[3]) / k + o[1]]; };
+        const on = (q) => [(q[0] - o[0]) * k - o[2], (q[1] - o[1]) * k - o[3]], grid = (q) => q.map(Math.round);
+        const folk = {};
+        for (const m of e.actors) folk[m.id] = on(e.foot ? e.foot(m) : grid(at(m.at)));
+        seen = { n: draws, yaw: e.yaw, ground: [-(o[0] * k + o[2]), -(o[1] * k + o[3])], rim: on(grid(at(RIM))), folk };
+      };
+      const rows = [], dt = 1000 / hz, ids = [...crowd.all.values()].filter((q) => !q.person.isPlayer).map((q) => q.person.id), to = ['portal', 'jetty', 'guild', 'house1', 'house3', 'terminal', 'house4'];
+      let now = scene.last, begun = 0, cut = 0, was = '', n = 0, turnedIn = 0, turnDraws = 0;
+      const zero = now, from = crowd.clock();
+      crowd.clock = () => from + now - zero;
+      scene.setIdle({ seconds, seed });
+      for (; n < 400 * hz; n++) {
+        if (n % (12 * hz) === 0 && ![...crowd.all.values()].some((q) => q.going)) void scene.walk(ids[(n / hz / 12) % ids.length], to[(n / hz / 12) % to.length]);
+        scene.last = now; now += dt;
+        const had = draws;
+        scene.frame(now);
+        for (const x of document.getAnimations()) x.finish();
+        const q = scene.idle.pose;
+        if (q.turning) { turnedIn += dt / 1000; turnDraws += draws - had; }
+        if (q.move === 'wide' && was !== 'wide' && begun++) break;
+        was = q.move;
+        // Until the first picture of a new size is there the old one stands: that is a fade, no hop.
+        if (q.soft) cut = draws;
+        if (seen) rows.push({ move: q.move, soft: seen.n <= cut, ...seen, who: scene.idle.round.shot?.who?.[0] ?? null });
+      }
+      return { rows, turnedIn, turnDraws };
+    }, [Number(seconds), Number(seed), hz, has('view') === 'flat']);
+    if (has('rows')) fs.writeFileSync(has('rows'), JSON.stringify(rows));
+    /** Largest and usual change of speed between two refreshes, in what a and b are measured in. */
+    const jumps = (get, of) => {
+      let most = 0, sum = 0, n = 0, still = 0, fast = 0;
+      for (let i = 2; i < rows.length; i++) {
+        const q = [rows[i - 2], rows[i - 1], rows[i]];
+        if (!q.every((r) => of(r)) || q.some((r) => r.move !== q[0].move) || q.some((r) => r.soft)) continue;
+        const [a, b, c] = q.map(get);
+        if (!a || !b || !c) continue;
+        const v = Math.hypot(...c.map((x, j) => x - b[j])), d = Math.hypot(...c.map((x, j) => x - 2 * b[j] + a[j]));
+        most = Math.max(most, d); sum += d * d; n++; fast = Math.max(fast, v); if (v < 1e-9) still++;
+      }
+      return n ? `largest ${most.toFixed(3)}  usual ${Math.sqrt(sum / n).toFixed(3)}  fastest ${fast.toFixed(2)} a refresh, stood still in ${Math.round((still / n) * 100)}% of ${n}` : 'never seen';
+    };
+    console.log(`${w}x${h} dpr ${dpr}, ${hz} Hz, seed ${seed}, ${rows.length} refreshes; change of speed from one refresh to the next, in screen pixels`);
+    for (const m of ['wide', 'walk', 'near', 'way', 'small', 'turn']) console.log(`${m.padEnd(6)} ground        ${jumps((r) => r.ground, (r) => r.move === m)}`);
+    console.log(`walk   who is followed ${jumps((r) => r.folk[r.who], (r) => r.move === 'walk')}`);
+    console.log(`turn   angle, degrees  ${jumps((r) => [r.yaw], (r) => r.move === 'turn')}`);
+    console.log(`turn   a rock in front ${jumps((r) => r.rim, (r) => r.move === 'turn')}`);
+    console.log(`turn   ${turnedIn.toFixed(1)} s, ${turnDraws} pictures`);
   },
 
   /** How much of each new thing is seen from the two sides the town has, with something small on every place there is; or, with a file of [x, y, z], how much of a barrel would be seen there. */

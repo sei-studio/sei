@@ -3,7 +3,7 @@
  * Audio key (write-only, like the ElevenLabs key: only its presence comes
  * back), where to get a free one, a Test button that speaks one line, and
  * the plain privacy line. Rendered while Fish Audio is the chosen voice on
- * Playtime > My keys, and (261120) inside Playtime > Sei > Voice > Advanced.
+ * Playtime > API key, and (261120) inside Playtime > Sei > Voice > Advanced.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { FISH_API_KEYS_URL } from '@shared/fishVoices';

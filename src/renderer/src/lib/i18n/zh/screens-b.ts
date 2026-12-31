@@ -33,7 +33,6 @@ export const ZH_SCREENS_B: Record<string, string> = {
   'Cloud turns off your local API key and routes Sei through our managed cloud. Switch back any time.':
     '云端模式会停用你本地的 API 密钥，让 Sei 通过我们的托管云端运行。随时可以切换回来。',
   'Cloud': '云端',
-  'My key': '我的密钥',
   'Switched. Your running bot now routes through Sei’s managed cloud.':
     '已切换。你正在运行的机器人现在通过 Sei 的托管云端运行。',
   'Switched. Your running bot now uses your own API key.':

@@ -72,12 +72,18 @@ export const BUILDING_IDS = Object.keys(BUILDING_MODEL) as BuildingId[];
 const ROOF = 34, PLOT = 24;
 /**
  * How much lower than usual a town `h` art pixels high in the window has to stand for its highest building to be seen whole,
- * without the lowest one leaving below; when both do not fit, both give the same.
+ * without the lowest one leaving below; when both do not fit, both give the same. Whole art pixels; `even` is for a town that turns
+ * under a camera that glides: in between the views it runs from one whole number to the next without a hop.
  */
-export function lowerBy(items: readonly Item[], yaw: number, h: number): number {
+export function lowerBy(items: readonly Item[], yaw: number, h: number, even = false): number {
+  if (!even || yaw % 45 === 0) return Math.round(lowOf(items, yaw, h));
+  const at = Math.floor(yaw / 45), f = yaw / 45 - at, off = (n: number): number => { const low = lowOf(items, n * 45, h); return Math.round(low) - low; };
+  return lowOf(items, yaw, h) + off(at) * (1 - f) + off(at + 1) * f;
+}
+function lowOf(items: readonly Item[], yaw: number, h: number): number {
   const v = items.filter((i) => i.building).map((i) => [i.mid[0], i.mid[1], i.top, i.at[2]] as const).map(([x, y, top, foot]) => { const q = seen(x, y, yaw); return [q - top * 29.3939, q - foot * 29.3939]; });
   const need = ROOF - h / 2 - (Math.min(...v.map((q) => q[0])) - AXIS), room = h / 2 - PLOT - (Math.max(...v.map((q) => q[1])) - AXIS);
-  return Math.round(Math.max(0, Math.min(need, Math.max(room, (need + room) / 2))));
+  return Math.max(0, Math.min(need, Math.max(room, (need + room) / 2)));
 }
 /** How far down the screen a spot on the ground at height 0 is, from the pivot. */
 function seen(x: number, y: number, yaw: number): number {

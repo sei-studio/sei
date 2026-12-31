@@ -21,13 +21,12 @@ import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { attemptSummon } from '../lib/summonFlow';
 import { launchBackseat, openGame, requestGameLaunch, isBotGame, type LaunchGameId } from '../lib/gameLaunch';
 import { GAMES, gamesShown, type GameDef, type GamesShown } from '../lib/games';
-import { pickPalette } from '../lib/portraitPalettes';
 import { useIslandOn } from '../lib/stores/useIslandStore';
 import { visionBlocked, visionGateReason } from '../lib/visionGate';
 import { isBackseatGameId } from '@shared/backseatGames';
 import type { KnownGameMatch } from '@shared/knownGame';
 import { MCBlock, CloseIcon, GamepadIcon, InfoIcon, PlusIcon } from './icons';
-import { PixelPortrait } from './PixelPortrait';
+import { CompanionSwitch } from './CompanionSwitch';
 import { FeedbackModal } from './FeedbackModal';
 import { useT } from '../lib/i18n';
 import styles from './GamesPickerModal.module.css';
@@ -55,7 +54,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
   const closeModal = useUiStore((s) => s.closeModal);
   const character = useDataStore((s) => s.characters.find((c) => c.id === characterId));
   const t = useT();
-  // The island (T845) opens this from the town, where nothing else says who was picked.
+  // On the island (T845) this has a close button, and says who it is with.
   const island = useIslandOn();
   const games = gamesShown(shown);
   const companionName = character?.name ?? t('your companion');
@@ -187,17 +186,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
           <h2 id="games-picker-title" className={styles.title}>
             {shown === 'arcade' ? t('Arcade') : t('Play together')}
           </h2>
-          {island && character ? (
-            <span className={styles.who}>
-              <PixelPortrait
-                seed={character.id + character.name}
-                palette={pickPalette(character.id + character.name, 'dark')}
-                portraitImage={character.portrait_image}
-                size={32}
-              />
-              <span>{character.name}</span>
-            </span>
-          ) : null}
+          <CompanionSwitch characterId={characterId} onPick={(id) => openModal({ kind: 'games-picker', characterId: id, shown })} />
           {island ? (
             <button type="button" className={styles.close} onClick={closeModal} aria-label={t('Close')}>
               <CloseIcon size={22} />

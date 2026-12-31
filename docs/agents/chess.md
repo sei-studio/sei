@@ -87,7 +87,7 @@ together" tiles. **Mutually exclusive with a Minecraft summon** per character.
   now latches `setupQuiet` (`onTurnSetupError`): the engine plays, no LLM turn
   runs (move, chat, idle, nudge, end reaction, fold), the error is reported
   once per game, and the state carries `aiSetup: 'no_api_key'` so the panel
-  shows one line with Add key (Playtime, My keys). `setupQuietHolds` rebuilds
+  shows one line with Add key (Playtime, API key). `setupQuietHolds` rebuilds
   the provider before each gated turn and lifts the quiet once it builds.
 - **Game-over line names both sides (T775, 261222).** "You just WON
   (checkmate)." under a record ending "you played Qg5#, ..., checkmate" was

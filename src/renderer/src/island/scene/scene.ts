@@ -21,7 +21,9 @@ import type { BuildingId, BuildingRect, Gesture as PersonGesture, Hit, IslandSce
 const TURN = 520, FADE = 220, GLIDE = 380, DUSK = 700, OPENING = 1500;
 /** pause between pictures when only the water runs, and between pictures of a walk */
 const IDLE_MS = 125, WALK_MS = 30, PLAY_MS = 62;
-/** The turn of the idle camera draws all of the town for each picture. */
+/** While the idle camera glides: every refresh of a usual screen, every second one of a fast screen. Never an uneven mix, that is what trembles. */
+const GLIDE_MS = 11;
+/** Its turn draws all of the town for each picture; without a real graphics card fewer of them. */
 const SWING_MS = 62;
 const MAX_DPR = 2;
 /** What grew waits this long at most for the first picture with everybody. */
@@ -456,8 +458,8 @@ class Living implements IslandScene {
     this.advanceView();
     if (live) e.ghost = 0;
     const smooth = !led && (live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty);
-    // The idle camera goes slowly: a picture when its next pixel is due, and between those only what else there is to see.
-    const pace = !led || (!live && (this.crowd.moving || idle!.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1))) ? WALK_MS : live ? SWING_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
+    // The idle camera: a picture for every refresh while it or somebody moves, and at rest only what else there is to see.
+    const pace = !led ? WALK_MS : live ? (this.quick ? SWING_MS : GLIDE_MS) : this.crowd.moving || idle!.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1) ? GLIDE_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
     if (smooth || !walking || now - this.lastDraw > pace) {
       if (!live && !e.dirty && e.prepareGhost()) e.ghost = this.reduced ? 1 : clamp((this.clock - this.fadeFrom) / FADE, 0, 1);
       if (idle) { e.ghost *= idle.pose!.clear; idle.drew(); }
@@ -501,8 +503,9 @@ class Living implements IslandScene {
         if (own) { sheet = own; frame = shown.frame; } else shown = null; // comes a moment later
       }
       if (!sheet.foot[row][frame]) frame = 0;
-      e.actors.push({ id: w.person.id, at: [w.x, w.y, w.z], row, frame, sheet } satisfies Actor);
-      if (w.own) e.extras.push(...this.props.of(w, shown, row, sheet.foot[row][frame], this.crowd.map, t, this.reduced));
+      const free = this.idle?.freeOf(w.person.id) ?? 0;
+      e.actors.push({ id: w.person.id, at: [w.x, w.y, w.z], row, frame, sheet, free } satisfies Actor);
+      if (w.own) for (const x of this.props.of(w, shown, row, sheet.foot[row][frame], this.crowd.map, t, this.reduced)) e.extras.push({ ...x, free });
     }
     e.draw();
     this.stats.frames++;

@@ -1,33 +1,19 @@
 /** What the town needs to know about the player's companions (T845). */
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 import type { Character } from '@shared/characterSchema';
 import type { HomeNextStep } from '@shared/homeNextStep';
 import { sei } from '../lib/ipcClient';
 import { activeGameFor } from '../lib/gameLaunch';
-import { isHomeCharacter, railParty } from '../lib/homeLibrary';
 import { chooseHomeNextStep } from '../lib/homeNextStep';
-import { useAuthStore } from '../lib/stores/useAuthStore';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { useChessStore } from '../lib/stores/useChessStore';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { isDrawActive, useDrawStore } from '../lib/stores/useDrawStore';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
-import { useLibraryStateStore } from '../lib/stores/useLibraryStateStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import type { Activity } from './people';
 
-/** The same party the rail shows, most recently active first. */
-export function useParty(): Character[] {
-  const characters = useDataStore((s) => s.characters);
-  const auth = useAuthStore((s) => s.state);
-  const uid = auth.kind === 'signed_in' ? auth.user.id : null;
-  const addedDefaultIds = useLibraryStateStore((s) => s.addedDefaultIds);
-  const addedWorldIds = useLibraryStateStore((s) => s.addedWorldIds);
-  return useMemo(
-    () => railParty(characters.filter((c) => isHomeCharacter(c, uid, addedDefaultIds, addedWorldIds))),
-    [characters, uid, addedDefaultIds, addedWorldIds],
-  );
-}
+export { useParty } from '../lib/useHomeParty';
 
 export interface LiveState {
   activityOf: (id: string) => Activity;

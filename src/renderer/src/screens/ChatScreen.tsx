@@ -1034,7 +1034,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   </div>
                 ) : null;
 
-                // T822, T823: My keys cannot answer: one tap back to Sei, on the
+                // T822, T823: API key cannot answer: one tap back to Sei, on the
                 // newest row only (an older one has been answered since).
                 const ownKeyReason = i === arr.length - 1 ? ownKeyRowReason(m.id) : null;
                 const backOffer =

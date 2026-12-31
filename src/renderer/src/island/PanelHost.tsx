@@ -23,15 +23,19 @@ import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStor
 import { useUiStore, type View } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { applyTheme } from '../lib/theme';
+import { CallPage } from './CallPage';
 import { useEscape } from './escape';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { useInputKind } from './keys';
 import { LeaveModal } from './LeaveModal';
 import { YourLook } from './look/YourLook';
+import { PanelRail } from './PanelRail';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
-import { isForm, isPanel, panelLayout, placeOf, SIDE_PANEL_MIN_W } from './panelRules';
+import { hasRail, isForm, isPanel, panelLayout, placeOf, RAIL_W, SIDE_PANEL_MIN_W } from './panelRules';
+import { useCloudOnly } from './useCloudOnly';
+import { useParty } from './useParty';
 import styles from './Island.module.css';
 import './look.css';
 
@@ -168,7 +172,18 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
 
   const wanted = open ? panelLayout(view, gameFullscreen, width) : null;
   const layout = gone && wanted === 'side' ? 'window' : wanted;
-  const sideWidth = layout === 'side' ? SIDE_PANEL_MIN_W : 0;
+
+  const party = useParty();
+  const cloud = useCloudOnly(view.kind === 'chat', party.length);
+  const appRail = useIslandStore((s) => s.showRail);
+  const rail = 'characterId' in view && hasRail(view, appRail, party.length + cloud.length > 1) ? <PanelRail view={view} party={party} cloud={view.kind === 'chat' ? cloud : []} /> : null;
+  const sideWidth = layout === 'side' ? SIDE_PANEL_MIN_W + (rail ? RAIL_W : 0) : 0;
+
+  // Whoever was about to be called was removed elsewhere.
+  const nobody = view.kind === 'call' && !who;
+  useEffect(() => {
+    if (nobody) closePanel();
+  }, [nobody]);
 
   // Keyboard users land in the panel, unless the screen took focus itself.
   const placeKey = open ? `${view.kind}:${homeTab}` : null;
@@ -194,12 +209,12 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
           className={styles.panel}
           data-layout={layout}
           data-island-panel={view.kind}
-          style={layout === 'side' ? { width: SIDE_PANEL_MIN_W } : undefined}
+          style={layout === 'side' ? { width: sideWidth } : undefined}
           aria-label={title}
           tabIndex={-1}
         >
           {view.kind === 'look' ? (
-            // Has a bar of its own, and is the only screen the island draws itself.
+            // Has a bar of its own.
             <YourLook onBack={goBack} />
           ) : (
             <>
@@ -230,7 +245,11 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
                 </button>
               </header>
               <PanelFrameContext.Provider value={frame}>
-                <div className={styles.body}>{children}</div>
+                <div className={styles.under}>
+                  {rail}
+                  {/* The page before a call is the island's own too. */}
+                  <div className={styles.body}>{view.kind === 'call' ? who && <CallPage who={who} /> : children}</div>
+                </div>
               </PanelFrameContext.Provider>
             </>
           )}

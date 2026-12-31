@@ -14,7 +14,7 @@ export type ErrorClass =
   | 'BOT_START_TIMEOUT'
   | 'LAN_NOT_OPEN'
   | 'INVALID_API_KEY'
-  // T822: My keys is in use and no key is saved (INVALID_API_KEY says the
+  // T822: API key is in use and no key is saved (INVALID_API_KEY says the
   // provider rejected one). The launch panels offer the way back to Sei.
   | 'LOCAL_NO_API_KEY'
   | 'RATE_LIMITED'

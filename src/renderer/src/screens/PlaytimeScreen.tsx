@@ -4,7 +4,7 @@
  *
  * - Sei: the Sei plan on the cloud (SeiPlanTab, CreditsScreen.tsx).
  * - ChatGPT: the user's ChatGPT plan as the brain (components/playtime/ChatgptTab).
- * - My keys: own API keys or a local model (components/playtime/MyKeysTab).
+ * - API key: own API keys or a local model (components/playtime/MyKeysTab).
  *
  * The page opens on the tab matching the current setup (lib/playtimeTabs.ts)
  * unless a deep link names one (view.tab). The tab in use shows its
@@ -44,7 +44,7 @@ import { CloudVoiceAdvanced } from '../components/playtime/CloudVoiceAdvanced';
 import { SeiPlanTab } from './CreditsScreen';
 import styles from './PlaytimeScreen.module.css';
 
-const TAB_LABELS: Record<PlaytimeTab, string> = { sei: 'Sei', chatgpt: 'ChatGPT', mykeys: 'My keys' };
+const TAB_LABELS: Record<PlaytimeTab, string> = { sei: 'Sei', chatgpt: 'ChatGPT', mykeys: 'API key' };
 
 export function PlaytimeScreen(): React.ReactElement {
   const t = useT();
@@ -140,7 +140,7 @@ export function PlaytimeScreen(): React.ReactElement {
   const [pendingSwitch, setPendingSwitch] = useState<PlaytimeTab | null>(null);
   const [signInOpen, setSignInOpen] = useState(false);
   const [seiAfterSignIn, setSeiAfterSignIn] = useState(false);
-  // T822: My keys is waiting for a key; Sei or the ChatGPT plan still runs.
+  // T822: API key is waiting for a key; Sei or the ChatGPT plan still runs.
   const [keySetup, setKeySetup] = useState<{
     provider: Provider;
     /** Why the last try did not switch; null before the first. */
@@ -172,7 +172,7 @@ export function PlaytimeScreen(): React.ReactElement {
   useEffect(() => dropCheck, [dropCheck]);
 
   /**
-   * Get My keys ready to answer, before anything leaves Sei or the ChatGPT
+   * Get API key ready to answer, before anything leaves Sei or the ChatGPT
    * plan: check the key (typed, else the saved one), and only then save it and
    * store its provider. 'refused': nothing was switched and the setup says why.
    */
@@ -337,6 +337,7 @@ export function PlaytimeScreen(): React.ReactElement {
                 aria-selected={tab === id}
                 data-testid={`playtime-tab-${id}`}
                 className={tab === id ? `${styles.tab} ${styles.tabOn}` : styles.tab}
+                title={id === 'mykeys' ? t('Use your own AI account') : undefined}
                 onClick={() => pickTab(id)}
               >
                 {id === 'mykeys' ? t(TAB_LABELS[id]) : TAB_LABELS[id]}

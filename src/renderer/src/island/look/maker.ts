@@ -38,7 +38,7 @@ export const TABS: { id: Tab; label: string }[] = [
 ];
 
 /** The part of the figure a tile shows. */
-export type Crop = 'cheek' | 'neck' | 'face' | 'head' | 'chest' | 'legs' | 'whole';
+export type Crop = 'cheek' | 'neck' | 'face' | 'head' | 'chest' | 'legs' | 'whole' | 'badge';
 /** Where that is on the 32 x 48 figure. */
 export const CROPS: Record<Crop, { x: number; y: number; w: number; h: number }> = {
   cheek: { x: 11, y: 12, w: 15, h: 12 },
@@ -48,6 +48,8 @@ export const CROPS: Record<Crop, { x: number; y: number; w: number; h: number }>
   chest: { x: 0, y: 19, w: 32, h: 26 },
   legs: { x: 0, y: 22, w: 32, h: 26 },
   whole: { x: 0, y: 0, w: 32, h: 48 },
+  /** A square with the whole head, for the player's button in the town. */
+  badge: { x: 4, y: 3, w: 24, h: 24 },
 };
 export interface Choice {
   id: string;
