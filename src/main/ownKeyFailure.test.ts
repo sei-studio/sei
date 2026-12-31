@@ -124,7 +124,13 @@ describe('the key check', () => {
   });
   beforeEach(() => {
     seen.length = 0;
-    chat = reply(200, { choices: [{ message: { content: 'h' } }], usage: {} });
+    // Both answer shapes: OpenAI's default runs on /responses (T896), the rest on chat completions.
+    chat = reply(200, {
+      choices: [{ message: { content: 'h' } }],
+      status: 'completed',
+      output: [{ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'h' }] }],
+      usage: {},
+    });
     list = reply(200, { data: [{ id: 'm' }] });
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       seen.push(new Headers(init?.headers).get('authorization') ?? '');
@@ -140,6 +146,10 @@ describe('the key check', () => {
   it('asks with the typed key, without a saved one', async () => {
     expect(await checkOwnKey('openai', 'sk-typed')).toBe('ok');
     expect(new Set(seen)).toEqual(new Set(['Bearer sk-typed']));
+    // The chat request itself passed, not only the list.
+    list = reply(403, {});
+    expect(await checkOwnKey('openai', 'sk-typed')).toBe('ok');
+    expect(await checkOwnKey('groq', 'sk-typed')).toBe('ok');
   });
 
   it('no credit shows on the chat, though the list works', async () => {
