@@ -297,7 +297,7 @@ async function buttons() {
   await open('[data-island-panel]');
   await hold(1.2);
   await away();
-  for (const [k, kind, what] of [['chat', 'chat', '[data-island-panel]'], ['call', 'call', '[data-island-panel]'], ['play', 'play', '[aria-labelledby="games-picker-title"]']]) {
+  for (const [k, kind, what] of [['chat', 'chat', '[data-island-panel]'], ['call', 'call', '[data-island-call]'], ['play', 'play', '[aria-labelledby="games-picker-title"]']]) {
     mark(k);
     await press(key(k), 0.45);
     await hold(0.3);

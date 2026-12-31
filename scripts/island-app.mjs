@@ -85,7 +85,7 @@ function makeProfile(configHome, o) {
   const profile = path.join(root, 'profiles/local');
   const file = path.join(profile, 'config.json');
   const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, JSON.stringify({ ...cfg, added_world_ids: o.party ?? [SUI, LYRA, MARV], realistic_typing: false, ...o.config }));
+  fs.writeFileSync(file, JSON.stringify({ ...cfg, added_world_ids: o.party ?? [SUI, LYRA, MARV], realistic_typing: false, island_seen: { tour: 'done' }, ...o.config }));
   // Real people instead of the made-up ones, by a list of { name, source, expanded, description, portrait, skin }.
   const ids = JSON.parse(fs.readFileSync(path.join(profile, 'characters/index.json'), 'utf8')).order.filter((id) => ![SUI, LYRA, MARV].includes(id));
   const faces = { ...o.faces };

@@ -107,7 +107,7 @@ async function buildings() {
     check(`${kind}: closed`, (await panelKind(page)) === null && (await paused(page)) === 'false');
   }
   for (const [spot, sel] of [
-    ['portal', '[data-portal="all"]'], ['arcade', '[data-arcade]'], ['campfire', '[data-island-panel="call"]'], ['tower', '[data-companion-switch]'],
+    ['portal', '[data-portal="all"]'], ['arcade', '[data-arcade]'], ['campfire', '[data-island-box="call"]'], ['tower', '[data-companion-switch]'],
     ['guild', '[data-island-box="guild"]'], ['workshop', '[data-island-box="workshop"]'], ['house4', '[data-island-box="empty-house"]'],
   ]) {
     const before = await personAt(page, 'player');
@@ -158,7 +158,11 @@ async function ways() {
   await page.keyboard.press('Escape');
   await townReady(page);
   await press('you');
-  check('the player, top left: opens Your look', (await panelKind(page)) === 'look');
+  check('the player, top left: opens their card', (await count(page, '[data-island-box="card"]')) === 1);
+  await shot(page, 'card');
+  await page.locator('[data-card-look]').click();
+  await page.waitForTimeout(800);
+  check('the card: leads to Your look', (await panelKind(page)) === 'look');
   await page.keyboard.press('Escape');
   await townReady(page);
   await press('chat');
@@ -170,14 +174,16 @@ async function ways() {
   await page.keyboard.press('Escape');
   await townReady(page);
   await press('call');
-  check('Call: opens the page with one button', (await panelKind(page)) === 'call' && (await count(page, '[data-island-call]')) === 1);
-  await page.locator('[data-island-rail]').getByRole('button', { name: 'Lyra' }).click();
+  const callBox = page.locator('[data-island-box="call"]');
+  check('Call: opens a small box with one button', (await callBox.count()) === 1 && (await count(page, '[data-island-call]')) === 1 && (await panelKind(page)) === null);
+  check('Call: explains Backseat the first time', (await count(page, '[data-first-help]')) === 1);
+  await callBox.getByRole('button', { name: 'Lyra', exact: true }).click();
   await page.waitForTimeout(500);
-  check('Call: changing to Lyra calls nobody', (await panelKind(page)) === 'call' && /Lyra/.test(await page.locator(`${PANEL} header`).textContent()));
-  await shot(page, 'call-page');
-  await page.keyboard.press('Escape');
-  await townReady(page);
-  await press('screen');
+  check('Call: changing to Lyra calls nobody', (await panelKind(page)) === null && /Lyra/.test(await callBox.textContent()));
+  await shot(page, 'call-box');
+  await page.locator('[data-call-backseat]').click();
+  await page.locator('[data-island-call]').click();
+  await page.waitForTimeout(800);
   check('Backseat: opens the choice of a window', (await count(page, '[data-companion-switch]')) === 1);
   await shot(page, 'backseat');
   await page.keyboard.press('Escape');
@@ -211,11 +217,13 @@ async function look() {
   check('look: Escape closes, nothing was made, nothing is saved', (await panelKind(page)) === null && cfg().island_look === undefined);
 
   await page.locator('[data-key="you"]').click();
+  await page.locator('[data-card-look]').click();
   await page.waitForTimeout(500);
-  check('look: opens from the name in the corner', (await panelKind(page)) === 'look');
+  check('look: opens from the card in the corner', (await panelKind(page)) === 'look');
   await page.locator(PANEL).getByRole('button', { name: 'Back' }).click();
   await townReady(page);
   await page.mouse.click(...(await personSpot(page, 'player')));
+  await page.locator('[data-card-look]').click();
   await page.waitForTimeout(500);
   check('look: opens with a click on yourself', (await panelKind(page)) === 'look');
 
@@ -802,7 +810,7 @@ async function words() {
       await window('setContentSize', w, h);
       await page.waitForTimeout(700);
       const near = await page.evaluate(() => {
-        const r = [...document.querySelectorAll('[data-key="star"] span,[data-key="chat"] span,[data-key="call"] span,[data-key="screen"] span,[data-key="play"] span')].map((e) => [e.textContent || '<', e.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
+        const r = [...document.querySelectorAll('[data-key="star"] span,[data-key="chat"] span,[data-key="call"] span,[data-key="play"] span')].map((e) => [e.textContent || '<', e.getBoundingClientRect()]).sort((a, b) => a[1].left - b[1].left);
         return r.slice(1).map(([t, b], i) => [`${r[i][0]} | ${t}`, Math.round(b.left - r[i][1].right)]).filter((x) => x[1] < 4);
       });
       check(`${lang} at ${w}: no two labels touch`, near.length === 0, JSON.stringify(near));
