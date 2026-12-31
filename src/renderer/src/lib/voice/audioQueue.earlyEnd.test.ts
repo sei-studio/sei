@@ -1,9 +1,10 @@
 /**
  * A whole line handed over at once (261231, T879). A call's opener is
  * synthesized during the pickup beat, and a later line of a reply while the
- * one before it plays, so all of it is there when its turn comes: it is appended and closed within a few ms, before the element has
- * read its first bytes. The queue took "nothing read yet" for "nothing came"
- * and dropped the line, while the element went on to play it.
+ * one before it plays, so all of it is there when its turn comes: it is
+ * appended and closed within a few ms, before the element has read its first
+ * bytes. The queue took "nothing read yet" for "nothing came" and dropped the
+ * line, while the element went on to play it.
  *
  * The element and the MediaSource here follow the order measured in Electron
  * 42: sourceopen, updateend per append, endOfStream, and only then
