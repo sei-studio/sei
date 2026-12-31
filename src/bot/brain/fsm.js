@@ -27,6 +27,8 @@
  * the correct priority.
  */
 
+import { dateEvent } from './causedAt.js'
+
 export const Priority = Object.freeze({
   P0_SAFETY: 0,
   P1_CHAT: 1,
@@ -181,6 +183,7 @@ export function createPriorityQueue({ onDispatch, onPreempt = null, idleFallback
 
   function enqueue(priority, event, data) {
     if (disposed) return
+    dateEvent(data)
     // Any genuine event (everything except a self-fired idle tick) marks "the
     // world did something just now" and resets the quiet clock above — and the
     // idle backoff with it, so the next lull starts fast again.

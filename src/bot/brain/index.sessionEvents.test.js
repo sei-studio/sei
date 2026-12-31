@@ -19,6 +19,7 @@ const orch = {
   replyWindowRemainingMs: () => 0,
   start: async () => {},
   noteSpawn: async () => {},
+  startLocalModel: vi.fn(),
   dispose: () => {},
 }
 vi.mock('./orchestrator.js', () => ({ createOrchestrator: () => orch }))
@@ -131,4 +132,14 @@ describe('brain/index.js records game events', () => {
       vi.useRealTimers()
     }
   })
+})
+
+it('a model on the player\'s computer is loaded once she is in the world, not while she joins (T891)', async () => {
+  orch.startLocalModel.mockClear()
+  const { adapter, handlers } = makeAdapter()
+  const brain = await start({ config: makeConfig(), adapter, logger: quiet })
+  expect(orch.startLocalModel).not.toHaveBeenCalled()
+  handlers().onSpawn()
+  expect(orch.startLocalModel).toHaveBeenCalledTimes(1)
+  await brain.stop?.()
 })

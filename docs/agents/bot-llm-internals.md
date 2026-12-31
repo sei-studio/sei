@@ -762,6 +762,22 @@ stood still and said nothing on her own for two minutes. Now:
   whose words reached the cut companion; `interrupt_cuts` minus it is cuts
   whose words never became a turn). Pinned by `bargeInCut.test.js`.
 
+**The interrupt button (T888).** The button is a wish for quiet, not a stop
+order, so the session is not told of it and her work goes on. Every line she
+sends to a call carries `causedAt`, the time of the event it answers
+(`brain/causedAt.js`: the queue dates an event when it first comes in, and it
+keeps that date when it is sent again; `loop._causedAt` is the date of what the
+current turn answers). The renderer leaves out a line whose event is not newer
+than the press (`isHushed`), so nobody hears it or reacts to it. Any new place
+that sets `loop._currentIterationTrigger` for something NEW has to set
+`loop._causedAt`, too, or her line about it stays unheard after a press. A
+lookup (`lookupActions`) and an unanswered line brought back keep the old date.
+In her own history the line stands as said, as in the app. Known limit: a
+warning that was left out counts as heard there, so she does not say it again
+in the same words, and the prompt tells her not to repeat it. Chess and Draw!
+date their call lines the same way (chess.md, draw.md). Pinned by
+`orchestrator.interruptButton.test.js` and `useVoiceStore.leaving.test.ts`.
+
 **Memory.** Per-character memory directory.
 - **Writes are LLM-driven:** the model calls `remember()` / `forget()` to
   maintain an append-only `MEMORY.md`; `PLAYER.md` tracks the other player.
@@ -1147,6 +1163,79 @@ built for the loop itself.
   hop loop logs `tools= tool_uses=`, `web tools ok= failed=` and
   `continuation hop=N`: counts and names only, never prompt, reply, tool
   arguments or page text.
+- **Ollama in a game (261231, T891):** `src/bot/brain/llm/ollamaSession.js`
+  (rules) and `ollamaProvider.js` (calls). Three things, for the bot only; app
+  chat keeps `ollamaContext.ts`:
+  - One `num_ctx` per session: system prompt + tools + `TURN_ROOM_TOKENS`, up
+    to the model's own maximum. Any other size makes Ollama reload the model,
+    so it grows only when a request does not fit: once, to 32,768 (more only
+    when the fixed part, or the first turn with the newest step, needs it), and
+    is back at its own size the next time the model has to be loaded. A bigger
+    context somebody else loaded is used as it is, except at the warm-up when
+    it is partly outside graphics memory (sei#64): then the session loads its
+    own size. `truncate: false` makes
+    Ollama refuse a prompt that is too long instead of cutting its front; a
+    refusal corrects our estimate and is asked again. Our estimate is double
+    for Russian or Japanese, so Ollama's own count corrects it downwards too
+    (only when it is sure to be of the whole prompt: `learnScale`), and before
+    a model is called too small Ollama is asked for that count, at a normal
+    game's size (a refusal has the count too) and within the call's time.
+  - A long job (`ollamaTrim.js`): when the history no longer fits, whole steps
+    (a call with its results) are left out, oldest first, never the first turn,
+    the player's newest line or the newest step. What was said in those steps
+    stays in the first turn as one short talk: older lines of theirs while they
+    fit (`noteLineTurn`), her answers to them and her newest lines, and that she
+    has greeted and answered. Without her own words she followed the first turn
+    again after every cut ("greet them, answer their line"). A line she still
+    owes an answer keeps its whole text. About half of the room is freed at once,
+    so the start of the prompt stays the same for many turns. Only when the
+    first turn and the newest step alone do not fit is it
+    `OLLAMA_PROMPT_TOO_LONG`: the player is told (`too_small`, at most every ten
+    minutes) and the line is not tried again (`owedLine.js canRecover`). Only
+    turns are treated like this (`localTurn` in the call); a memory summary that
+    is too long fails, and the notes stay as they are.
+  - Warm-up: `warmUp()` once she is in the world (`startLocalModel`, from
+    brain/index.js `onSpawn`; loading takes the whole processor on a computer
+    without a graphics card, and the join has 30 s) and on a switch to Ollama
+    sends the fixed prompt, so the first line finds the model loaded and only
+    the new part unread. A model call waits for it until it is
+    `WARMUP_WAIT_MS` old. Leaving or switching cancels it, and a call that was
+    waiting ends as cut. Not for a model on Ollama's own servers (`...-cloud`):
+    each call there uses up the player's allowance.
+  - Another Ollama model picked in Playtime goes to the running game
+    (`main/ollamaLiveModel.ts`, the same message as a switch to the own key),
+    after the check a launch makes (`checkOllamaForGame`). One that cannot play
+    is not handed over and Playtime says why. A backend switch that comes while
+    she joins is kept (`_backendBeforeRunning`), and between two bodies it is
+    given to the next brain (`bot/index.js setBackend`).
+    Any other change of the player's own AI waits for the next game.
+  - Too slow (`turnEstimateMs`): the warm-up gives the reading speed, counted
+    for `TURN_NEW_TOKENS`; a real turn counts with the time its reading took;
+    both plus `TURN_ANSWER_TOKENS` at the writing speed, load time not counted.
+    The same rule for every version of Ollama, with or without the cached
+    count. Only turns are judged, not memory summaries or the closing line of a
+    loop. Two fast turns end the measuring. The share in graphics
+    memory is recorded, not judged: a model can be all in it and still read too
+    slowly. At `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
+    port message, `main/ollamaGameNotice.ts`, the standing own-key row in chat
+    with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
+    model is still working on after 45 s. While the warm-up runs (up to
+    `WARMUP_LOADING_MS`) it says once that the model is still loading, and the
+    45 s start after it. Her next line
+    sends `answered`, which takes that row away. A late answer is still said: nothing
+    in the say() path looks at the age of the line.
+  - What Ollama can reuse: system prompt and tools never change in a session,
+    and from one line to the next about 14,100 of 16,500 tokens are the same.
+    The first change is the ages in the recent conversation ("[5s ago]"); after
+    an action it is the old snapshot that is dropped, after `remember` the
+    memory. Qwen3.5 only goes back to saved points, 512 tokens before the end
+    of an earlier prompt. The warm-up leaves one near the end of the fixed
+    part, and it is still used after several lines and after a request of
+    another kind (tested with 0.8b). Llama 3.1's template moves the tool list
+    to the newest user message, so after an action only the system prompt is
+    reused. Keep anything that changes behind what does not.
+  - The token estimate (`ollamaContext.js` and `.ts`, mirrored) is pinned
+    against four real tokenizers in `src/main/llm/__fixtures__`.
 - **"Let me check" then nothing (sei#62, ChatGPT plan, 0.7.1):** the typed
   chat path pushes the lead line over `chat:message` and keeps running the
   lookup and the answer's model call. The renderer used to drop the typing

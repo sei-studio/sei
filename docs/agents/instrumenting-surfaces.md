@@ -152,6 +152,34 @@ known. In 14 days to 261205 every drop without a kick was followed by a
 dead ping and the world stayed away 17 s or more, so these fields are what
 tells a player leaving the world from a Minecraft crash or hang.
 
+**A model on the player's own computer (261231, T891).** Only on
+`provider_kind = ollama`; how it works is in bot-llm-internals.md ("Ollama in
+a game"). Every field is Ollama's own number (`/api/ps`, `/api/version`, the
+timings in each answer), and one it did not report is absent, never 0.
+- `mc_session_actions`: `ollama_num_ctx` (context of the session),
+  `ollama_ctx_grows` (each one reloaded the model), `ollama_ctx_over` (requests
+  that could not fit and were not answered), `ollama_vram_pct` (share of the
+  model in graphics memory), `ollama_model_mb` (in memory, context included),
+  `ollama_params_m` (millions of parameters), `ollama_version`,
+  `ollama_warmup` (`ok|timeout|error|cancelled|too_small`; absent = the session
+  ended before it did), `ollama_warmup_ms`, `ollama_load_ms`,
+  `ollama_read_tps`, `ollama_write_tps`, `ollama_turn_est_ms`, `ollama_slow`
+  (`no|once|yes|unknown`; `yes` = the player was told, unless they already
+  had been about this model), `ollama_unfinished` (lines with no finished
+  model call after 45 s), `ollama_late_replies` (answered 20 s or more after
+  the line: missed the `unanswered` window, still reached the player).
+- `reply_latency`, bot samples: `ollama_load_ms`, `ollama_prompt_tokens`,
+  `ollama_cached_tokens` (not read again; needs an Ollama of 2026-09 or
+  newer), `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms`, all
+  of the one call that carried the reply. Silent lines have none.
+- `ollama_game_notice` `{character_id, reason: slow|unfinished|too_small|loading,
+  seconds}`: the player was told. Then `no_key_back_to_sei` with reason
+  `ollama_<reason>` = they switched.
+- Did it help: `unanswered / player_msgs` and `ollama_late_replies` on ollama
+  sessions, split by `ollama_slow`; `ollama_load_ms` on the first replies of a
+  session should be near 0. Stardew and DST have the warm-up and the notices
+  but no `mc_session_actions`, so only `ollama_game_notice` there.
+
 **Trend counters for the repeat complaint classes (261216, T701).** Three
 complaint classes kept coming back after "fixed" ("she doesn't answer",
 "she ignores what I ask", "she says she did it but didn't"), so each now has
@@ -1076,6 +1104,21 @@ snapshot). It is sent on every renderer load; `first_of_process` marks the
 launch's own; `window_visible` is false when the window was still hidden
 (a login launch loads its view before anyone opens Sei), so filter
 `first_of_process = true AND window_visible = true` for launch time.
+261231: `window_created` to `scope` is split. `scope_yield_done` = the
+window's wiring plus main's one turn of its event loop (what Chromium queued
+on the main thread); `scope_module_loaded` = the step's own small chunk;
+`supabase_load_start` to `supabase_loaded` = the supabase-js package, loaded
+by the first Supabase client wherever that is made (today inside this step),
+to `supabase_client` = creating it; `session_file_read` = the first read of
+session.bin came back (the file, plus the wait for main's thread to be free
+again); `session_decrypted` = safeStorage opened it (absent when the launch was
+signed out or the file cannot be decrypted; a sign-in later in the same run
+stamps it then, so filter `first_of_process`). `supabase_package_fallback_ms`
+is present only when the one-file supabase-js did not load and the installed
+package was used: any launch with it is a packaging fault to look into. Times only, nothing of the session. A package is a tree of
+unpacked files next to app.asar, so on Windows a slow load span usually means
+file opens (disk, antivirus); since the same date a build ships supabase-js as
+one file inside app.asar (`scripts/lib/supabaseBundle.mjs`).
 261211 (T671): `services` splits `migrations` to `ipc_ready`: up to it is
 the supervisor and game-service wiring (now with a yield to main's event
 loop between steps, `bootYield.ts`), after it the handler registration alone.

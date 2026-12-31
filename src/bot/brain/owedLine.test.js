@@ -182,7 +182,7 @@ describe('owedLine', () => {
   })
 
   it('knows which errors another try cannot change', () => {
-    for (const e of [err(400), err(401, 'invalid x-api-key'), err(402), err(403), err(404), err(429, 'usage limit', { code: 'CHATGPT_USAGE_LIMIT' })]) expect(canRecover(e), e.message).toBe(false)
+    for (const e of [err(400), err(401, 'invalid x-api-key'), err(402), err(403), err(404), err(429, 'usage limit', { code: 'CHATGPT_USAGE_LIMIT' }), Object.assign(new Error('too long'), { code: 'OLLAMA_PROMPT_TOO_LONG' })]) expect(canRecover(e), e.message).toBe(false)
     for (const e of [null, err(408), err(429), err(500), err(503), err(529), err(401, '401 {"error":"expired_jwt"}'), new Error('fetch failed'), Object.assign(new Error('t'), { name: 'AbortError', isTimeout: true })]) expect(canRecover(e), e?.message).toBe(true)
   })
 })

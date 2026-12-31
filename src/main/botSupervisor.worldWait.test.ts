@@ -132,6 +132,7 @@ function rig(worldWaitMs?: number) {
   const statuses: Status[] = [];
   const events: WorldWaitEvent[] = [];
   const onSummonFailure = vi.fn();
+  const onOllamaNotice = vi.fn();
   const sup = createBotSupervisor({
     getLanPort: () => port,
     sendStatus: (s) => statuses.push(s as Status),
@@ -140,6 +141,7 @@ function rig(worldWaitMs?: number) {
     cloudOverLimit: vi.fn(async () => false),
     emitHardStop: vi.fn(),
     onSummonFailure,
+    onOllamaNotice,
     onWorldWait: (ev) => events.push(ev),
     ...(worldWaitMs != null ? { worldWaitMs } : {}),
   });
@@ -148,6 +150,7 @@ function rig(worldWaitMs?: number) {
     statuses,
     events,
     onSummonFailure,
+    onOllamaNotice,
     openWorld: () => { port = 25565; },
     closeWorld: () => { port = null; },
   };
@@ -189,6 +192,29 @@ describe('summon with no open world (261130)', () => {
     await p;
     expect(waiting(r.statuses)).toHaveLength(0);
     expect(r.events).toHaveLength(0);
+  });
+
+  // 261231 (T891): the bot's word on the player's own model.
+  it.each([['ollama', 'local', 1], ['openai', 'local', 0], ['ollama', 'cloud-proxy', 0]])('an ollama-notice is passed on only from a session on Ollama (%s, %s)', async (provider, backend, times) => {
+    getAiBackendKindSpy.mockResolvedValue(backend);
+    loadConfigSpy.mockResolvedValue({ preferred_name: 'Player', provider, provider_config: { ollama: { model: 'qwen3:8b' }, openai: { model: 'gpt-5-mini' } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      String(url).endsWith('/api/show') ? { capabilities: ['completion', 'tools'] } : { models: [{ name: 'qwen3:8b', model: 'qwen3:8b' }] },
+    ))));
+    try {
+      const r = rig();
+      r.openWorld();
+      const fake = armFakeChild();
+      const p = r.sup.summon(A);
+      p.catch(() => {});
+      await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+      const msg = { type: 'ollama-notice', reason: 'slow', model: 'qwen3:8b', base_url: 'http://localhost:11434' };
+      fake.emitPortMessage(msg);
+      expect(r.onOllamaNotice).toHaveBeenCalledTimes(times);
+      if (times) expect(r.onOllamaNotice).toHaveBeenCalledWith(A, msg);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('a stop cancels the wait at once and goes idle', async () => {
