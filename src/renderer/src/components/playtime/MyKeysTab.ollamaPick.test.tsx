@@ -19,7 +19,7 @@ async function pick(provider: string, models: string[]): Promise<string> {
   await page.settle();
   for (const m of models) (page.find(ModelSelect)!.onPick as (id: string) => void)(m);
   await page.settle();
-  return page.findAll('p').map((x) => String(x.children)).join('\n');
+  return (page.findAll('p' as never) as { children?: unknown }[]).map((x) => String(x.children)).join('\n');
 }
 
 describe('picking an Ollama model', () => {
