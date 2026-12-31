@@ -364,6 +364,7 @@
 :root[data-home-view='island'] .tileImage {
   background-size: 100% auto;
   background-position: center top;
+  border-radius: var(--radius) var(--radius) 0 0; /* below is the strip in the window's color: no corner of the picture beside it */
 }
 :root[data-home-view='island'] .tileName {
   font-size: var(--isl-s);
