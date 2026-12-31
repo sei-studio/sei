@@ -1,7 +1,8 @@
 /**
  * The Backseat row in the Suggest-a-game form (261226, T803): a typed game we
- * do not have gets "Backseat works with any game on your screen" and a
- * button that starts it, while the player is still typing.
+ * do not have gets "Your companion can watch you play it" and a button that
+ * starts it, while the player is still typing. 261231 (T886): a game of
+ * shared/watchGames.ts is named in it.
  *
  * No DOM here, so the form is server-rendered with three stand-ins: effects
  * run during the render (the hint events and flags live in them), store hooks
@@ -62,7 +63,8 @@ const { useBackseatStore } = await import('../lib/stores/useBackseatStore');
 const { useDataStore } = await import('../lib/stores/useDataStore');
 const { DICTIONARIES } = await import('../lib/i18n');
 
-const LINE = 'Backseat works with any game on your screen';
+const LINE = 'Your companion can watch you play it';
+const NAMED = 'Your companion can watch you play {game}';
 const CTA = 'Share your screen';
 const SUGGEST = 'modal:Suggest a game';
 const C = 'c1';
@@ -103,7 +105,7 @@ beforeEach(() => {
 
 describe('Suggest a game: the Backseat row', () => {
   it('shows for a game we do not have, and submit stays on', () => {
-    const html = render('Valheim');
+    const html = render('Apex Legends');
     expect(html).toContain(LINE);
     expect(html).toContain(CTA);
     expect(html).toMatch(/<button type="submit">/);
@@ -117,6 +119,37 @@ describe('Suggest a game: the Backseat row', () => {
     expect(track.mock.calls).toEqual([['suggest_game_hint_shown', { game: 'roblox' }]]);
   });
 
+  it.each([
+    ['cs2', 'Counter-Strike 2', 'counter-strike-2'],
+    ['pls add valhiem :)', 'Valheim', 'valheim'],
+    ["QUEENS DOMAIN", "Queen&#x27;s Domain", 'queens-domain'],
+  ])('names a game that has a page: %s', async (text, name, id) => {
+    const html = render(text);
+    expect(html).toContain(`>Your companion can watch you play ${name}<`);
+    expect(html).not.toContain(LINE);
+    expect(html).toContain(CTA);
+    expect(track.mock.calls).toEqual([['suggest_game_hint_shown', { game: id, named: true }]]);
+    track.mockClear();
+    click(CTA);
+    expect(useUiStore.getState().modal).toEqual({ kind: 'share-screen', characterId: C });
+    expect(track.mock.calls).toEqual([['suggest_game_hint_clicked', { game: id, has_query: false, named: true }]]);
+    expect(await submit()).toMatchObject({ gameHintShown: false, backseatHintShown: true });
+  });
+
+  it('a game we have wins over one that has a page', () => {
+    expect(render('valheim or minecraft')).toContain('Minecraft already works in Sei');
+  });
+
+  it('says nothing to "game" alone', () => {
+    for (const s of ['game', 'Games', ' GAMES! ', 'game?']) {
+      const html = render(s);
+      expect(html, s).not.toContain('Your companion can watch');
+      expect(html, s).not.toContain(CTA);
+    }
+    expect(track).not.toHaveBeenCalled();
+    for (const s of ['board games', 'gamecube', 'Game Dev Tycoon']) expect(render(s), s).toContain(LINE);
+  });
+
   it('needs three characters, not counting spaces', () => {
     for (const s of ['', 'ab', ' a  b ', '\n\n\n']) expect(render(s), JSON.stringify(s)).not.toContain(LINE);
     expect(track).not.toHaveBeenCalled();
@@ -124,40 +157,45 @@ describe('Suggest a game: the Backseat row', () => {
   });
 
   it('is not in the general feedback form', () => {
-    setFeedbackDraft('modal:Submit feedback', 'Valheim');
+    setFeedbackDraft('modal:Submit feedback', 'Apex Legends');
     const html = renderToStaticMarkup(<FeedbackModal onClose={() => undefined} />);
     clearFeedbackDraft('modal:Submit feedback');
-    expect(html).toContain('Valheim');
+    expect(html).toContain('Apex Legends');
     expect(html).not.toContain(LINE);
     expect(track).not.toHaveBeenCalled();
   });
 
   it('is not shown while this companion is already in Backseat, or waiting for a window', () => {
     useBackseatStore.setState({ active: { [C]: true } });
-    expect(render('Valheim')).not.toContain(LINE);
+    expect(render('Apex Legends')).not.toContain(LINE);
     useBackseatStore.setState({
       active: {},
       watch: { characterId: C, game: { gameId: 'roblox' }, resumed: false, stalled: false } as never,
     });
-    expect(render('Valheim')).not.toContain(LINE);
+    expect(render('Apex Legends')).not.toContain(LINE);
     expect(track).not.toHaveBeenCalled();
     // Someone else's session does not hide it.
     useBackseatStore.setState({ active: { other: true }, watch: null });
-    expect(render('Valheim')).toContain(LINE);
+    expect(render('Apex Legends')).toContain(LINE);
   });
 
   it('a model that cannot see images gets the reason and a disabled button, not counted', async () => {
     useUiStore.setState({ llmVision: 'no', llmModel: 'text-only' });
-    const html = render('Valheim');
+    const html = render('Apex Legends');
     expect(html).toContain('Your current model (text-only) does not support vision.');
     expect(html).not.toContain(LINE);
     expect(html).toContain(`<button type="button" disabled="">${CTA}</button>`);
     expect(track).not.toHaveBeenCalled();
     expect((await submit()).backseatHintShown).toBe(false);
+    // A game with a page gets the same reason.
+    const named = render('Valheim');
+    expect(named).toContain('does not support vision.');
+    expect(named).not.toContain('Your companion can watch');
+    expect(track).not.toHaveBeenCalled();
   });
 
   it('the button replaces the picker with the share-screen picker', () => {
-    render('Valheim');
+    render('Apex Legends');
     track.mockClear();
     click(CTA);
     expect(useUiStore.getState().modal).toEqual({ kind: 'share-screen', characterId: C });
@@ -168,7 +206,7 @@ describe('Suggest a game: the Backseat row', () => {
 
   it('the button asks first when another game is running', () => {
     useDataStore.setState({ summons: { [C]: { kind: 'online', characterId: C } as never } });
-    render('Valheim');
+    render('Apex Legends');
     click(CTA);
     expect(useUiStore.getState().modal).toMatchObject({
       kind: 'cross-launch',
@@ -179,14 +217,14 @@ describe('Suggest a game: the Backseat row', () => {
   });
 
   it('submit reports the two hints apart, and events never carry the text', async () => {
-    render('Valheim');
+    render('Apex Legends');
     expect(await submit()).toEqual({
-      body: 'Valheim',
+      body: 'Apex Legends',
       form: 'suggest_game',
       gameHintShown: false,
       backseatHintShown: true,
     });
-    expect(JSON.stringify(track.mock.calls)).not.toContain('Valheim');
+    expect(JSON.stringify(track.mock.calls)).not.toContain('Apex Legends');
 
     feedbackSubmit.mockClear();
     render('Roblox');
@@ -198,12 +236,13 @@ describe('Suggest a game: the Backseat row', () => {
   });
 
   it('is translated everywhere, with no dash or exclamation mark', () => {
-    for (const key of [LINE, CTA]) {
+    for (const key of [LINE, NAMED, CTA]) {
       expect(key).not.toMatch(/[—–!]/);
       for (const [lang, dict] of Object.entries(DICTIONARIES)) {
         if (!dict || lang === 'en') continue;
         expect(dict[key], `${lang}: ${key}`).toBeTruthy();
         expect(dict[key]).not.toMatch(/[—–!！]/);
+        if (key === NAMED) expect(dict[key], lang).toContain('{game}');
       }
     }
   });
