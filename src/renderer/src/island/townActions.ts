@@ -48,10 +48,11 @@ export function openCall(id: string): void {
   startOrOpenCall(id);
 }
 
-/** The Portal leads to the games of other makers, the Arcade to our own, the Play button to all of them. */
+/** The Portal has the games of other makers, the Arcade our own, the Play button all of them. */
 export function openPlay(id: string, at?: TownBuilding): void {
   closeBox();
-  ui().openModal({ kind: 'games-picker', characterId: id, shown: at === 'portal' || at === 'arcade' ? at : 'all' });
+  if (at === 'portal' || at === 'arcade') ui().navigate({ kind: at, characterId: id });
+  else ui().openModal({ kind: 'games-picker', characterId: id });
 }
 
 /** Returns a line to show when the current model cannot look at a screen. */

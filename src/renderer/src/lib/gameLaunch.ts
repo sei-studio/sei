@@ -35,6 +35,7 @@ import { attemptSummon } from './summonFlow';
 import { sei } from './ipcClient';
 import { t } from './i18n';
 import { GAME_CATALOG } from '@shared/games';
+import { isBackseatGameId } from '@shared/backseatGames';
 import type { GameId } from '@shared/gameIpc';
 
 /** The launchable games (the picker's coming-soon tiles are never active).
@@ -234,6 +235,35 @@ export function launchBackseat(characterId: string): void {
   requestGameLaunch(characterId, { id: 'backseat', name: t('Screen share') }, () =>
     useUiStore.getState().openModal({ kind: 'share-screen', characterId }),
   );
+}
+
+/**
+ * Start a game of the picker (lib/games.ts) with a companion: the one way for
+ * every place that shows games. Each goes through the shared launch gate. With
+ * another game active for this companion it shows the cross-launch confirm
+ * first; otherwise openGame mounts the picked surface in the chat's game area
+ * (chess card / Minecraft launch panel, or the live dashboard when the bot is
+ * already online). Backseat games (Roblox, 260929) are not a surface of their
+ * own but a way into the screen share, through the one-time intro and the
+ * optional "which game" step (BackseatGameModal), and gated like a share.
+ * `query`: a Roblox experience to search for in that step (261109).
+ * Returns false for a game without a launch path here.
+ */
+export function playGame(characterId: string, g: { id: string; name: string }, query?: string): boolean {
+  const ui = useUiStore.getState();
+  if (isBackseatGameId(g.id)) {
+    const gameId = g.id;
+    ui.closeModal();
+    requestGameLaunch(characterId, { id: 'backseat', name: t(g.name) }, () =>
+      ui.openModal({ kind: 'backseat-game', characterId, gameId, ...(query ? { query } : {}) }),
+    );
+    return true;
+  }
+  if (g.id !== 'chess' && g.id !== 'minecraft' && g.id !== 'draw' && !isBotGame(g.id)) return false;
+  const id = g.id as LaunchGameId;
+  ui.closeModal();
+  requestGameLaunch(characterId, { id, name: g.name }, () => openGame(characterId, id));
+  return true;
 }
 
 /** Confirm: end the previous game via its normal path, then run the launch. */

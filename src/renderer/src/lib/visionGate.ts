@@ -14,6 +14,8 @@
  * pass their useT() translator (reactive) while stores pass the bare t.
  */
 
+import { isBackseatGameId } from '@shared/backseatGames';
+
 export type Translate = (en: string, params?: Record<string, string | number>) => string;
 
 export type VisionSurface = 'draw' | 'backseat';
@@ -45,4 +47,16 @@ export function visionGateReason(
     : t(
         'Screen sharing needs a model that can see images. Your current model does not support vision.',
       );
+}
+
+/** Why a game of the picker cannot be started with this model, or null when it can. */
+export function gameLockReason(
+  t: Translate,
+  gameId: string,
+  llmVision: 'yes' | 'no' | 'unknown',
+  model: string | null,
+): string | null {
+  const surface: VisionSurface | null =
+    gameId === 'draw' ? 'draw' : gameId === 'backseat' || isBackseatGameId(gameId) ? 'backseat' : null;
+  return surface && visionBlocked(llmVision) ? visionGateReason(t, surface, model) : null;
 }

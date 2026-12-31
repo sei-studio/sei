@@ -51,6 +51,9 @@ const ACCOUNT_SURFACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'look',
   // T845: whom to call.
   'call',
+  // T904: whom to play with.
+  'arcade',
+  'portal',
 ]);
 
 /**

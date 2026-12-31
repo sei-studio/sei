@@ -1,0 +1,75 @@
+/* The Arcade (T904). The places come from machine.ts layout(), the shared parts from ../page.module.css. */
+.room {
+  background: #1a1538;
+}
+
+.room > * {
+  position: absolute;
+}
+
+.machine {
+  left: 0;
+  top: 0;
+}
+
+.machine canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+}
+
+.info {
+  padding: 60px 24px 20px;
+  background: linear-gradient(#101f4500, #101f45b0 55%, #101f45e0);
+  border-radius: 0 0 6px 6px;
+}
+
+.room .game {
+  position: absolute;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: 0 4px 7px;
+  text-align: center;
+  line-height: 1;
+  border-radius: 4px;
+  background: linear-gradient(#101f4500 28%, #101f45c8 68%, #101f45f0);
+}
+
+.room .play {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  container-type: inline-size;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--isl-ink);
+}
+
+.play svg {
+  width: 32px;
+  height: 32px;
+}
+
+.room .play:hover:enabled {
+  background: #fff3;
+}
+
+.room .play:disabled {
+  background: #101f4599;
+  cursor: default;
+}
+
+/* A longer word than "Play", or a small machine: the word alone, then smaller. */
+@container (max-width: 150px) {
+  .play svg {
+    display: none;
+  }
+
+  .play span {
+    font-size: clamp(21px, 24cqw, 32px);
+  }
+}

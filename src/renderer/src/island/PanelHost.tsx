@@ -29,6 +29,7 @@ import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { useInputKind } from './keys';
 import { LeaveModal } from './LeaveModal';
+import { ArcadePage } from './arcade/ArcadePage';
 import { YourLook } from './look/YourLook';
 import { PanelRail } from './PanelRail';
 import { Town } from './Town';
@@ -45,7 +46,7 @@ function usePanelTitle(view: View): { title: string; who: Character | undefined 
   const id = 'characterId' in view ? view.characterId : view.kind === 'character' ? view.id : null;
   const found = useDataStore((s) => (id ? s.characters.find((c) => c.id === id) : undefined));
   const group = useVoiceStore((s) => s.participants.length > 1) && view.kind === 'voice-call';
-  const who = group || view.kind === 'draw' ? undefined : found;
+  const who = group || view.kind === 'draw' || view.kind === 'arcade' || view.kind === 'portal' ? undefined : found;
   const title = group ? t('Group call') : screenTitle(t, view, who?.name);
   return { title, who };
 }
@@ -56,6 +57,8 @@ function screenTitle(t: ReturnType<typeof useT>, view: View, name: string | unde
       return t('World');
     case 'look':
       return t('Your look');
+    case 'arcade':
+      return t('Arcade');
     case 'settings':
       return t('Settings');
     case 'credits':
@@ -216,6 +219,8 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
           {view.kind === 'look' ? (
             // Has a bar of its own.
             <YourLook onBack={goBack} />
+          ) : view.kind === 'arcade' ? (
+            <ArcadePage view={view} />
           ) : (
             <>
               <header className={styles.head}>

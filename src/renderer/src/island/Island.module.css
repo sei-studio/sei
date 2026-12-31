@@ -120,8 +120,8 @@
   display: none;
 }
 
-/* Your look fills the window and has a bar of its own. */
-.panel[data-island-panel='look'] {
+/* These fill the window and have a bar of their own (page.module.css). */
+.panel:is([data-island-panel='look'], [data-island-panel='arcade']) {
   inset: 0;
 }
 

@@ -36,12 +36,16 @@ const RETURN_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'awaken',
   'settings',
   'credits',
+  'arcade',
+  'portal',
 ]);
 /** Passing through these keeps the older Back place (call, game, receipt). */
 const PASSING_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['call', 'voice-call', 'draw', 'receipt']);
 /** Pages with the other companions at their side: switching there is not a step to go back over. */
 const RAIL_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['chat', 'call']);
 export const RAIL_W = 64;
+/** What is chosen on these pages is part of the view, and choosing is no step either. */
+const PLACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['arcade', 'portal']);
 
 export function placeOf(s: { view: View; homeTab: HomeTab }): Place {
   return { view: s.view, world: s.view.kind === 'home' && s.homeTab === 'world' };
@@ -69,6 +73,7 @@ export function isForm(view: View): boolean {
 }
 
 function viewKey(v: View): string {
+  if (PLACE_VIEWS.has(v.kind)) return v.kind;
   const id = 'characterId' in v ? v.characterId : 'id' in v ? v.id : '';
   return `${v.kind}:${id ?? ''}`;
 }

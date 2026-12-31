@@ -10,7 +10,6 @@
  */
 
 import { create } from 'zustand';
-import type { GamesShown } from '../games';
 import { rememberedBootTheme, type ThemeMode } from '../theme';
 import type { CheckoutSource, LanHost, LanHostWarning } from '@shared/ipc';
 import type { GameId } from '@shared/gameIpc';
@@ -95,7 +94,11 @@ export type View =
   | { kind: 'look' }
   // T845: a companion and one Call button, before a call. Drawn by the island
   // too (island/CallPage.tsx).
-  | { kind: 'call'; characterId: string };
+  | { kind: 'call'; characterId: string }
+  // T904: the island's two pages with games, with whom one plays and which
+  // game is chosen (island/arcade, island/portal). `game`: an id of
+  // shared/games.ts, or 'backseat' in the Portal.
+  | { kind: 'arcade' | 'portal'; characterId: string; game?: string };
 
 export type Modal =
   | null
@@ -155,8 +158,7 @@ export type Modal =
   | { kind: 'game-error'; game: GameId; characterId: string; error: ErrorClass; message: string }
   // Phase 18/19 — chat "Games" affordance: a tiled grid of supported games.
   // Per-game info is a hover-only popup inside the picker (no about modal).
-  // `shown`: only some of the games (lib/games.ts gamesShown), default all.
-  | { kind: 'games-picker'; characterId: string; shown?: GamesShown }
+  | { kind: 'games-picker'; characterId: string }
   // 260721 — launching a game while ANOTHER game is active for the same
   // companion. Confirming ends the previous session via its normal end path
   // (lib/gameLaunch.ts holds the parked launch), then proceeds.

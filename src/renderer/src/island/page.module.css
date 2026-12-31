@@ -1,0 +1,174 @@
+/* What the pages that fill the window share (T904): their bar, and the parts of the Arcade and the Portal. The colors come from
+ * Island.module.css .root. Two text sizes: 21 and 32 px. */
+.page {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  grid-template: 64px minmax(0, 1fr) / minmax(0, 1fr);
+  font: 600 21px/1.3 var(--isl-font);
+  letter-spacing: normal;
+  color: #fff;
+  /* The large size is these pages' own (look.css steps it down for the panels). */
+  --isl-l: initial;
+}
+
+/* Weak on purpose: a button from another place (the official ChatGPT one) keeps its own look. */
+:where(.page) button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  border-radius: var(--isl-r);
+  padding: 0;
+  cursor: pointer;
+}
+
+:where(.page) button:focus-visible {
+  outline: 3px solid #fff;
+  outline-offset: 2px;
+}
+
+.page h1,
+.page h2 {
+  margin: 0;
+  font: inherit;
+  font-size: 32px;
+  font-weight: 700;
+  line-height: 1.1;
+}
+
+.page svg {
+  display: block;
+  flex: none;
+  width: 28px;
+  height: 28px;
+}
+
+/* ── Bar ── */
+.bar {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px;
+  background: var(--navy-solid);
+}
+
+.bar h1 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Read out, not shown: the button before it already says where we are. */
+.bar .unseen {
+  color: transparent;
+  font-size: 1px;
+}
+
+.bar svg {
+  color: var(--isl-blue);
+}
+
+.page .btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  min-width: 48px;
+  height: 48px;
+  white-space: nowrap;
+}
+
+.page .btn:has(span) {
+  padding: 0 16px;
+}
+
+.page .btn:hover:enabled {
+  background: var(--lift);
+}
+
+/* ── The picture under the bar ── */
+.under {
+  position: relative;
+  overflow: hidden;
+  min-height: 0;
+}
+
+/* ── Who comes along ── */
+.faces {
+  display: flex;
+  flex: none;
+  gap: 12px;
+}
+
+.page .face {
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  background: #c3d4ec;
+}
+
+.page .face:hover:enabled {
+  outline: 3px solid #fff;
+}
+
+.page .face[aria-pressed='true'] {
+  outline: 4px solid var(--isl-blue);
+}
+
+.page .face:focus-visible {
+  outline: 4px solid #fff;
+}
+
+.face:disabled {
+  cursor: default;
+}
+
+/* ── The one main button ── */
+.page .go {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  height: 48px;
+  padding: 0 28px;
+  font-weight: 700;
+  white-space: nowrap;
+  background: var(--isl-yellow);
+  color: var(--isl-ink);
+}
+
+.page .go:hover:enabled {
+  background: #ffdf55;
+}
+
+.page .go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ── Name, faces, Play over the foot of a picture ── */
+.info {
+  position: absolute;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 16px;
+}
+
+.info h2 {
+  flex: 1 1 0;
+  min-width: 180px;
+  align-self: center;
+}
+
+/* Why it cannot be played right now. */
+.info p {
+  flex: 1 0 100%;
+  margin: 0;
+  color: var(--isl-dim);
+}
