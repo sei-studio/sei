@@ -705,6 +705,14 @@ export class IslandAccount {
     if (town && !owner.town) await writeOwner(dir, { ...owner, town }).catch(() => {});
     return false;
   }
+  /** Is there an island from before signing in that is worth asking about: more than one visit, or something of one's own. Nobody else's. */
+  async hasLocal(): Promise<boolean> {
+    const from = this.w.dir(LOCAL);
+    const saved = await this.inTurn(async () => ((await readOwner(from)) ? null : readSaved(from)));
+    if (!saved) return false;
+    const { book } = saved;
+    return daysHere(book) > 1 || [book.quests, book.titles, book.keeps].some((k) => Object.keys(k).length > 0) || book.card.look.is !== null || book.card.picture.is !== null;
+  }
   /**
    * What was done before signing in goes into the account, when the player took their companions over (profile/localImport.ts). Can be done
    * twice without counting twice. Never from one account to another: from the first write on the local island has an owner, and what could

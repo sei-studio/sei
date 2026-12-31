@@ -22,6 +22,14 @@ function peek(p: Partial<PeekLocalProfileResult>): PeekLocalProfileResult {
   };
 }
 
+describe('an island from before signing in (T904)', () => {
+  it('is worth asking about on its own', () => {
+    expect(shouldOfferLocalImport(peek({ island: true }), true)).toBe(true);
+    expect(hasImportableLeftovers(peek({ island: true }))).toBe(true);
+    expect(hasImportableLeftovers(peek({ island: false }))).toBe(false);
+  });
+});
+
 describe('shouldOfferLocalImport', () => {
   it('offers local companions to an EXISTING account (bug 1)', () => {
     const p = peek({ migratableCharacterIds: ['a'], hasData: true, hasCompanionData: true });

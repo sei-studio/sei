@@ -450,6 +450,18 @@ describe('without a connection or an account', () => {
     expect(await one.account.bringLocal(A)).toBe(true);
     expect((await one.account.look())!.points).toEqual({ x: 20 });
   });
+  it('says whether there is something to ask about, and never about the island of an account', async () => {
+    const one = computer('1', LOCAL);
+    expect(await one.account.hasLocal()).toBe(false);
+    await one.account.look();
+    expect(await one.account.hasLocal()).toBe(false);
+    await finish(one, 'q1');
+    expect(await one.account.hasLocal()).toBe(true);
+    one.to(A);
+    expect(await one.account.hasLocal()).toBe(true);
+    await one.account.bringLocal(A);
+    expect(await one.account.hasLocal()).toBe(false);
+  });
   it('never brings one account into another', async () => {
     const one = computer('1');
     await finish(one, 'q1');

@@ -20,6 +20,7 @@ export function shouldOfferLocalImport(
   existingAccount: boolean,
 ): boolean {
   if (!peek) return false;
+  if (peek.island) return true;
   return existingAccount ? peek.hasCompanionData === true : peek.hasData === true;
 }
 
@@ -46,6 +47,7 @@ export function localImportOfferTiming(
  * Settings row. (The sign-in offer keeps shouldOfferLocalImport.)
  */
 export function hasImportableLeftovers(peek: PeekLocalProfileResult | null | undefined): boolean {
+  if (peek?.island) return true;
   if (!peek || peek.hasCompanionData !== true) return false;
   const untouched = new Set(peek.untouchedSeedIds ?? []);
   return [...peek.migratableCharacterIds, ...peek.memoryOnlyCharacterIds].some((id) => !untouched.has(id));

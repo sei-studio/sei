@@ -59,7 +59,7 @@ export type ImportOfferStatus = 'idle' | 'importing' | 'error' | 'full';
  * companions could not be brought over.
  */
 export function importAttemptFailed(result: ImportLocalProfileResult | null): boolean {
-  return result == null || result.failed.length > 0;
+  return result == null || result.failed.length > 0 || result.islandFailed === true;
 }
 
 export function ImportLocalProfileModal({
@@ -134,11 +134,15 @@ export function ImportLocalProfileModalView({
 }: ImportLocalProfileModalViewProps): React.ReactElement {
   const t = useT();
   const count = peek.migratableCharacterIds.length;
+  // T904: the island is all there is to bring.
+  const onlyIsland = peek.island === true && !peek.hasCompanionData;
 
   return (
-    <ModalShell title={t('Bring your companion to this account?')} escClose={false}>
+    <ModalShell title={onlyIsland ? t('Bring your island to this account?') : t('Bring your companion to this account?')} escClose={false}>
       <p className={styles.body}>
-        {existingAccount
+        {onlyIsland
+          ? t('Your island from before you signed in is still on this computer. Add it to this account? Nothing already in your account is replaced.')
+          : existingAccount
           ? count > 0
             ? count === 1
               ? t(
@@ -162,6 +166,7 @@ export function ImportLocalProfileModalView({
                 )
             : t('Bring your existing setup into this account, or start fresh.')}
       </p>
+      {peek.island && !onlyIsland ? <p className={styles.body}>{t('Your island comes along.')}</p> : null}
       {status === 'error' ? (
         <p className={styles.error} role="alert">
           {t('Not everything came over. Try again, or later from Settings.')}
@@ -194,7 +199,7 @@ export function ImportLocalProfileModalView({
       ) : (
         <ModalFooter>
           <Button kind="ghost" onClick={onDecline}>
-            {existingAccount ? t('Not now') : t('Start fresh')}
+            {existingAccount || onlyIsland ? t('Not now') : t('Start fresh')}
           </Button>
           <Button kind="primary" onClick={onImport}>
             {t('Bring it over')}

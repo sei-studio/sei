@@ -4282,6 +4282,8 @@ export interface PeekLocalProfileResult {
    * not already hold; memory-only companions take no slot.
    */
   party?: LocalImportPartyFit;
+  /** T904: an island from before signing in is there too. Only in a build that has the island. */
+  island?: boolean;
 }
 
 /** 261116: the party room an own-key import needs, in the signed-in account. */
@@ -4302,6 +4304,8 @@ export interface ImportLocalProfileResult {
   failed: string[];
   /** Whether mc_username / preferred_name were copied into the account profile. */
   copiedOnboarding: boolean;
+  /** T904: the island could not be brought; it is still in the local profile. */
+  islandFailed?: boolean;
   /**
    * 261116: 'party_full' = nothing was imported because the companions would
    * not fit in the account's party; everything stays in the local profile,
