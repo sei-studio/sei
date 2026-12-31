@@ -519,6 +519,17 @@ describe('how often', () => {
     expect(count()).toEqual({ 'put book': 3 });
     one.account.show(false);
   });
+  it('sends several actions of which only the first was new', async () => {
+    const one = computer('1');
+    one.account.show(true);
+    await settle();
+    server.calls = [];
+    await one.account.act([{ do: 'title', title: 'gardener' }, { do: 'here', day: DAY }]);
+    await vi.advanceTimersByTimeAsync(PUSH_EVERY_MS);
+    await settle();
+    expect(stable(server.rows.get(`${A} book`))).toContain('gardener');
+    one.account.show(false);
+  });
   it('tries again soon when the server was not there', async () => {
     const one = computer('1');
     server.down = true;

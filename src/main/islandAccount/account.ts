@@ -167,15 +167,16 @@ export class IslandAccount {
     const t = this.here();
     const r = await this.withBook(t, (s) => {
       let code: BookCode = 'same';
+      const was = s.book;
       for (const one of Array.isArray(a) ? (a as readonly GameAction[]) : [a as PlayerAction | GameAction]) {
         const next = doInBook(s.book, one, this.w.now());
         s.book = next.book;
         code = next.code;
       }
-      return { code, book: s.book };
+      return { code, book: s.book, changed: s.book !== was };
     });
     if (!r) return null;
-    if (r.code === 'ok') this.pushSoon(t);
+    if (r.changed) this.pushSoon(t);
     const view = await this.view(t, r.book);
     return view && { code: r.code, view };
   }
