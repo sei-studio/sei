@@ -1015,6 +1015,17 @@ const wait = (ms: number): Promise<void> => new Promise((r) => window.setTimeout
 const REMOTE_END_GRACE_MS = 1800;
 const REMOTE_END_TAIL_MS = 700;
 const REMOTE_END_MAX_WAIT_MS = 12_000;
+/** On a group call the goodbye may first wait behind someone else's long answer. */
+const REMOTE_END_GROUP_MAX_WAIT_MS = 30_000;
+/**
+ * 261231 (T879): who hung up on a group call and is still finishing the goodbye
+ * (Date.now() of the request). They are on the call only for what they already
+ * said: nobody hands them a turn or waits for them any more.
+ */
+const leaving = new Map<string, number>();
+/** When each companion was last taken off a call (see requestRemoteEnd). */
+const leftAt = new Map<string, number>();
+const staying = (participants: string[]): string[] => participants.filter((id) => !leaving.has(id));
 /** Dial theater: let the ring play at least this long before the companion picks
  * up. 260706: 3000 → 1300. 3s of ring was the single largest fixed delay before
  * the first word; the greeting LLM call now runs DURING the ring (see startCall),
@@ -1261,31 +1272,57 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     if ((tailDone && waited >= REMOTE_END_GRACE_MS) || waited >= REMOTE_END_MAX_WAIT_MS) {
       remoteEndAt = null;
       remoteDrainedAt = null;
-      const characterId = s.callCharacterId;
       get().endCall('companion_hangup');
-      const ui = useUiStore.getState();
-      if (ui.view.kind === 'voice-call' && ui.view.characterId === characterId) {
-        ui.navigate({ kind: 'chat', characterId });
-      }
+      closeCallScreen();
     }
   }
 
+  /** The companion ended the call: off the dead call screen, like the hang-up button. */
+  function closeCallScreen(): void {
+    const ui = useUiStore.getState();
+    if (ui.view.kind === 'voice-call') ui.navigate({ kind: 'chat', characterId: ui.view.characterId });
+  }
+
   /** A companion asked to hang up (end_call). Solo call → drain then end the
-   * call; group call → drop just that companion once its goodbye has played. */
-  function requestRemoteEnd(characterId: string): void {
+   * call; group call → drop just that companion once its goodbye has played.
+   * `turnSince`: when the turn that asked was sent. One from before they last
+   * left the call must not take them off again after they were added back. */
+  function requestRemoteEnd(characterId: string, turnSince?: number): void {
     const s = get();
-    if (!s.participants.includes(characterId)) return;
+    if (!s.participants.includes(characterId) || leaving.has(characterId)) return;
+    if (turnSince !== undefined && turnSince < (leftAt.get(characterId) ?? 0)) return;
     if (s.participants.length > 1) {
-      // Let the goodbye clip (already queued) play, then remove just this one.
-      remoteEndTimers.push(
-        window.setTimeout(() => get().removeParticipant(characterId, 'companion_hangup'), REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS),
-      );
+      leaveAfterGoodbye(characterId, Date.now());
       return;
     }
     if (remoteEndAt !== null) return;
     remoteEndAt = Date.now();
     remoteEndTimers.push(window.setTimeout(maybeFinishRemoteEnd, REMOTE_END_GRACE_MS + 50));
     remoteEndTimers.push(window.setTimeout(maybeFinishRemoteEnd, REMOTE_END_MAX_WAIT_MS + 50));
+  }
+
+  /** Let the goodbye (already queued, maybe behind someone else's lines) play,
+   * then remove just this one. 261231 (T879): waited for, because removing them
+   * now stops what they were still saying. If everyone else is gone by then,
+   * this ends the call. */
+  function leaveAfterGoodbye(characterId: string, askedAt: number): void {
+    leaving.set(characterId, askedAt);
+    const leave = (): void => {
+      if (leaving.get(characterId) !== askedAt) return; // removed meanwhile
+      const waited = Date.now() - askedAt;
+      if (
+        (queue?.hasLines(characterId) && waited < REMOTE_END_GROUP_MAX_WAIT_MS) ||
+        (chatTurnRunning(characterId) && waited < REMOTE_END_MAX_WAIT_MS)
+      ) {
+        remoteEndTimers.push(window.setTimeout(leave, 250));
+        return;
+      }
+      const last = get().participants.length === 1;
+      get().removeParticipant(characterId, 'companion_hangup');
+      if (last) closeCallScreen();
+    };
+    const first = askedAt + REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS - Date.now();
+    remoteEndTimers.push(window.setTimeout(leave, Math.max(0, first)));
   }
 
   /** 261121 (T507): a line that could not be voiced still reaches the
@@ -1434,7 +1471,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261228 (T843): which turn this clip answers, and how long it waited.
     const onHeard = ambient ? undefined : replyClock.clip(firstAudio !== null);
     // 261231 (T879): lines the queue could not play, for voice_call_ended.
-    const onTrouble = (what: LineTrouble): void => lineTally.note(characterId, what);
+    // Told before the slot's onDone(false), so lineDone knows it was lost.
+    let unplayed = false;
+    const onTrouble = (what: LineTrouble): void => {
+      if (what !== 'late_ready') unplayed = true;
+      lineTally.note(characterId, what);
+    };
     connectClock.mark('opener_tts_ms'); // unless a prefetch already asked
     connectClock.mark('opener_queued_ms'); // only the call's first line counts
     // Caption is set when this clip reaches the playhead (see the audio queue's
@@ -1524,11 +1566,14 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // Fires when the line's slot leaves the playhead, so an unvoiced line
     // shows in the same order the voice would have spoken it. A stream that
     // stalled part way is shown too: the caption already holds it (from its
-    // first audible sample), and the rest of it was never heard.
+    // first audible sample), and the rest of it was never heard. 261231
+    // (T879): so is a line that was synthesized but could not be played,
+    // unless it was a remark of her own about the screen: those are dropped
+    // when they come too late, too.
     const lineDone = (completed: boolean): void => {
       onDone?.(completed);
       if (!completed && !ttsFailed) cancelTtsLine(lineId);
-      if (completed || !ttsFailed || session !== mySession) return;
+      if (completed || !(ttsFailed || (unplayed && !ambient)) || session !== mySession) return;
       showUnvoicedLine(characterId, text);
     };
     const settleTts = (): void => {
@@ -1767,10 +1812,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
    * into every OTHER companion's transcript so bystanders keep context.
    * `excludeId` skips a companion that receives the lines through its own turn
    * trigger instead (the reactor — voiceCompanionTurn persists them; mirroring
-   * there too would double them). null = no exclusion. */
+   * there too would double them). null = no exclusion. Nor does one who has hung
+   * up hear it: in a game, being named would wake them to answer. */
   function mirrorLinesToPeers(speakerId: string, lines: string[], excludeId: string | null): void {
     const speakerName = nameOf(speakerId);
-    for (const id of get().participants) {
+    for (const id of staying(get().participants)) {
       if (id === speakerId || id === excludeId) continue;
       for (const l of lines) {
         void sei.voiceObserve?.({ characterId: id, from: speakerName, text: l }).catch(() => {});
@@ -1807,8 +1853,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261231: so is one in the middle of her answer ("let me check", and she is
     // looking): a reaction turn would cancel it. One who has said nothing yet
     // stays in: she may have nothing to say to the player, only to this line.
+    // One who hung up is out: the others say bye back, and that is the end.
     const pool = reactorPool(parts, speakerId, chainSummons, useBackseatStore.getState().sharingFor)
-      .filter((id) => id === speakerId || !answerDue(id));
+      .filter((id) => id === speakerId || !(answerDue(id) || leaving.has(id)));
     const decision = decideReaction({
       speakerId,
       participants: asParticipants(pool),
@@ -1853,7 +1900,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // 261231: quiet, but her turn is still running: she said "let me check" and
     // is looking it up. A reaction now would answer that line, and handing the
     // floor back to her would cancel the answer she is about to give.
-    if (cap && answerDue(cap.speakerId)) {
+    if (cap && answerDue(cap.speakerId) && !leaving.has(cap.speakerId)) {
       cap.timer = window.setTimeout(() => finalizeTurnCapture(), CAPTURE_QUIET_MS);
       return;
     }
@@ -1878,8 +1925,12 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
   ): Promise<void> {
     if (mySeq !== directorSeq) return;
     const parts = get().participants;
-    if (!parts.includes(speakerId)) return;
-    const peers = parts.filter((id) => id !== speakerId).map(nameOf);
+    if (!parts.includes(speakerId) || leaving.has(speakerId)) return;
+    // Whoever hung up is no peer any more, except to the one saying bye back.
+    const spoke = incoming.from === 'companion' ? incoming.fromName : null;
+    const peers = parts
+      .filter((id) => id !== speakerId && (!leaving.has(id) || nameOf(id) === spoke))
+      .map(nameOf);
 
     // Signal the idle-starter clock that a turn is generating (the reaction
     // path arms no capture, so this counter is its only busy signal).
@@ -1949,7 +2000,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
               }
               break;
             }
-            if (mySeq !== directorSeq || get().status !== 'live' || !get().participants.includes(speakerId)) break;
+            if (mySeq !== directorSeq || get().status !== 'live' || !staying(get().participants).includes(speakerId)) break;
             if (!holdsReconnectSlot) {
               holdsReconnectSlot = true;
               reconnectingCount += 1;
@@ -2004,7 +2055,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         // Don't let a companion who was dropped mid-generation (end_call, or the
         // user removed them) still speak a queued reaction into the room — that
         // was the "Sui kept talking in the background after she left" bug.
-        if (!get().participants.includes(speakerId)) return;
+        // Nor after her goodbye: a reaction turn cannot hang up, so it is not in it.
+        if (!staying(get().participants).includes(speakerId)) return;
         // Place each line inside its own reply for TTS conditioning (260729),
         // the same way the reveal loop and the idle nudge do.
         if (get().status === 'live') {
@@ -2072,7 +2124,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // nudge here ran a second, screenless turn alongside it, so she talked
     // over her own commentary about something unrelated to the game, and the
     // nudge's end_call could hang up the call in the middle of the share.
-    const eligible = idleNudgeEligible(s.participants, summons, useBackseatStore.getState().sharingFor)
+    const eligible = idleNudgeEligible(staying(s.participants), summons, useBackseatStore.getState().sharingFor)
       .filter((id) => !chatTurnRunning(id));
     idleNudgeInFlight = true;
     connectClock.closeOpener(); // a nudged line is not the opener
@@ -2088,7 +2140,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // 260725: no per-character proactiveness dial anymore — any eligible
       // companion may start a topic; the random pick keeps the spread.
       const speakerId = eligible[Math.floor(Math.random() * eligible.length)];
-      const peers = s.participants.filter((id) => id !== speakerId).map(nameOf);
+      const peers = staying(s.participants).filter((id) => id !== speakerId).map(nameOf);
       const quietSeconds = Math.round((Date.now() - idleQuietSince) / 1000);
       tell = takeMicSilentNote(speakerId);
       const turn = { seq: mySeq, spoke: false };
@@ -2223,8 +2275,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     text: string,
     span?: { t0: number; t1: number; speechEnd?: number; timing?: SpeechTiming },
   ): void {
-    const parts = get().participants;
-    if (!parts.length || get().status !== 'live') return;
+    const heardBy = get().participants;
+    if (!heardBy.length || get().status !== 'live') return;
     // 261112: the first utterance after a confirmed barge-in is the one that
     // cut the companion off (consumed even when it turns out to be junk).
     const cut = cutTracker.take(Date.now(), span);
@@ -2238,12 +2290,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       backseatCapture()?.noteNoWords();
       return;
     }
-    if (cut && parts.includes(cut.speakerId)) interruptStats.note('cut_lines');
+    if (cut && heardBy.includes(cut.speakerId)) interruptStats.note('cut_lines');
     // A confirmed, dispatched utterance is real presence (junk and echo-gated
     // transcripts never reach this line, so phantom audio cannot keep an
     // unattended call alive).
     noteCallActivity();
     callMicNote.line();
+    // 261231 (T879): not for whoever said goodbye. An answer would keep them on
+    // the call. With everyone on the way out, the call just ends.
+    const parts = staying(heardBy);
+    if (!parts.length) return;
     replyClockAt = performance.now(); // start the reply-latency clock (see speakCompanionLine)
     connectClock.closeOpener(); // a clip heard after this answers the player
     const mySeq = ++directorSeq; // cancels any in-flight companion chain
@@ -2363,6 +2419,13 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     onCompanionText: (characterId, text, ctx) => {
       const s = get();
       if (!s.participants.includes(characterId)) return;
+      // 261231 (T879): the goodbye belongs to the turn that hung up. What she says
+      // on her own after that (a look at the screen, a line from her game) does not.
+      const askedAt = leaving.get(characterId);
+      if (askedAt !== undefined) {
+        const late = Date.now() - askedAt >= REMOTE_END_GRACE_MS + REMOTE_END_TAIL_MS && !chatTurnRunning(characterId);
+        if (late || (ctx.ambientCapturedAt ?? 0) > askedAt) return;
+      }
       lastLineAt.set(characterId, Date.now());
       const leadTurn = ctx.lead ? leadTurns.get(characterId) : undefined;
       if (leadTurn) {
@@ -2409,22 +2472,21 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         noteCallActivity();
         callMicNote.typed();
       }
-      if (s.status !== 'live' || s.participants.length < 2 || !s.participants.includes(characterId)) return;
+      const others = staying(s.participants).filter((id) => id !== characterId);
+      if (s.status !== 'live' || !others.length || !s.participants.includes(characterId)) return;
       const mySeq = ++directorSeq; // the player takes the floor: cancel running banter
       clearTurnCapture();
       lastReactorId = null;
       set({ lastHeard: text });
-      for (const id of s.participants) {
-        if (id !== characterId) {
-          void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
-        }
+      for (const id of others) {
+        void sei.voiceObserve?.({ characterId: id, from: 'player', text }).catch(() => {});
       }
       armTurnCapture(mySeq, characterId, 0);
     },
     voicePeersFor: (characterId) => {
       const s = get();
       if (!s.participants.includes(characterId)) return [];
-      return s.participants.filter((id) => id !== characterId).map(nameOf);
+      return staying(s.participants).filter((id) => id !== characterId).map(nameOf);
     },
   });
 
@@ -2610,6 +2672,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       replyClock.reset();
       pendingTts = 0;
       dropPendingCompanionLines();
+      leaving.clear();
       remoteEndAt = null;
       remoteDrainedAt = null;
       ttsStreams.clear();
@@ -3250,7 +3313,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
         void get().startCall(characterId);
         return;
       }
-      const peerNames = s.participants.map(nameOf); // names already on the call
+      // 261231 (T879): the one they were alone with is hanging up. That now takes
+      // only her off, not the call the player just added someone to.
+      if (remoteEndAt !== null) {
+        const askedAt = remoteEndAt;
+        remoteEndAt = null;
+        remoteDrainedAt = null;
+        leaveAfterGoodbye(s.participants[0], askedAt);
+      }
+      const room = staying(s.participants);
+      const peerNames = room.map(nameOf); // names already on the call
       const joinerName = nameOf(characterId);
       set({ participants: [...s.participants, characterId] });
       liveSince.set(characterId, Date.now());
@@ -3261,7 +3333,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // Tell the companions already on the call that someone joined, so they know
       // it is now a bigger room and act accordingly (their next turn's voicePeers
       // will include the newcomer, but this lands the fact in their transcript now).
-      for (const id of s.participants) {
+      for (const id of room) {
         void sei.voiceObserve?.({ characterId: id, from: joinerName, text: 'just joined the call.' }).catch(() => {});
       }
       // Greet the room (once the line is actually live). A companion added while
@@ -3298,8 +3370,18 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // a stale armed capture blocks speakAndCapture from arming a fresh one
       // (it only arms when null) and fails its seq guard, so later companion
       // lines would speak but never mirror to the peers again.
-      directorSeq++;
-      clearTurnCapture();
+      // 261231 (T879): not when they hung up themselves. Nothing was handed to
+      // them since, and a bump here would drop the bye the others are answering
+      // with. A goodbye still in the capture goes to the others first.
+      if (!leaving.has(characterId)) {
+        directorSeq++;
+        clearTurnCapture();
+      } else if (turnCapture?.speakerId === characterId) {
+        window.clearTimeout(turnCapture.timer);
+        finalizeTurnCapture();
+      }
+      leaving.delete(characterId);
+      leftAt.set(characterId, Date.now());
       speakerOriginSeq.delete(characterId);
       if (lastReactorId === characterId) lastReactorId = null;
       const since = liveSince.get(characterId);
@@ -3321,6 +3403,8 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           ? { speaking: false, speakingId: null }
           : {}),
       });
+      // 261231 (T879): what they had queued was still spoken after they left.
+      queue?.dropSpeaker(characterId);
     },
 
     endCall: (reason = 'user_hangup') => {
@@ -3346,6 +3430,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       lastReactorId = null;
       pendingTts = 0;
       dropPendingCompanionLines();
+      leaving.clear();
       remoteEndAt = null;
       remoteDrainedAt = null;
       for (const t of remoteEndTimers) window.clearTimeout(t);
@@ -3361,6 +3446,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       queue = null;
       const now = Date.now();
       for (const id of participants) {
+        leftAt.set(id, now);
         const since = liveSince.get(id);
         void sei
           .voiceCallSetActive({

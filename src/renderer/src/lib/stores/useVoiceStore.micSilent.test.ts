@@ -21,6 +21,8 @@ vi.mock('../voice/audioQueue', () => ({
     enqueueStream: () => ({ push: () => {}, end: () => {}, fail: () => {} }),
     speaking: () => false,
     clear: () => {},
+    hasLines: () => false,
+    dropSpeaker: () => {},
     duck: () => {},
     setOutputMuted: () => {},
     stop: () => {},

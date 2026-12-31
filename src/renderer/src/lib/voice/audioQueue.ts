@@ -112,8 +112,9 @@ export interface AudioQueue {
        *  before onAudible, with how long it had waited ready behind another. */
       onHeard?: (wait: QueueWait) => void;
       /** 261231 (T879): the queue gave this clip up by itself, just before
-       *  onDone(false), or handed all of it over before the element had read
-       *  any (`late_ready`, which still plays). See shared/callLines.ts. */
+       *  onDone(false), or it is heard although all of it was handed over
+       *  before the element had read any (`late_ready`, told at its first
+       *  sound). See shared/callLines.ts. */
       onTrouble?: (what: LineTrouble) => void;
       /** 261103: the stream may turn out to be ONE WAV clip instead of mp3
        *  (Fish Audio's Fast-voice fallback). The clip waits for its first
@@ -133,6 +134,12 @@ export interface AudioQueue {
    * screen look that could only be heard after the line went stale.
    */
   answerLeftMs(characterId: string): number | null;
+  /** `characterId` has a clip playing or waiting (its audio may still be on
+   *  its way). */
+  hasLines(characterId: string): boolean;
+  /** 261231 (T879): `characterId` left the call: stop their clip (the barge-in
+   *  fade) and drop their waiting ones. Everyone else's stay and move up. */
+  dropSpeaker(characterId: string): void;
   /** Barge-in: stop playback and drop everything queued; queue stays usable. */
   clear(): void;
   /**
@@ -347,11 +354,21 @@ export function createAudioQueue(
 
   /** Start a clip's element now, or hold it unstarted while ducked. A play()
    *  that a duck's pause() interrupts rejects with AbortError: that is the
-   *  duck, not a failed clip, so it is ignored while the duck lasts. */
+   *  duck, not a failed clip. 261231 (T879): the rejection can also land after
+   *  the un-duck, when a new play() is already under way (a duck of 60-66 ms
+   *  lost the line this way), so only the latest play() speaks for the clip. */
   function beginClip(el: HTMLAudioElement, fail: (why: LineLostWhy) => void): void {
+    let latest = 0;
     const play = (): void => {
+      const mine = ++latest;
       void el.play().catch((err: unknown) => {
-        if (current === el && ducked) return;
+        if (mine !== latest) return;
+        if (current === el && ducked) {
+          // Nothing is playing now: the un-duck has to start it again, even
+          // one that comes before the duck's own pause.
+          playHeld = true;
+          return;
+        }
         // A clip that cannot be decoded rejects here too, before its 'error'.
         fail((err as Error)?.name === 'NotAllowedError' ? 'refused' : 'decode');
       });
@@ -383,6 +400,13 @@ export function createAudioQueue(
   function isRiff(buf: ArrayBuffer): boolean {
     const head = new Uint8Array(buf, 0, Math.min(4, buf.byteLength));
     return head.length === 4 && head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46;
+  }
+
+  /** An error body (JSON, HTML, plain text) that came in place of the audio.
+   *  0xFF is in no UTF-8 text and starts every mp3 frame, so a real mp3 is
+   *  never taken for one, whatever comes before its first frame. */
+  function isText(buf: ArrayBuffer): boolean {
+    return !isRiff(buf) && new Uint8Array(buf).every((b) => b >= 0x09 && b !== 0xff);
   }
 
   function playBuffer(
@@ -503,9 +527,9 @@ export function createAudioQueue(
       const playCollected = (): void => {
         if (item.dropped) return; // cleared while waiting
         const total = item.chunks.reduce((n, c) => n + c.byteLength, 0);
-        if (total === 0) {
+        if (item.chunks.every(isText)) {
           currentDone = null;
-          if (!item.failed) item.onTrouble?.('empty');
+          if (!item.failed) item.onTrouble?.(total === 0 ? 'empty' : 'decode');
           item.onDone?.(false);
           playNext();
           return;
@@ -516,7 +540,11 @@ export function createAudioQueue(
           all.set(new Uint8Array(c), off);
           off += c.byteLength;
         }
-        playBuffer(all.buffer, item.characterId, item.rate, item.text, item.onDone, item.onTrouble);
+        // A failed one plays out what arrived; that is not the whole line, and
+        // it is reported where it failed (as on the stream path below).
+        const { onDone, onTrouble } = item;
+        if (item.failed) playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone && (() => onDone(false)));
+        else playBuffer(all.buffer, item.characterId, item.rate, item.text, onDone, onTrouble);
       };
       if (item.ended || item.failed) playCollected();
       else {
@@ -562,13 +590,17 @@ export function createAudioQueue(
     item.chunks = [];
     let srcEnded = false;
     let silencePadded = false;
-    /** Any of the line itself (not the closing silence) was appended. */
+    /** Any bytes of the line itself (not the closing silence) were appended... */
+    let anyBytes = false;
+    /** ...and they were not all text (see isText). */
     let anyAudio = false;
+    /** All of it was handed over before the element had read any. */
+    let late = false;
 
-    /** Leave this clip and go on. `why` is absent when its synthesis failed,
-     *  which is reported where it failed. */
-    const giveUp = (why?: LineLostWhy): void => {
-      if (current === el && why) item.onTrouble?.(why);
+    /** Leave this clip and go on. A failed synthesis is reported where it
+     *  failed, whatever scrap of it was here, so it is not named again. */
+    const giveUp = (why: LineLostWhy): void => {
+      if (current === el && !item.failed) item.onTrouble?.(why);
       settleCurrent(el, false);
       finishCurrent(el);
       // The queue no longer knows this clip: it must not sound over the next
@@ -586,8 +618,9 @@ export function createAudioQueue(
       if (srcEnded || !sb || sb.updating) return;
       if ((item.ended || item.failed) && backlog.length === 0 && ms.readyState === 'open') {
         // Nothing of the line ever came, so no 'ended' event will: move on.
+        // An error body in its place would "play" as the closing silence alone.
         if (!anyAudio) {
-          giveUp(item.failed ? undefined : 'empty');
+          giveUp(anyBytes ? 'decode' : 'empty');
           return;
         }
         // On a clean end, append a few trailing silent frames BEFORE closing the
@@ -607,7 +640,7 @@ export function createAudioQueue(
         // before the element has read its first bytes. This used to drop it:
         // no caption, no sign of speech, silent with a shifted pitch, and
         // otherwise heard over the next line with nothing able to stop it.
-        if (el.readyState === 0) item.onTrouble?.('late_ready');
+        late = el.readyState === 0;
         try {
           ms.endOfStream();
         } catch {
@@ -622,7 +655,10 @@ export function createAudioQueue(
       if (next) {
         try {
           sb.appendBuffer(next);
-          if (!silencePadded && next.byteLength > 0) anyAudio = true;
+          if (!silencePadded && next.byteLength > 0) {
+            anyBytes = true;
+            anyAudio ||= !isText(next);
+          }
         } catch {
           undecodable();
         }
@@ -670,6 +706,9 @@ export function createAudioQueue(
     };
     el.addEventListener('ended', ended, { once: true });
     el.addEventListener('error', undecodable, { once: true });
+    el.addEventListener('playing', () => {
+      if (current === el && late) item.onTrouble?.('late_ready');
+    }, { once: true });
     markAudibleOnPlay(el, item.characterId, item.text);
     onSpeakingChange(true, item.characterId, item.text);
     beginClip(el, giveUp);
@@ -841,6 +880,11 @@ export function createAudioQueue(
       cutTimer = setTimeout(() => cutInFor(item), Math.max(100, Math.min(500, CUT_IN_MIN_PLAYED_MS - playedMs)));
       return;
     }
+    cutCurrent(el, CUT_IN_FADE_MS);
+  }
+
+  /** Fade out the clip at the playhead, unfinished, and go on to the next. */
+  function cutCurrent(el: HTMLAudioElement, fadeMs: number): void {
     settleCurrent(null, false);
     const cleanup = currentCleanup;
     current = null;
@@ -848,7 +892,7 @@ export function createAudioQueue(
     currentPlay = null;
     playHeld = false;
     currentMeta = null;
-    fadeThenTeardown(el, cleanup, CUT_IN_FADE_MS);
+    fadeThenTeardown(el, cleanup, fadeMs);
     playNext();
   }
 
@@ -1086,6 +1130,29 @@ export function createAudioQueue(
         if (item.characterId === characterId && !unprompted) left = acc;
       }
       return left;
+    },
+    hasLines(characterId) {
+      return (busy && currentInfo?.characterId === characterId) || pending.some((p) => p.characterId === characterId);
+    },
+    dropSpeaker(characterId) {
+      if (stopped) return;
+      const theirs = pending.filter((p) => p.characterId === characterId);
+      if (theirs.length) pending.splice(0, pending.length, ...pending.filter((p) => p.characterId !== characterId));
+      for (const p of theirs) {
+        if (p.kind !== 'stream') continue;
+        p.dropped = true;
+        p.onDone?.(false);
+      }
+      if (current && currentInfo?.characterId === characterId) {
+        clearCutTimer();
+        cutCurrent(current, BARGE_FADE_MS);
+      } else if (holdTimer !== null && heldItem?.characterId === characterId) {
+        // Theirs was held at the playhead: only its timer would have moved
+        // the queue on, and only for that clip.
+        clearTimeout(holdTimer);
+        holdTimer = null;
+        playNext();
+      }
     },
     clear() {
       if (stopped) return;

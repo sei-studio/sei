@@ -91,6 +91,13 @@ vi.mock('../voice/audioQueue', () => ({
         };
       },
       speaking: () => h.slots.length > 0,
+      hasLines: (cid: string) => h.slots.some((s) => s.cid === cid),
+      dropSpeaker: (cid: string) => {
+        const theirs = h.slots.filter((s) => s.cid === cid);
+        h.slots = h.slots.filter((s) => s.cid !== cid);
+        for (const s of theirs) s.onDone?.(false);
+        advanceFakeQueue();
+      },
       clear: () => {
         for (const s of h.slots.splice(0)) s.onDone?.(false); // like the real queue
       },
@@ -326,6 +333,83 @@ describe('opener TTS during the pickup beat (261128, T571)', () => {
       callState.mock.calls.map((c) => c[0] as Record<string, unknown>).find((a) => a.characterId === id && a.active === false)?.lines;
     expect(lines('lyra')).toEqual({ lost: 1, lost_why: 'decode', late_ready: 0 });
     expect(lines('sui')).toEqual({ lost: 0, late_ready: 1 });
+  });
+
+  /** A live group call with Sui and Lyra, nobody speaking. */
+  async function groupCall() {
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCompanionText, requestRemoteEndCall } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('sui');
+    useVoiceStore.getState().addParticipant('lyra');
+    await vi.advanceTimersByTimeAsync(8000);
+    await dial;
+    return { call: useVoiceStore.getState, say: notifyCompanionText, hangUp: requestRemoteEndCall };
+  }
+
+  it('a line that could not be played is shown as text, once (261231, T879)', async () => {
+    const { call, say } = await groupCall();
+    for (const why of ['decode', 'empty', 'refused']) {
+      const text = `${why}: ${LONG}`;
+      say('lyra', text, {});
+      const [slot] = h.slots.splice(0);
+      slot.onTrouble!(why);
+      slot.onDone!(false);
+      expect(call().lastSpoken.split(text)).toHaveLength(2);
+      expect([call().lastSpokenId, call().voiceFailing]).toEqual(['lyra', true]);
+    }
+    call().endCall('user_hangup');
+  });
+
+  it('one cut off, a look at the screen, only late, or lost after the hang-up is not (261231, T879)', async () => {
+    const { call, say } = await groupCall();
+    say('sui', LONG, { ambientCapturedAt: Date.now() });
+    const [look] = h.slots.splice(0);
+    look.onTrouble!('decode');
+    look.onDone!(false);
+    expect([call().lastSpoken, call().voiceFailing]).toEqual(['', false]);
+    say('sui', LONG, {});
+    const [cut] = h.slots.splice(0);
+    cut.onTrouble!('late_ready');
+    cut.onDone!(false);
+    expect([call().lastSpoken, call().voiceFailing]).toEqual(['', false]);
+    say('sui', LONG, {});
+    const [gone] = h.slots.splice(0);
+    call().endCall('user_hangup');
+    gone.onTrouble!('decode');
+    gone.onDone!(false);
+    expect([call().lastSpoken, call().voiceFailing]).toEqual(['', false]);
+  });
+
+  it('who is removed from a group call is not heard again, the others are (261231, T879)', async () => {
+    const { call, say } = await groupCall();
+    say('lyra', 'lyra says something long enough.', {});
+    say('sui', LONG, {});
+    say('lyra', 'and then something else after it.', {});
+    call().removeParticipant('sui');
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(h.heard.map((x) => x.text)).toEqual(['lyra says something long enough.', 'and then something else after it.']);
+    expect(call().lastSpoken).toBe('and then something else after it.');
+    call().endCall('user_hangup');
+  });
+
+  it('who hangs up on a group call finishes the goodbye first (261231, T879)', async () => {
+    streamTtfbMs = 4000; // still being said when the old fixed 2.5 s was over
+    const { call, say, hangUp } = await groupCall();
+    say('sui', 'okay, I really have to go now, bye you two!', {});
+    hangUp('sui');
+    await vi.advanceTimersByTimeAsync(3500);
+    expect(call().participants).toEqual(['sui', 'lyra']);
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(h.heard.map((x) => x.text)).toEqual(['okay, I really have to go now, bye you two!']);
+    expect(call().participants).toEqual(['lyra']);
+    // One whose goodbye never comes leaves all the same.
+    call().addParticipant('sui');
+    streamTtfbMs = 60_000;
+    say('sui', 'okay, I really have to go now, bye you two!', {});
+    hangUp('sui');
+    await vi.advanceTimersByTimeAsync(30_600);
+    expect(call().participants).toEqual(['lyra']);
+    call().endCall('user_hangup');
   });
 
   it('the early TTS fails: the opener is shown as text after the beat, never retried twice', async () => {
