@@ -80,7 +80,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
-import type { ChatMessage } from '../../shared/ipc';
+import type { ChatMessage, SpokenLineContext } from '../../shared/ipc';
 import { paths } from '../paths';
 import { loadConfig } from '../configStore';
 import { getCharacter } from '../characterStore';
@@ -317,6 +317,14 @@ export interface BoardTurnArgs {
   surface: 'connect4' | 'battleship';
   characterId: string;
   kind: BoardTurnKind;
+  /**
+   * When what the turn answers happened: the move that made it hers, the
+   * player's line, the end of the game. One date for the whole turn, a retry
+   * and the comment on her move included. On a call her lines carry it, so the
+   * interrupt button also quiets one that was under way (T888,
+   * SpokenLineContext.causedAt); the turn itself goes on.
+   */
+  since: number;
   /** Whole-game rules, cached (BuildSystemArgs.extraStable). */
   contract: (shape: TurnShape) => string | Promise<string>;
   /** What is true now and what this turn is for. Volatile, after the mark. */
@@ -346,7 +354,7 @@ export interface BoardTurnArgs {
    * (done=false), and again when the turn is over (done=true).
    */
   registerAbort: (ctrl: AbortController, done: boolean) => void;
-  pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  pushChatMessage: (characterId: string, message: ChatMessage, speech?: SpokenLineContext) => void;
   /**
    * Waited for before anything of hers is said: the board may still be showing
    * what the line is about (Fleet Battle lands a turn shot by shot). She thinks
@@ -808,7 +816,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   let partsNow = 0;
   const persist = async (msg: ChatMessage): Promise<void> => {
     await chatStore.appendMessage(a.characterId, msg);
-    a.pushChatMessage(a.characterId, msg);
+    a.pushChatMessage(a.characterId, msg, { causedAt: a.since });
     spoken.push(msg);
   };
   // `gone` (comments): checked before every part, so a board that moved on

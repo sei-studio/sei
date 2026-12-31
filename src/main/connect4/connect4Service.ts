@@ -29,7 +29,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { CallLineOrder, ChatMessage, ChatSendResult } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatSendResult, SpokenLineContext } from '../../shared/ipc';
 import type {
   CONNECT4Color,
   CONNECT4GameState,
@@ -99,7 +99,7 @@ let sleepOverride: ((ms: number) => Promise<void>) | undefined;
 
 export interface Connect4Deps {
   pushState: (state: CONNECT4GameState) => void;
-  pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  pushChatMessage: (characterId: string, message: ChatMessage, speech?: SpokenLineContext) => void;
   /** True when the character has a live Minecraft session (mutually exclusive). */
   isSummoned: (characterId: string) => boolean;
 }
@@ -138,6 +138,8 @@ interface Session {
   turnSeq: number;
   /** Bumped per character move turn: a move applies only on the current one. */
   moveToken: number;
+  /** runBoardTurn `since` of that turn; Try again keeps it. */
+  turnSince: number;
   /** The moveToken whose move is on the board (a retry never moves twice). */
   appliedToken: number;
   /** The character said a line with its previous move (turn-block nudge toward quiet moves). */
@@ -157,7 +159,7 @@ interface Session {
   names: { player: string; me: string };
   queue: Queue | null;
   /** Player lines waiting for ONE coalesced reply (id + text: the reply quotes them). */
-  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
+  chatBuffer: Array<{ id: string; text: string; at: number; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   firstMoveSent: boolean;
   stats: {
     llmMoves: number;
@@ -265,7 +267,7 @@ async function resumeWithNewModel(s: Session): Promise<void> {
     s.aiTurnFailed?.reason === 'no_tools' && sessions.get(s.characterId) === s && s.status !== 'ended' && !s.aiThinking;
   if (!stopped() || !(await canMove(providerOverride).catch(() => false)) || !stopped()) return;
   s.creditQuiet = false;
-  enqueueAiMove(s);
+  enqueueAiMove(s, s.turnSince);
 }
 
 export async function startCONNECT4(
@@ -311,6 +313,7 @@ export async function startCONNECT4(
     commentSeq: 0,
     turnSeq: 0,
     moveToken: 0,
+    turnSince: 0,
     appliedToken: 0,
     talkedLastMove: false,
     recentLines: [],
@@ -408,7 +411,7 @@ export async function retryAiTurn(characterId: string): Promise<CONNECT4GameStat
     move_number: s.moves + 1,
   });
   s.creditQuiet = false;
-  enqueueAiMove(s);
+  enqueueAiMove(s, s.turnSince);
   return snapshot(s);
 }
 
@@ -454,7 +457,7 @@ export async function handlePlayerChat(args: {
   s.lastActivityAt = Date.now();
   s.spoke = true;
   return await new Promise<ChatSendResult>((resolve, reject) => {
-    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve, reject });
+    s.chatBuffer.push({ id: userMsg.id, text: args.text, at: userMsg.ts, voiceCall: args.voiceCall === true, resolve, reject });
     if (!s.queue) {
       flushChatBuffer(s);
       return;
@@ -465,11 +468,12 @@ export async function handlePlayerChat(args: {
 
 // ── turn dispatch ────────────────────────────────────────────────────────────
 
-function enqueueAiMove(s: Session): void {
+function enqueueAiMove(s: Session, since = Date.now()): void {
   if (s.status !== 'active' || s.turn === s.playerColor || s.aiThinking) return;
   s.aiThinking = true;
   s.aiTurnFailed = null;
   const token = ++s.moveToken;
+  s.turnSince = since;
   push(s);
   s.queue?.enqueue(Priority.P2_MOVEMENT, 'sei:your_move', { token });
 }
@@ -515,6 +519,7 @@ async function dispatchMove(s: Session, token: number): Promise<void> {
           surface: 'connect4',
           characterId: s.characterId,
           kind: 'move',
+          since: s.turnSince,
           contract: (shape) => contractBlock(s, shape),
           turnBlock: turnBlock(s, 'move', retryNote),
           gameLog: s.gameLog,
@@ -831,6 +836,7 @@ async function dispatchChat(s: Session): Promise<void> {
       surface: 'connect4',
       characterId: s.characterId,
       kind: 'chat-reply',
+      since: Math.max(...entries.map((e) => e.at)),
       contract: (shape) => contractBlock(s, shape),
       turnBlock: turnBlock(s, 'chat-reply', null, entries.map((e) => e.text)),
       gameLog: s.gameLog,
@@ -1016,7 +1022,7 @@ function endSession(
 
   // The character reacts to the result in chat (chess does the same).
   if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
-    void runGameOverTurn(s).catch(() => {});
+    void runGameOverTurn(s, Date.now()).catch(() => {});
   }
 }
 
@@ -1034,11 +1040,12 @@ export function resultText(s: Pick<Session, 'names' | 'playerColor'>, result: CO
   return result.reason === 'resign' ? `${lost} gave up, so ${won} won.` : `${won} won against ${lost} with four in a row.`;
 }
 
-async function runGameOverTurn(s: Session): Promise<void> {
+async function runGameOverTurn(s: Session, endedAt: number): Promise<void> {
   const r = await runBoardTurn({
     surface: 'connect4',
     characterId: s.characterId,
     kind: 'game-over',
+    since: endedAt,
     contract: (shape) => contractBlock(s, shape),
     turnBlock: turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,

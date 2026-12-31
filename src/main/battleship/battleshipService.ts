@@ -33,7 +33,7 @@
  */
 
 import { randomUUID } from 'node:crypto';
-import type { CallLineOrder, ChatMessage, ChatSendResult } from '../../shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatSendResult, SpokenLineContext } from '../../shared/ipc';
 import type {
   BATTLESHIPGameState,
   BATTLESHIPGrid,
@@ -125,7 +125,7 @@ let boardSlackOverride: number | undefined;
 
 export interface BATTLESHIPDeps {
   pushState: (state: BATTLESHIPGameState) => void;
-  pushChatMessage: (characterId: string, message: ChatMessage) => void;
+  pushChatMessage: (characterId: string, message: ChatMessage, speech?: SpokenLineContext) => void;
   /** True when the character has a live Minecraft session (mutually exclusive). */
   isSummoned: (characterId: string) => boolean;
 }
@@ -183,6 +183,8 @@ interface Session {
   turnSeq: number;
   /** Bumped per character turn (placement or shot). */
   moveToken: number;
+  /** runBoardTurn `since` of that turn; Try again keeps it. */
+  turnSince: number;
   /** The moveToken whose move is on the board (a retry never moves twice). */
   appliedToken: number;
   /** The character said a line with its previous move (turn-block nudge toward quiet moves). */
@@ -198,7 +200,7 @@ interface Session {
   names: { player: string; me: string };
   queue: Queue | null;
   /** Player lines waiting for ONE coalesced reply (id + text: the reply quotes them). */
-  chatBuffer: Array<{ id: string; text: string; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
+  chatBuffer: Array<{ id: string; text: string; at: number; voiceCall: boolean; resolve: (r: ChatSendResult) => void; reject: (err: unknown) => void }>;
   /** Per-game variety nudge for the placement turn (placementLean). */
   placeLean: string;
   /** Ships of hers that already stand while her fleet is not whole yet (readFleet). */
@@ -399,6 +401,7 @@ export async function startBATTLESHIP(
     commentSeq: 0,
     turnSeq: 0,
     moveToken: 0,
+    turnSince: 0,
     appliedToken: 0,
     talkedLastMove: false,
     recentLines: [],
@@ -585,7 +588,7 @@ export async function retryAiTurn(characterId: string): Promise<BATTLESHIPGameSt
 function runTurnAgain(s: Session): void {
   s.creditQuiet = false;
   if (s.aiFleet === 'failed') s.aiFleet = 'placing';
-  enqueueAiTurn(s);
+  enqueueAiTurn(s, s.turnSince);
 }
 
 export async function endBATTLESHIP(characterId: string): Promise<void> {
@@ -614,11 +617,11 @@ export async function handlePlayerChat(args: {
   typed?: boolean;
   /** T871: with 'after' the line is in her transcript already (CallLineOrder). */
   order?: CallLineOrder;
-}): Promise<ChatSendResult | null> {
+}, saidAt = Date.now()): Promise<ChatSendResult | null> {
   const s = sessions.get(args.characterId);
   if (s?.row) {
     await s.row;
-    return handlePlayerChat(args); // a rematch may be on by now
+    return handlePlayerChat(args, saidAt); // a rematch may be on by now
   }
   if (!s || s.status === 'ended' || !s.queue) return null;
   const userMsg: ChatMessage = {
@@ -637,7 +640,7 @@ export async function handlePlayerChat(args: {
   s.lastActivityAt = Date.now();
   s.spoke = true;
   return await new Promise<ChatSendResult>((resolve, reject) => {
-    s.chatBuffer.push({ id: userMsg.id, text: args.text, voiceCall: args.voiceCall === true, resolve, reject });
+    s.chatBuffer.push({ id: userMsg.id, text: args.text, at: saidAt, voiceCall: args.voiceCall === true, resolve, reject });
     if (!s.queue) {
       flushChatBuffer(s);
       return;
@@ -667,11 +670,12 @@ function maybeBeginBattle(s: Session): void {
   if (s.turn === 'ai') enqueueAiTurn(s);
 }
 
-function enqueueAiTurn(s: Session): void {
+function enqueueAiTurn(s: Session, since = Date.now()): void {
   if (!aiTurnKind(s) || s.aiThinking) return;
   s.aiThinking = true;
   s.aiTurnFailed = null;
   const token = ++s.moveToken;
+  s.turnSince = since;
   push(s);
   s.queue?.enqueue(Priority.P2_MOVEMENT, 'sei:your_move', { token });
 }
@@ -718,6 +722,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
           surface: 'battleship',
           characterId: s.characterId,
           kind: kind === 'place' ? 'place' : 'move',
+          since: s.turnSince,
           contract: (shape) => contractBlock(s, shape),
           turnBlock: turnBlock(s, kind === 'place' ? 'place' : 'move', retryNote),
           gameLog: s.gameLog,
@@ -1168,6 +1173,7 @@ function sayOpening(s: Session): void {
   const live = (): boolean =>
     s.status !== 'ended' && sessions.get(s.characterId) === s && !s.aiThinking && s.playerShots + s.aiShots === 0;
   if (!live() || s.creditQuiet) return;
+  const since = Date.now(); // her fleet is down
   sayComment(
     s,
     async (o) => {
@@ -1175,6 +1181,7 @@ function sayOpening(s: Session): void {
         surface: 'battleship',
         characterId: s.characterId,
         kind: 'chat-reply',
+        since,
         contract: (shape) => contractBlock(s, shape),
         turnBlock: { table: '', ask: openingAsk(s) },
         gameLog: s.gameLog,
@@ -1229,6 +1236,7 @@ async function dispatchChat(s: Session): Promise<void> {
       surface: 'battleship',
       characterId: s.characterId,
       kind: 'chat-reply',
+      since: Math.max(...entries.map((e) => e.at)),
       contract: (shape) => contractBlock(s, shape),
       turnBlock: turnBlock(s, 'chat-reply', null, { playerLines: entries.map((e) => e.text) }),
       gameLog: s.gameLog,
@@ -1448,7 +1456,7 @@ function endSession(
     // After a held answer, so she knows what she has just said.
     void (async () => {
       if (answer) await answer;
-      await runGameOverTurn(s, row);
+      await runGameOverTurn(s, row, endedAt);
     })().catch(() => {});
   }
 }
@@ -1469,11 +1477,12 @@ export function resultText(s: Pick<Session, 'names' | 'aiGrid' | 'playerGrid'>, 
 }
 
 /** `row`: the play row on its way into the chat, which her line comes after. */
-async function runGameOverTurn(s: Session, row: Promise<void>): Promise<void> {
+async function runGameOverTurn(s: Session, row: Promise<void>, endedAt: number): Promise<void> {
   const r = await runBoardTurn({
     surface: 'battleship',
     characterId: s.characterId,
     kind: 'game-over',
+    since: endedAt,
     contract: (shape) => contractBlock(s, shape),
     turnBlock: s.result ? { table: '', ask: gameOverBlock(s, s.result, s.names.player) } : turnBlock(s, 'game-over', null),
     gameLog: s.gameLog,

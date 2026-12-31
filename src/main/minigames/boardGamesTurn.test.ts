@@ -14,7 +14,9 @@
  *   - what an answer rests on (`facts`) never reaches the player, the voice, the
  *     chat file or analytics, however the model wrote the call; an answer with
  *     no line in it is asked for once more, then the game goes on without one;
- *   - two starts at once make one game; a finished game reports not_covered.
+ *   - two starts at once make one game; a finished game reports not_covered;
+ *   - every line of hers says when what it answers happened, so the interrupt
+ *     button on a call also quiets one that was under way (T888).
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -23,7 +25,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { _setUserDataOverride } from '../paths';
 import { drainScopedWrites } from '../profile/scopeBarrier';
-import { chatRowHidden, type ChatMessage } from '../../shared/ipc';
+import { chatRowHidden, type ChatMessage, type SpokenLineContext } from '../../shared/ipc';
 import type { BATTLESHIPGameState, BATTLESHIPPlacement } from '../../shared/battleshipIpc';
 import type { LlmCallParams, LlmProvider, LlmResult } from '../llm/types';
 
@@ -66,6 +68,12 @@ let toolsRefused: boolean;
 let calls: LlmCallParams[];
 let reply: (p: LlmCallParams) => Promise<Reply> | Reply;
 let chatPushed: ChatMessage[];
+/** Her lines with what the app is told about each for the call. */
+let sent: Array<{ text: string; causedAt?: number }>;
+const pushChatMessage = (_id: string, m: ChatMessage, speech?: SpokenLineContext): void => {
+  chatPushed.push(m);
+  if (m.role === 'companion') sent.push({ text: m.text, causedAt: speech?.causedAt });
+};
 let seq = 0;
 
 const tool = (name: string, input: unknown) => ({ type: 'tool_use', id: `tu_${++seq}`, name, input });
@@ -155,7 +163,7 @@ const fleet = (name: string, shotsPerTurn: number): Game => ({
   hooks: (h) => bs.__setBattleshipTestHooks({ ...h, shotsPerTurn }),
   init: () =>
     // The board shows every shot at once here (battleshipService.test.ts holds lines back for it).
-    bs.initBATTLESHIPService({ pushState: (g) => bs.boardShown(CHAR, g.gameId, g.history.length), pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
+    bs.initBATTLESHIPService({ pushState: (g) => bs.boardShown(CHAR, g.gameId, g.history.length), pushChatMessage, isSummoned: () => false }),
   reset: bs.__resetBattleshipForTests,
   start: () => bs.startBATTLESHIP(CHAR),
   open: async () => {
@@ -185,7 +193,7 @@ const GAMES: Game[] = [
     surface: 'connect4',
     hooks: c4.__setConnect4TestHooks,
     init: () =>
-      c4.initCONNECT4Service({ pushState: () => {}, pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
+      c4.initCONNECT4Service({ pushState: () => {}, pushChatMessage, isSummoned: () => false }),
     reset: c4.__resetConnect4ForTests,
     start: () => c4.startCONNECT4(CHAR, { playerColor: 'r' }),
     open: async () => void (await c4.startCONNECT4(CHAR, { playerColor: 'r' })),
@@ -242,6 +250,7 @@ beforeEach(async () => {
   openings = [];
   openingReply = () => ({ content: [tool('answer', { facts: 'none', line: '' })] });
   chatPushed = [];
+  sent = [];
   captureSpy.mockReset();
   errorSpy.mockReset();
   _resetRefusedTalkForTests();
@@ -1293,5 +1302,204 @@ describe('Fleet Battle: placing the fleet and the line after it (T829)', () => {
     expect(last).not.toContain('Row by row then');
     expect(calls[2].messages).toHaveLength(calls[0].messages.length);
     expect(calls[2].toolChoice).toEqual({ type: 'tool', name: 'place_fleet' });
+  });
+});
+
+/**
+ * T888: the interrupt button on a call. The game is not told of the press.
+ * Every line it sends says when what it answers happened, and the renderer
+ * leaves out one from before the press (useVoiceStore.leaving.test.ts).
+ * `heard()` is what is then played.
+ */
+describe.each(GAMES)('$name: the interrupt button on a call (T888)', (g) => {
+  type Ask = { p: LlmCallParams; answer: (...content: Reply['content']) => void; fail: (status: number) => void };
+  /** Model calls that wait for their answer, from the moment `waiting` is on. */
+  let asks: Ask[];
+  let waiting: boolean;
+  let pressed: number;
+  let played: number;
+
+  const ask = async (n: number): Promise<Ask> => {
+    await waitFor(() => asks[n - 1]);
+    return asks[n - 1];
+  };
+  const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  const press = async (): Promise<void> => {
+    await pause(3);
+    pressed = Date.now();
+    await pause(3);
+  };
+  const said = (t: string): ReturnType<typeof tool> => tool('answer', { facts: 'none', line: t });
+  const has = (t: string): Promise<void> => waitFor(() => sent.some((l) => l.text === t));
+  const heard = (): string[] => sent.filter((l) => l.causedAt === undefined || l.causedAt > pressed).map((l) => l.text);
+  const written = async (): Promise<string[]> => (await chatStore.readAll(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text);
+  /** A game up to the player's move before her turn that gets a comment; from there the calls wait. */
+  const toMoment = async (): Promise<void> => {
+    await g.open();
+    for (let i = 0; i < g.moment - 1; i++) {
+      await waitFor(g.mine);
+      await g.move(i);
+    }
+    await waitFor(g.mine);
+    await settle();
+    asks = [];
+    sent = [];
+    waiting = true;
+  };
+  const move = (): Promise<unknown> => g.move(g.moment - 1);
+
+  beforeEach(() => {
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+    asks = [];
+    waiting = false;
+    pressed = 0;
+    played = 0;
+    reply = (p) => {
+      if (waiting) {
+        return new Promise<Reply>((resolve, reject) => {
+          asks.push({
+            p,
+            answer: (...content) => resolve({ content }),
+            fail: (status) => reject(Object.assign(new Error(String(status)), { status })),
+          });
+        });
+      }
+      if (gameOf(p)) return { content: [tool('place_fleet', AI_FLEET)] };
+      return { content: isComment(p) ? [said('')] : [g.play(played++)] };
+    };
+  });
+  afterEach(() => {
+    waiting = false;
+    for (const a of asks) a.answer(said(''));
+  });
+
+  it('a remark on a turn that was under way is not played; the move goes on and the line is written', async () => {
+    for (const when of ['before the turn', 'while she thinks', 'while she writes the line'] as const) {
+      played = 0;
+      waiting = false;
+      await toMoment();
+      if (when === 'before the turn') await press();
+      await move();
+      const turn = await ask(1);
+      if (when === 'while she thinks') await press();
+      turn.answer(g.play(played++));
+      const comment = await ask(2);
+      if (when === 'while she writes the line') await press();
+      comment.answer(said('Look at that'));
+      await has('Look at that');
+      expect(heard(), when).toEqual(when === 'before the turn' ? ['Look at that'] : []);
+      expect(g.mine()).toBe(true);
+      expect((await written()).at(-1)).toBe('Look at that');
+      await g.end();
+    }
+  });
+
+  it('also when the turn is tried again after the press, by itself or with Try again', async () => {
+    for (const status of [500, 401]) {
+      played = 0;
+      waiting = false;
+      await toMoment();
+      await move();
+      const turn = await ask(1);
+      await press();
+      turn.fail(status);
+      if (status === 401) {
+        await waitFor(() => g.state()?.aiTurnFailed);
+        await g.retry();
+      }
+      (await ask(2)).answer(g.play(played++));
+      (await ask(3)).answer(said('Look at that'));
+      await has('Look at that');
+      expect(heard(), String(status)).toEqual([]);
+      await g.end();
+    }
+  });
+
+  it('also when the turn waited behind something she was saying, and when the line is asked for twice', async () => {
+    await toMoment();
+    void g.chat('ready?', true);
+    const answer = await ask(1);
+    await move();
+    await press();
+    answer.answer(said('Always'));
+    (await ask(2)).answer(g.play(played++));
+    (await ask(3)).answer(tool('answer', { facts: 'none' })); // no line in it
+    (await ask(4)).answer(said('Look at that'));
+    await has('Look at that');
+    expect(lines()).toEqual(['Always', 'Look at that']);
+    expect(heard()).toEqual([]);
+  });
+
+  it('the next line of the player is answered out loud, also together with one from before', async () => {
+    await toMoment();
+    await move();
+    const turn = await ask(1);
+    void g.chat('are you any good', true);
+    await press();
+    void g.chat('your turn, sui', true);
+    await settle();
+    turn.answer(g.play(played++));
+    await waitFor(() => asks.some((a) => !isComment(a.p) && a !== turn));
+    asks.find((a) => !isComment(a.p) && a !== turn)!.answer(said('Patience'));
+    await has('Patience');
+    expect(heard()).toEqual(['Patience']);
+  });
+
+  it('her words on the end of the game: not from before the press, played after it', async () => {
+    for (const late of [false, true]) {
+      played = 0;
+      waiting = false;
+      await toMoment();
+      if (late) await press();
+      await g.resign();
+      const last = await ask(1);
+      if (!late) await press();
+      last.answer({ type: 'text', text: 'Good game' });
+      await has('Good game');
+      expect(heard()).toEqual(late ? ['Good game'] : []);
+      await g.end();
+    }
+  });
+});
+
+describe('the interrupt button on a call (T888): lines only one of the games has', () => {
+  it('Four in a Row: what she says with her piece has the time of the move it follows', async () => {
+    const g = GAMES[0];
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+    const turn = deferred();
+    reply = () => turn.promise;
+    await g.open();
+    await g.move(0);
+    const moved = Date.now();
+    await waitFor(() => calls.length === 1);
+    await settle();
+    turn.resolve({ content: [tool('play', { column: 7, say: 'Bold opening' })] });
+    await waitFor(() => sent.length === 1);
+    expect(sent[0].text).toBe('Bold opening');
+    expect(sent[0].causedAt).toBeLessThanOrEqual(moved);
+  });
+
+  it('Fleet Battle: the line before the first shot has the time her fleet was down', async () => {
+    const g = GAMES[1];
+    g.init();
+    g.hooks({ provider, sleep: async () => {} });
+    const place = deferred();
+    const opening = deferred();
+    reply = () => place.promise;
+    openingReply = () => opening.promise;
+    await g.start();
+    await waitFor(() => calls.length === 1);
+    await settle();
+    const from = Date.now();
+    place.resolve({ content: [tool('place_fleet', AI_FLEET)] });
+    await waitFor(() => openings.length === 1);
+    const to = Date.now();
+    await settle();
+    opening.resolve({ content: [tool('answer', { facts: 'none', line: 'Ready when you are' })] });
+    await waitFor(() => sent.length === 1);
+    expect(sent[0].causedAt).toBeGreaterThanOrEqual(from);
+    expect(sent[0].causedAt).toBeLessThanOrEqual(to);
   });
 });

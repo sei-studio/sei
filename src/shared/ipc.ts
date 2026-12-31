@@ -1185,7 +1185,7 @@ export interface SpokenLineContext {
    */
   replyTiming?: SpokenReplyTiming;
   /**
-   * T888: a line from a game (her game session, chess, Draw!): when what it
+   * T888: a line from a game (her game session, chess, Draw!, a board game): when what it
    * answers happened (Date.now(); bot/brain/causedAt.js). Such a line belongs
    * to no chat turn, so this is how the interrupt button knows it was already
    * under way.

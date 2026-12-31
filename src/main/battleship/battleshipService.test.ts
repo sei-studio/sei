@@ -1496,6 +1496,77 @@ describe('Fleet Battle with three shots a turn', () => {
     expect(last).toContain('Very nice'); // she knows she has answered
   });
 
+  it('each held line has the time of its own cause, not of the moment it is said (T888)', async () => {
+    const dates = new Map<string, number | undefined>();
+    initBATTLESHIPService({
+      pushState: (g) => { if (watching) boardShown(CHAR, g.gameId, g.history.length); },
+      pushChatMessage: (_id, m, speech) => { chatPushed.push(m); dates.set(m.text, speech?.causedAt); },
+      isSummoned: () => false,
+    });
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let asked = '';
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('The game is over')) return { content: [text('Good game.')] };
+      if (isReactionHop(p)) { asked = 'comment'; return { content: [text('Got something there.')] }; }
+      if (lastUserText(p).includes('nice weather')) { asked = 'chat'; return { content: [text('Very nice.')] }; }
+      return fire(state().aiShots ? 'B3 D4 F5' : 'A2 C3 E5', { talk: !state().aiShots });
+    });
+    /** [before, after] what happened. */
+    const during = async (what: () => Promise<unknown>): Promise<[number, number]> => {
+      await pause(10);
+      const from = Date.now();
+      await what();
+      const to = Date.now();
+      await pause(10);
+      return [from, to];
+    };
+    const inside = (line: string, [from, to]: [number, number]): void => {
+      expect(dates.get(line), line).toBeGreaterThanOrEqual(from);
+      expect(dates.get(line), line).toBeLessThanOrEqual(to);
+    };
+    await startBattle();
+    watching = false;
+    const volley = await during(() => playerMove(CHAR, at('J1 A1')));
+    await waitFor(() => asked === 'comment');
+    await pause(40);
+    seenAll();
+    await waitFor(() => companion().length === 1);
+    inside('Got something there', volley);
+
+    await playerMove(CHAR, at('I1 I2 I4'));
+    await waitFor(mine);
+    let answered: Promise<unknown> = Promise.resolve();
+    const line = await during(async () => { answered = handlePlayerChat({ characterId: CHAR, text: 'nice weather' }); });
+    await waitFor(() => asked === 'chat');
+    await pause(40);
+    const end = await during(() => resign(CHAR));
+    await answered;
+    await waitFor(() => companion().length === 3);
+    inside('Very nice', line);
+    inside('Good game', end);
+  });
+
+  it('a line that waited for the end of the game and meets a rematch keeps the time it was said (T888)', async () => {
+    const total = await winUnseen(60_000);
+    const spoken: Array<{ text: string; causedAt?: number }> = [];
+    initBATTLESHIPService({
+      pushState: () => {},
+      pushChatMessage: (_id, m, speech) => { chatPushed.push(m); if (m.role === 'companion') spoken.push({ text: m.text, causedAt: speech?.causedAt }); },
+      isSummoned: () => false,
+    });
+    const gameId = state().gameId;
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'one more?' });
+    const saidBy = Date.now();
+    await pause(30);
+    const play = fleetOr(() => ({ content: [] }));
+    reply = (p, i) => (lastUserText(p).includes('one more?') ? { content: [text('Sure.')] } : play(p, i));
+    await rematch(CHAR);
+    boardShown(CHAR, gameId, total);
+    await sent;
+    const answer = spoken.find((l) => l.text === 'Sure')!;
+    expect(answer.causedAt).toBeLessThanOrEqual(saidBy);
+  });
+
   it('closing the panel drops an answer that only waits for the board', async () => {
     __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
     let asked = false;
