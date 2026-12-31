@@ -5,13 +5,16 @@
 // P1 wakes ("make sure it doesn't fire twice to each message"). These pin the
 // coalescer: same-speaker lines within the debounce window collapse to ONE
 // wake with the joined text; a different speaker flushes the pending wake
-// first; dispose() drops a pending wake (bot stop).
+// first; dispose() drops a pending wake (bot stop). T888: a wake says when its
+// newest line was said (causedAt.js).
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createObserveWakeCoalescer } from './index.js'
 
+const T0 = 1_800_000_000_000
+
 beforeEach(() => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ now: T0 })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -29,7 +32,7 @@ describe('createObserveWakeCoalescer', () => {
     vi.advanceTimersByTime(1)
 
     expect(fire).toHaveBeenCalledTimes(1)
-    expect(fire).toHaveBeenCalledWith('Marv', 'sui, you good? you went quiet.')
+    expect(fire).toHaveBeenCalledWith('Marv', 'sui, you good? you went quiet.', T0)
   })
 
   it('each new line re-arms the window (a slow multi-sentence turn still fires once)', () => {
@@ -44,7 +47,7 @@ describe('createObserveWakeCoalescer', () => {
     vi.advanceTimersByTime(200)
 
     expect(fire).toHaveBeenCalledTimes(1)
-    expect(fire).toHaveBeenCalledWith('Marv', 'one. two.')
+    expect(fire).toHaveBeenCalledWith('Marv', 'one. two.', T0 + 500)
   })
 
   it('a line from a different speaker flushes the pending wake first (ordering holds)', () => {
@@ -55,11 +58,11 @@ describe('createObserveWakeCoalescer', () => {
     c.push('Lyra', 'ready when you are.')
 
     expect(fire).toHaveBeenCalledTimes(1)
-    expect(fire).toHaveBeenNthCalledWith(1, 'Marv', 'the void awaits.')
+    expect(fire).toHaveBeenNthCalledWith(1, 'Marv', 'the void awaits.', T0)
 
     vi.advanceTimersByTime(700)
     expect(fire).toHaveBeenCalledTimes(2)
-    expect(fire).toHaveBeenNthCalledWith(2, 'Lyra', 'ready when you are.')
+    expect(fire).toHaveBeenNthCalledWith(2, 'Lyra', 'ready when you are.', T0)
   })
 
   it('separate utterances (outside the window) fire separately', () => {
@@ -72,8 +75,8 @@ describe('createObserveWakeCoalescer', () => {
     vi.advanceTimersByTime(700)
 
     expect(fire).toHaveBeenCalledTimes(2)
-    expect(fire).toHaveBeenNthCalledWith(1, 'Marv', 'first.')
-    expect(fire).toHaveBeenNthCalledWith(2, 'Marv', 'second.')
+    expect(fire).toHaveBeenNthCalledWith(1, 'Marv', 'first.', T0)
+    expect(fire).toHaveBeenNthCalledWith(2, 'Marv', 'second.', T0 + 700)
   })
 
   it('dispose() drops a pending wake so it cannot fire into a stopped brain', () => {

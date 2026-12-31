@@ -1226,3 +1226,152 @@ describe('one player line gets one reply round (261020)', () => {
     expect(pending.pendingAiMove!.san).toBe('e5');
   });
 });
+
+/**
+ * T888: the interrupt button on a call. The game is not told of the press.
+ * Every line it sends to the call says when what it answers happened
+ * (SpokenLineContext.causedAt), and the renderer leaves out one from before
+ * the press (useVoiceStore.leaving.test.ts). `heard()` is what is then played.
+ */
+describe('the interrupt button on a call (T888)', () => {
+  type Block = { type: string; text?: string; id?: string; name?: string; input?: object };
+  /** Model calls that wait for their answer. */
+  let asks: Array<{ prompt: string; answer: (...content: Block[]) => void; fail: (err: Error) => void }>;
+  let sent: Array<{ text: string; causedAt?: number }>;
+  let pressed: number;
+
+  const wait = (ms = 15) => new Promise((r) => setTimeout(r, ms));
+  const line = (text: string): Block => ({ type: 'text', text });
+  const plays = (move: string): Block => ({ type: 'tool_use', id: 'p', name: 'play', input: { move } });
+  const ask = (n: number) => waitFor(() => asks[n - 1]);
+  const said = (text: string) => waitFor(() => sent.find((l) => l.text === text));
+  const press = async (): Promise<void> => {
+    await wait(3);
+    pressed = Date.now();
+    await wait(3);
+  };
+  const heard = (): string[] => sent.filter((l) => l.causedAt === undefined || l.causedAt > pressed).map((l) => l.text);
+  const written = async (): Promise<string[]> => (await chatStore.readAll(CHAR)).filter((m) => m.role === 'companion').map((m) => m.text);
+  const talks = (text: string) => void handlePlayerChat({ characterId: CHAR, text, voiceCall: true });
+
+  beforeEach(() => {
+    asks = [];
+    sent = [];
+    pressed = 0;
+    initChessService({
+      pushState: (s) => pushed.push(s),
+      pushDownload: () => {},
+      pushChatMessage: (_id, msg, speech) => {
+        if (msg.role === 'companion') sent.push({ text: msg.text, causedAt: speech?.causedAt });
+      },
+      isSummoned: () => false,
+    });
+    createSpy.mockImplementation(
+      (params: PromptParams) =>
+        new Promise((resolve, reject) => {
+          asks.push({ prompt: promptText(params), answer: (...content) => resolve({ content, usage: {} }), fail: reject });
+        }),
+    );
+  });
+  afterEach(() => {
+    for (const a of asks) a.answer();
+  });
+
+  it('a remark on a move that was under way is not played; the move goes on and the line is written', async () => {
+    await startChess(CHAR, { playerColor: 'w' });
+    await playerMove(CHAR, 'e2e4');
+    const turn = await ask(1);
+    await press();
+    turn.answer(line('bold opening'), plays('e5'));
+    await said('bold opening');
+    expect(heard()).toEqual([]);
+    expect(await written()).toEqual(['bold opening']);
+    const pending = await waitFor(() => pushed.find((s) => s.pendingAiMove?.san === 'e5'));
+    await ackReveal(CHAR, pending.pendingAiMove!.uci);
+
+    // The next move is a new one.
+    await playerMove(CHAR, 'd2d4');
+    (await ask(2)).answer(line('greedy'), plays('exd4'));
+    await said('greedy');
+    expect(heard()).toEqual(['greedy']);
+  });
+
+  it('also when that turn had to be tried again after the press', async () => {
+    await startChess(CHAR, { playerColor: 'w' });
+    await playerMove(CHAR, 'e2e4');
+    const turn = await ask(1);
+    await press();
+    turn.fail(new Error('Connection error.'));
+    (await ask(2)).answer(line('bold opening'), plays('e5'));
+    await said('bold opening');
+    expect(heard()).toEqual([]);
+  });
+
+  it('also when the move waited behind something she was saying', async () => {
+    await startChess(CHAR, { playerColor: 'w' });
+    talks('ready?');
+    const reply = await ask(1);
+    await playerMove(CHAR, 'e2e4');
+    await press();
+    reply.answer(line('always'));
+    (await ask(2)).answer(line('bold opening'), plays('e5'));
+    await said('bold opening');
+    expect(sent.map((l) => l.text)).toEqual(['always', 'bold opening']);
+    expect(heard()).toEqual([]);
+  });
+
+  it('a remark into the quiet: the one under way is not played, the next one is', async () => {
+    CHESS_TIMING.idleMinMs = 40;
+    CHESS_TIMING.idleMaxMs = 40;
+    await startChess(CHAR, { playerColor: 'w' });
+    const first = await ask(1);
+    await press();
+    first.answer(line('hmm, your king looks lonely'));
+    (await ask(2)).answer(line('take your time'));
+    await said('take your time');
+    expect(sent.map((l) => l.text)).toEqual(['hmm, your king looks lonely', 'take your time']);
+    expect(heard()).toEqual(['take your time']);
+  });
+
+  it('her words on the end of the game: not from before the press, played after it', async () => {
+    for (const late of [false, true]) {
+      asks.length = 0;
+      sent.length = 0;
+      await startChess(CHAR, { playerColor: 'w' });
+      if (late) await press();
+      await resign(CHAR);
+      const turn = await ask(1);
+      if (!late) await press();
+      turn.answer(line('good game'));
+      await said('good game');
+      expect(heard()).toEqual(late ? ['good game'] : []);
+      await endChess(CHAR);
+    }
+  });
+
+  it('the next line of the player is answered, also together with one from before', async () => {
+    await startChess(CHAR, { playerColor: 'w' });
+    await playerMove(CHAR, 'e2e4');
+    const turn = await ask(1);
+    talks('are you any good');
+    await press();
+    talks('your turn, marv');
+    await wait();
+    turn.answer(line('bold opening'), plays('e5'));
+    (await ask(2)).answer(line('patience'));
+    await said('patience');
+    expect(heard()).toEqual(['patience']);
+  });
+
+  it('a draw offered before the press is answered in writing only', async () => {
+    await startChess(CHAR, { playerColor: 'w' });
+    await playerMove(CHAR, 'e2e4');
+    const turn = await ask(1);
+    await offerDraw(CHAR);
+    await press();
+    turn.answer(plays('e5'));
+    (await ask(2)).answer(line('no chance'));
+    await said('no chance');
+    expect(heard()).toEqual([]);
+  });
+});
