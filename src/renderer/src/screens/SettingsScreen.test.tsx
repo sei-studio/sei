@@ -90,7 +90,7 @@ describe('SettingsScreen (Party restyle structure)', () => {
   it('S.2b: the API key controls are hidden for Ollama, which is keyless (260915)', () => {
     const src = readFileSync(MYKEYS_TSX, 'utf-8');
     expect(src.includes("const keyless = provider === 'ollama';")).toBe(true);
-    const from = src.indexOf('{keyless ? (');
+    const from = src.indexOf('= keyless ? (');
     expect(from).toBeGreaterThan(-1);
     const block = src.slice(from, from + 600);
     expect(block.indexOf("t('No key needed')") < block.indexOf("t('Change key')")).toBe(true);

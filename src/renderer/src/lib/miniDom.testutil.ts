@@ -121,6 +121,8 @@ export class MiniNode extends Hears {
     walk(this);
     return out;
   }
+  /** Of a select, for React. */
+  get options(): MiniElement[] { return this.querySelectorAll('option'); }
   querySelector(selector: string): MiniElement | null { return this.querySelectorAll(selector)[0] ?? null; }
 }
 

@@ -121,7 +121,7 @@
 }
 
 /* These fill the window and have a bar of their own (page.module.css). */
-.panel:is([data-island-panel='look'], [data-island-panel='arcade'], [data-island-panel='portal']) {
+.panel:is([data-island-panel='look'], [data-island-panel='arcade'], [data-island-panel='portal'], [data-island-panel='credits']) {
   inset: 0;
 }
 

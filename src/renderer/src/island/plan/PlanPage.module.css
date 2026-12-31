@@ -1,0 +1,294 @@
+/* The plan page (T904): the figure at the left, the plans and the rest at its right, which scrolls. --star and --dot are the screen pixels
+ * of one painted dot (PlanPage.tsx fit). The bar and the button sizes come from ../page.module.css. */
+.room {
+  display: grid;
+  grid-template-columns: var(--you) minmax(0, 1fr);
+  background: var(--navy-solid);
+}
+
+.px {
+  display: block;
+  max-width: none;
+  image-rendering: pixelated;
+}
+
+.dim,
+.by {
+  color: var(--isl-dim);
+}
+
+.by {
+  margin-right: 8px;
+  white-space: nowrap;
+}
+
+.room p,
+.room h2 {
+  margin: 0;
+}
+
+/* ── Tabs in the bar ── */
+.tabs {
+  display: flex;
+}
+
+.tabs [role='tab'] {
+  height: 48px;
+  padding: 0 20px;
+  color: var(--isl-dim);
+  white-space: nowrap;
+}
+
+.tabs [role='tab']:hover {
+  color: #fff;
+}
+
+.tabs [role='tab'][aria-selected='true'] {
+  background: var(--isl-blue);
+  color: var(--isl-ink);
+}
+
+/* ── The figure ── */
+.you {
+  grid-column: 1;
+  position: relative;
+  overflow: hidden;
+  background: #1b2352;
+}
+
+.you > div {
+  position: absolute;
+  left: 50%;
+  bottom: 0;
+  width: calc(160px * var(--dot));
+  height: calc(279px * var(--dot));
+  transform: translateX(-50%);
+  background: 0 0 / 100% 100% no-repeat;
+  image-rendering: pixelated;
+}
+
+/* The figure is painted at two dots for one of its own. It stands where the light comes out. */
+.you > div > * {
+  position: absolute;
+  left: calc(48px * var(--dot));
+  top: calc(138px * var(--dot));
+  width: calc(64px * var(--dot));
+  height: calc(96px * var(--dot));
+  background: 0 0 / auto calc(384px * var(--dot)) no-repeat;
+  image-rendering: pixelated;
+}
+
+.right {
+  grid-column: 2;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  overflow: auto;
+}
+
+.right > * {
+  flex: none;
+}
+
+/* ── A plan ── */
+.plan {
+  display: grid;
+  grid-template-columns: calc(80px * var(--star)) minmax(0, 1fr) auto;
+  min-height: calc(66px * var(--star));
+  column-gap: 24px;
+}
+
+.plan[data-faces] {
+  grid-template-columns: calc(80px * var(--star)) minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.plan[data-on] {
+  background: var(--lift);
+}
+
+.plan > img {
+  width: calc(80px * var(--star));
+  height: calc(66px * var(--star));
+}
+
+.plan > div {
+  padding: 26px 0 20px;
+}
+
+.plan h2 {
+  margin-bottom: 12px;
+}
+
+.plan p {
+  color: var(--isl-dim);
+}
+
+.plan p:first-of-type {
+  color: #fff;
+}
+
+.plan > .faces {
+  padding-top: 73px;
+}
+
+.plan > .end {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 26px 24px 22px 0;
+  text-align: right;
+}
+
+/* A button alone stands at the foot. */
+.end > :only-child {
+  margin-top: auto;
+}
+
+.end h2 {
+  margin: 0;
+  white-space: nowrap;
+}
+
+.end h2 span {
+  font-size: 21px;
+  font-weight: 600;
+  color: var(--isl-dim);
+}
+
+.mine {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  height: 48px;
+  color: var(--isl-blue);
+  white-space: nowrap;
+}
+
+/* ── Buttons ── */
+.right .quiet,
+.right .go {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 48px;
+  padding: 6px 18px;
+  line-height: 1.15;
+  background: var(--lift);
+}
+
+.right .quiet:hover:enabled {
+  background: rgba(134, 190, 255, 0.3);
+}
+
+.plan[data-on] .quiet {
+  background: rgba(134, 190, 255, 0.2);
+}
+
+.right .go {
+  padding: 6px 28px;
+  font-weight: 700;
+  background: var(--isl-yellow);
+  color: var(--isl-ink);
+}
+
+.right .go:hover:enabled {
+  background: #ffdf55;
+}
+
+.right :is(.quiet, .go):disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ── Below the plans ── */
+.right > .note {
+  margin: 12px 24px 18px;
+  text-align: center;
+  color: var(--isl-dim);
+}
+
+.error,
+.right > .error {
+  padding: 12px 24px;
+  color: #ff9d9d;
+}
+
+.extra {
+  padding: 12px 24px;
+}
+
+.foot {
+  display: grid;
+  grid-template-columns: minmax(0, 0.9fr) minmax(312px, 0.9fr) minmax(0, 1fr);
+  gap: 36px;
+  padding: 0 24px 20px;
+}
+
+.foot > div > * {
+  display: flex;
+  height: 64px;
+  margin: 10px 0 8px;
+}
+
+.foot > div > :first-child,
+.foot > div > :last-child {
+  height: auto;
+  margin: 0;
+}
+
+.foot > div > :last-child {
+  color: var(--isl-dim);
+}
+
+.gauge {
+  align-items: center;
+  gap: 4px;
+}
+
+.gauge i {
+  flex: 1;
+  height: 36px;
+  background: var(--lift);
+}
+
+.gauge i[data-full] {
+  background: var(--isl-blue);
+}
+
+.packs {
+  gap: 12px;
+}
+
+.right .packs button {
+  flex: 1;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 0 10px 0 4px;
+  text-align: left;
+}
+
+.packs img {
+  width: 60px;
+  height: 52px;
+}
+
+.foot > div:last-child button {
+  height: 100%;
+}
+
+.more {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.more > button:last-child:not(:first-child) {
+  margin: 12px 24px;
+}
+
+[data-tight] .foot {
+  order: -1;
+  padding-top: 20px;
+}

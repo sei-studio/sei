@@ -659,3 +659,92 @@
   color: var(--accent-text);
   border-radius: var(--radius);
 }
+
+/* On the island's plan page (T904, island/plan/PlanPage.tsx) every row is a
+   band as wide as the page: what it is, its value, what can be done. */
+[data-plan-page] :is(.section, .panel) {
+  gap: 0;
+}
+
+[data-plan-page] .section > .sectionTitle {
+  display: none;
+}
+
+[data-plan-page] :is(.row, .advancedToggle) {
+  min-height: 78px;
+  box-sizing: border-box;
+  gap: 24px;
+  padding: 12px 24px;
+  border: 0;
+  background: none;
+}
+
+[data-plan-page] :is(.section, .panel) > :is(.row, .advancedToggle):nth-child(even) {
+  background: rgba(134, 190, 255, 0.07);
+}
+
+[data-plan-page] .rowLabel {
+  flex: 0 0 216px;
+  color: var(--isl-dim);
+}
+
+[data-plan-page] .rowEnd {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+[data-plan-page] :is(.rowLabel, .meterValue, .mono, .muted, .note, .link, .chartTitle, .chartValue, .chartDay, .select, .choiceOpt, .inviteLine, .inviteSub) {
+  font-family: var(--sans);
+  font-size: 21px;
+  letter-spacing: 0;
+  line-height: 1.2;
+}
+
+[data-plan-page] :is(.rowEnd button:not(.choiceOpt), .editor button, .select, .link) {
+  min-height: 48px;
+  padding: 6px 18px;
+  border: 0;
+  border-radius: var(--radius);
+  background: rgba(134, 190, 255, 0.2);
+  color: #fff;
+  font-size: 21px;
+  text-decoration: none;
+}
+
+[data-plan-page] :is(.rowEnd button:not(.choiceOpt), .editor button, .select, .link):hover:not(:disabled) {
+  background: rgba(134, 190, 255, 0.3);
+}
+
+[data-plan-page] .select {
+  max-width: min(420px, 100%);
+}
+
+[data-plan-page] .choice {
+  border: 0;
+  background: rgba(134, 190, 255, 0.13);
+}
+
+[data-plan-page] .choiceOpt {
+  min-height: 48px;
+}
+
+[data-plan-page] .note {
+  margin: 0;
+  padding: 12px 24px;
+}
+
+[data-plan-page] .spendGrid {
+  grid-template-columns: minmax(0, 1fr);
+  margin: 0;
+}
+
+[data-plan-page] .chart {
+  padding: 24px;
+  border: 0;
+  background: none;
+}
+
+[data-plan-page] .chartTitle {
+  text-transform: none;
+}

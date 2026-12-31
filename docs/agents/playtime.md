@@ -455,3 +455,7 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
   `lib/flatRender.testutil.ts`), `components/BackToSeiOffer.test.tsx`,
   `lib/playtimeTabs.test.ts`, `lib/playtimeDeepLinks.test.ts`, and the
   moved contracts in `screens/SettingsScreen.test.tsx`.
+
+## Island home (T904)
+
+On the island the page is `island/plan/PlanPage.tsx`. It uses the same `usePlaytime()` and `useSeiPlan()` as this page, and the ChatGPT and API key tabs with `rows`. Change behaviour in the hooks, never in one of the two pages.

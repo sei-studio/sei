@@ -58,9 +58,11 @@ export interface MyKeysTabProps {
   onSwitch: () => void;
   /** Set while the player is adding the key that the switch waits for. */
   setup: MyKeysSetupProps | null;
+  /** The island's page (T904): one thing per row; the page above has the spend. */
+  rows?: boolean;
 }
 
-export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: MyKeysTabProps): React.ReactElement {
+export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup, rows = false }: MyKeysTabProps): React.ReactElement {
   const t = useT();
   if (!active && setup) return <MyKeysSetup {...setup} />;
   if (!active) {
@@ -79,8 +81,8 @@ export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: M
   if (!cfg) return <></>;
   return (
     <>
-      <BrainSection cfg={cfg} persist={persist} />
-      <SpendSection cfg={cfg} persist={persist} />
+      <BrainSection cfg={cfg} persist={persist} rows={rows} />
+      <SpendSection cfg={cfg} persist={persist} rows={rows} />
       <VoicePanel mode="mykeys" cfg={cfg} persist={persist} signedIn={signedIn} />
     </>
   );
@@ -90,9 +92,11 @@ export function MyKeysTab({ active, cfg, persist, signedIn, onSwitch, setup }: M
 export function BrainSection({
   cfg,
   persist,
+  rows = false,
 }: {
   cfg: UserConfig;
   persist: MyKeysTabProps['persist'];
+  rows?: boolean;
 }): React.ReactElement {
   const t = useT();
   const provider = (cfg.provider ?? 'anthropic') as Provider;
@@ -207,73 +211,89 @@ export function BrainSection({
     }
   };
 
+  const providerSelect = <ProviderSelect value={provider} onChange={(p) => void onChangeProvider(p)} compact exclude={NO_CHATGPT} />;
+  const modelSelect = (
+    <ModelSelect
+      provider={provider}
+      value={model}
+      enabled={hasKey || keyless}
+      onPick={(id) => void onPickModel(id)}
+      onError={setListError}
+    />
+  );
+  const keyState = keyless ? (
+    <span className={styles.mono}>{t('No key needed')}</span>
+  ) : (
+    <>
+      <span className={hasKey ? styles.mono : `${styles.mono} ${styles.warn}`}>
+        {hasKey ? '•'.repeat(KEY_BULLETS) : t('Not set')}
+      </span>
+      <Button kind="ghost" size="sm" onClick={() => setEditing(true)}>
+        {hasKey ? t('Change key') : t('Add key')}
+      </Button>
+    </>
+  );
+  const editor = (
+    <span className={styles.editor}>
+      <TextField
+        value={draft}
+        onChange={(v) => {
+          setDraft(v);
+          setAnyway(false);
+        }}
+        type="password"
+        placeholder="sk-…"
+        autoFocus
+        onEnter={() => void onSaveKey()}
+        aria-label={t('API key')}
+      />
+      <Button kind="primary" size="sm" disabled={checking} onClick={() => void onSaveKey()}>
+        {checking ? t('Checking…') : t('Save')}
+      </Button>
+      {anyway ? (
+        <Button kind="quiet" size="sm" onClick={() => void onSaveKey(true)}>
+          {t('Save anyway')}
+        </Button>
+      ) : null}
+      <Button
+        kind="quiet"
+        size="sm"
+        onClick={() => {
+          dropCheck();
+          setDraft('');
+          setEditing(false);
+          setError(null);
+        }}
+      >
+        {t('Cancel')}
+      </Button>
+    </span>
+  );
+
   return (
     <section className={styles.section} aria-label={t('Brain')}>
       <h3 className={styles.sectionTitle}>{t('Brain')}</h3>
       <div className={styles.panel}>
-        <Row
-          testId="mykeys-brain"
-          label={<ProviderSelect value={provider} onChange={(p) => void onChangeProvider(p)} compact exclude={NO_CHATGPT} />}
-        >
-          {editing ? (
-            <span className={styles.editor}>
-              <TextField
-                value={draft}
-                onChange={(v) => {
-                  setDraft(v);
-                  setAnyway(false);
-                }}
-                type="password"
-                placeholder="sk-…"
-                autoFocus
-                onEnter={() => void onSaveKey()}
-                aria-label={t('API key')}
-              />
-              <Button kind="primary" size="sm" disabled={checking} onClick={() => void onSaveKey()}>
-                {checking ? t('Checking…') : t('Save')}
-              </Button>
-              {anyway ? (
-                <Button kind="quiet" size="sm" onClick={() => void onSaveKey(true)}>
-                  {t('Save anyway')}
-                </Button>
-              ) : null}
-              <Button
-                kind="quiet"
-                size="sm"
-                onClick={() => {
-                  dropCheck();
-                  setDraft('');
-                  setEditing(false);
-                  setError(null);
-                }}
-              >
-                {t('Cancel')}
-              </Button>
-            </span>
-          ) : (
-            <>
-              <ModelSelect
-                provider={provider}
-                value={model}
-                enabled={hasKey || keyless}
-                onPick={(id) => void onPickModel(id)}
-                onError={setListError}
-              />
-              {keyless ? (
-                <span className={styles.mono}>{t('No key needed')}</span>
-              ) : (
-                <>
-                  <span className={hasKey ? styles.mono : `${styles.mono} ${styles.warn}`}>
-                    {hasKey ? '•'.repeat(KEY_BULLETS) : t('Not set')}
-                  </span>
-                  <Button kind="ghost" size="sm" onClick={() => setEditing(true)}>
-                    {hasKey ? t('Change key') : t('Add key')}
-                  </Button>
-                </>
-              )}
-            </>
-          )}
-        </Row>
+        {rows ? (
+          <>
+            <Row label={t('Provider')} testId="mykeys-brain">
+              {providerSelect}
+            </Row>
+            <Row label={t('Model')}>{modelSelect}</Row>
+            <Row label={t('API key')}>{editing ? editor : keyState}</Row>
+          </>
+        ) : (
+          <Row testId="mykeys-brain" label={providerSelect}>
+            {editing ? (
+              editor
+            ) : (
+              <>
+                {modelSelect}
+                {keyState}
+              </>
+            )}
+          </Row>
+        )}
       </div>
       {error ? (
         <p className={`${styles.note} ${styles.noteError}`} role="alert">
@@ -294,21 +314,10 @@ export function BrainSection({
   );
 }
 
-function SpendSection({
-  cfg,
-  persist,
-}: {
-  cfg: UserConfig;
-  persist: MyKeysTabProps['persist'];
-}): React.ReactElement {
+/** What the own key cost this week and this month, as words. */
+export function useOwnKeySpend() {
   const t = useT();
   const summary = useUsageStore((s) => s.summary) ?? summarizeUsage(EMPTY_LEDGER, new Date());
-  const enabled = cfg.spend_alert_enabled === true;
-  const amount = cfg.spend_alert_usd ?? DEFAULT_SPEND_ALERT_USD;
-  const amounts: number[] = (SPEND_ALERT_AMOUNTS as readonly number[]).includes(amount)
-    ? [...SPEND_ALERT_AMOUNTS]
-    : [...SPEND_ALERT_AMOUNTS, amount].sort((a, b) => a - b);
-
   // A stat shows dollars when anything was priced, else the raw tokens of a
   // model with no price (never an invented figure).
   const stat = (usd: number, unpriced: number): { value: string; sub: string | null } => {
@@ -319,6 +328,25 @@ function SpendSection({
   };
   const week = stat(summary.spendWeekUsd ?? 0, summary.unpricedTokensWeek ?? 0);
   const month = stat(summary.spendMonthUsd ?? 0, summary.unpricedTokensMonth ?? 0);
+  return { summary, week, month };
+}
+
+function SpendSection({
+  cfg,
+  persist,
+  rows = false,
+}: {
+  cfg: UserConfig;
+  persist: MyKeysTabProps['persist'];
+  rows?: boolean;
+}): React.ReactElement {
+  const t = useT();
+  const { summary, week, month } = useOwnKeySpend();
+  const enabled = cfg.spend_alert_enabled === true;
+  const amount = cfg.spend_alert_usd ?? DEFAULT_SPEND_ALERT_USD;
+  const amounts: number[] = (SPEND_ALERT_AMOUNTS as readonly number[]).includes(amount)
+    ? [...SPEND_ALERT_AMOUNTS]
+    : [...SPEND_ALERT_AMOUNTS, amount].sort((a, b) => a - b);
 
   const setAlert = (nextEnabled: boolean, nextUsd: number): void => {
     void persist((c) => ({ ...c, spend_alert_enabled: nextEnabled, spend_alert_usd: nextUsd })).then((ok) => {
@@ -332,18 +360,20 @@ function SpendSection({
   return (
     <>
       <div className={styles.spendGrid}>
-        <div className={styles.stats}>
-          <div className={styles.stat} data-testid="spend-week">
-            <span className={styles.statLabel}>{t('This week')}</span>
-            <span className={styles.statValue}>{week.value}</span>
-            {week.sub ? <span className={styles.statSub}>{week.sub}</span> : null}
+        {rows ? null : (
+          <div className={styles.stats}>
+            <div className={styles.stat} data-testid="spend-week">
+              <span className={styles.statLabel}>{t('This week')}</span>
+              <span className={styles.statValue}>{week.value}</span>
+              {week.sub ? <span className={styles.statSub}>{week.sub}</span> : null}
+            </div>
+            <div className={styles.stat} data-testid="spend-month">
+              <span className={styles.statLabel}>{t('This month')}</span>
+              <span className={styles.statValue}>{month.value}</span>
+              {month.sub ? <span className={styles.statSub}>{month.sub}</span> : null}
+            </div>
           </div>
-          <div className={styles.stat} data-testid="spend-month">
-            <span className={styles.statLabel}>{t('This month')}</span>
-            <span className={styles.statValue}>{month.value}</span>
-            {month.sub ? <span className={styles.statSub}>{month.sub}</span> : null}
-          </div>
-        </div>
+        )}
         <SpendChart days={summary.days} />
       </div>
       {/* 261120: hidden for v0.7.0 (SPEND_ALERT_ENABLED). */}

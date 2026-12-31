@@ -32,6 +32,7 @@ import { LeaveModal } from './LeaveModal';
 import { ArcadePage } from './arcade/ArcadePage';
 import { YourLook } from './look/YourLook';
 import { PanelRail } from './PanelRail';
+import { PlanPage } from './plan/PlanPage';
 import { PortalPage } from './portal/PortalPage';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
@@ -226,6 +227,8 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
             <ArcadePage view={view} />
           ) : view.kind === 'portal' ? (
             <PortalPage view={view} />
+          ) : view.kind === 'credits' ? (
+            <PlanPage />
           ) : (
             <>
               <header className={styles.head}>

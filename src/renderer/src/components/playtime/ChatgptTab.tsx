@@ -38,9 +38,11 @@ export interface ChatgptTabProps {
   signedIn: boolean;
   /** Open the switch confirm (the plan is connected and ready). */
   onUsePlan: () => void;
+  /** The island's page (T904): one thing per row; the page above has the replies. */
+  rows?: boolean;
 }
 
-export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan }: ChatgptTabProps): React.ReactElement {
+export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan, rows = false }: ChatgptTabProps): React.ReactElement {
   const t = useT();
   const status = useChatgptStore((s) => s.status);
   const signOut = useChatgptStore((s) => s.signOut);
@@ -80,6 +82,45 @@ export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan }: Chatgp
   const replies = usage.chatgptRepliesWeek;
   const perDay = usage.days.map((d) => d.chatgptReplies);
 
+  const modelSelect = <ModelSelect provider="chatgpt" value={model} enabled onPick={onPickModel} />;
+  const disconnect = activeAcc ? (
+    <Button kind="quiet" size="sm" disabled={status?.signingIn === true} onClick={() => void signOut(activeAcc.id)}>
+      {t('Disconnect')}
+    </Button>
+  ) : null;
+  const perDayBars = <MiniBars values={perDay} label={t('Replies per day')} />;
+  const manageUsage = (
+    <button
+      type="button"
+      className={styles.link}
+      onClick={() => {
+        sei.track('chatgpt_usage_link_clicked');
+        void sei.openExternal(CHATGPT_USAGE_URL);
+      }}
+    >
+      {t('Manage usage')}
+    </button>
+  );
+  const voice = cfg ? <VoicePanel mode="chatgpt" cfg={cfg} persist={persist} signedIn={signedIn} /> : null;
+  if (rows && healthy && activeAcc) {
+    return (
+      <>
+        <section className={styles.panel} aria-label={t('Brain')}>
+          <Row label={t('Account')} testId="chatgpt-in-use">
+            <span>{activeAcc.label}</span>
+            {disconnect}
+          </Row>
+          <Row label={t('Model')}>{modelSelect}</Row>
+          <Row label={t('Replies per day')} testId="chatgpt-replies">
+            {perDayBars}
+            {manageUsage}
+          </Row>
+        </section>
+        {voice}
+      </>
+    );
+  }
+
   return (
     <>
       <section className={styles.section} aria-label={t('Brain')}>
@@ -103,10 +144,8 @@ export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan }: Chatgp
                 </>
               }
             >
-              <ModelSelect provider="chatgpt" value={model} enabled onPick={onPickModel} />
-              <Button kind="quiet" size="sm" disabled={status?.signingIn === true} onClick={() => void signOut(activeAcc.id)}>
-                {t('Disconnect')}
-              </Button>
+              {modelSelect}
+              {disconnect}
             </Row>
             <Row
               testId="chatgpt-replies"
@@ -117,17 +156,8 @@ export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan }: Chatgp
                 </span>
               }
             >
-              <MiniBars values={perDay} label={t('Replies per day')} />
-              <button
-                type="button"
-                className={styles.link}
-                onClick={() => {
-                  sei.track('chatgpt_usage_link_clicked');
-                  void sei.openExternal(CHATGPT_USAGE_URL);
-                }}
-              >
-                {t('Manage usage')}
-              </button>
+              {perDayBars}
+              {manageUsage}
             </Row>
           </div>
         ) : (
@@ -136,7 +166,7 @@ export function ChatgptTab({ active, cfg, persist, signedIn, onUsePlan }: Chatgp
           </div>
         )}
       </section>
-      {cfg ? <VoicePanel mode="chatgpt" cfg={cfg} persist={persist} signedIn={signedIn} /> : null}
+      {voice}
     </>
   );
 }
