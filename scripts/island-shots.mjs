@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 1700x1000x24' node scripts/island-shots.mjs \
- *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
+ *     [--out island-shots] [--saved island] [--only classic,buildings,look,ways,sides,views,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback] [--size 1440x900] [--repo <other checkout>] [--cast people.json with --only crowd]
  *
  * Launches the built Electron app on a synthetic profile with a local stand-in
  * for Ollama (island-app.mjs), so the quick chat goes through the real chat
@@ -23,7 +23,7 @@ const arg = (name, dflt) => {
   return i > 0 && process.argv[i + 1] ? process.argv[i + 1] : dflt;
 };
 const OUT = path.resolve(arg('out', 'island-shots'));
-const ONLY = arg('only', 'classic,buildings,look,ways,sides,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback').split(',');
+const ONLY = arg('only', 'classic,buildings,look,ways,sides,views,chat,roofs,life,rest,forms,words,memory,crowd,restart,small,fallback').split(',');
 const SIZE = arg('size', '1440x900').split('x').map(Number);
 
 fs.mkdirSync(OUT, { recursive: true });
@@ -595,7 +595,8 @@ async function roofs() {
   for (let v = 0; v < 2; v++) {
     const now = await side(page);
     for (let n = 0; n < 4; n++) {
-      await page.locator('[aria-label="Party"] button').nth(n).click();
+      await page.locator('[data-key^="face:"]').nth(n).focus();
+      await page.keyboard.press('Enter');
       await page.locator('[data-island-quick-chat] [aria-live]').waitFor({ timeout: 15_000 });
       await townReady(page);
       await page.waitForTimeout(400);
@@ -614,11 +615,28 @@ async function roofs() {
       console.log(`     words ${seen.side}, over: ${seen.on.map(([b, p]) => `${b} ${p}%`).join(', ') || 'nothing'}`);
       if (n < 2) await shot(page, `roofs-${now}-${n + 1}`);
       await page.keyboard.press('Escape');
+      await page.locator('[data-island-quick-chat]').waitFor({ state: 'detached' });
     }
     await page.getByRole('button', { name: 'Flat or diagonal view' }).click();
     await townReady(page);
   }
   await close();
+}
+
+/** The bare town as pictures: day and night, both views, a usual window and a narrow one. */
+async function views() {
+  for (const [when, hour] of [['day', 12], ['night', 22]])
+    for (const size of [[1440, 900], [1000, 700]]) {
+      const { page, close } = await startIsland({ hour, size });
+      await townReady(page);
+      await page.mouse.move(size[0] / 2, size[1] * 0.12);
+      await shot(page, `${when}-diagonal-${size[0]}`);
+      await page.locator('[data-key="view"]').click();
+      await page.mouse.move(size[0] / 2, size[1] * 0.12);
+      await townReady(page);
+      await shot(page, `${when}-flat-${size[0]}`);
+      await close();
+    }
 }
 
 const FEN = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -928,6 +946,7 @@ async function small() {
     check('smallest window: her words are off the field', !!say && apart(field, say), JSON.stringify([field, say]));
     await shot(page, `small-chat-${id.slice(0, 4)}`);
     await page.keyboard.press('Escape');
+    await page.locator('[data-island-quick-chat]').waitFor({ state: 'detached' });
   }
   await townReady(page);
   await clickBuilding(page, 'guild');
@@ -949,7 +968,7 @@ async function fallback() {
 
 const model = await startModel();
 try {
-  for (const part of [classic, buildings, look, ways, sides, chat, roofs, life, rest, forms, words, memory, crowd, restart, small, fallback]) if (ONLY.includes(part.name)) await part();
+  for (const part of [classic, buildings, look, ways, sides, views, chat, roofs, life, rest, forms, words, memory, crowd, restart, small, fallback]) if (ONLY.includes(part.name)) await part();
 } catch (err) {
   failed += 1;
   console.error(err);
