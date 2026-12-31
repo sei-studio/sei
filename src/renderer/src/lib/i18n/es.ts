@@ -2488,7 +2488,8 @@ export const ES: Record<string, string> = {
   "Contact support": "Contactar con soporte",
   // ── suggest-a-game hint (261109) ──
   "{game} already works in Sei": "{game} ya funciona en Sei",
-  "Backseat works with any game on your screen": "Backseat funciona con cualquier juego en pantalla",
+  "Your companion can watch you play {game}": "Tu compi puede verte jugar a {game}",
+  "Your companion can watch you play it": "Tu compi puede verte jugar",
   "Share your screen": "Compartir tu pantalla",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "Perfil del compi",

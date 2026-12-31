@@ -25,13 +25,17 @@
  * confirmation came too late. A known game wins. Same two events with
  * `game: 'backseat_any'`; the submit events carry it apart from the known-game
  * flag, as `backseat_hint_shown`.
+ *
+ * 261231 (T886): that row says it in plain words, and names the game when it is
+ * one with a page on our site (shared/watchGames.ts). The name comes from that
+ * list, never from the text. A named row sends the list's id and `named: true`.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
 import { sei } from '../lib/ipcClient';
 import { clearFeedbackDraft, getFeedbackDraft, setFeedbackDraft } from '../lib/feedbackDraft';
 import { useT } from '../lib/i18n';
-import { matchKnownGame, type KnownGameMatch } from '@shared/knownGame';
+import { matchKnownGame, matchWatchGame, type KnownGameMatch } from '@shared/knownGame';
 import { Button } from './Button';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { TextField } from './TextField';
@@ -76,8 +80,13 @@ export const GAME_HINT_DEBOUNCE_MS = 350;
 
 /** Fewest non-space characters before the Backseat row shows. */
 export const BACKSEAT_HINT_MIN_CHARS = 3;
-/** The Backseat row's fixed `game` value in the hint events. */
+/** The hint events' `game` for a Backseat row that names no game. */
 const BACKSEAT_HINT_GAME = 'backseat_any';
+
+/** Text the Backseat row has nothing to say to: too short, or no game's name. */
+function saysNoGame(text: string): boolean {
+  return [...text.replace(/\s/g, '')].length < BACKSEAT_HINT_MIN_CHARS || /^\P{L}*games?\P{L}*$/iu.test(text);
+}
 
 export function FeedbackModal({
   onClose,
@@ -123,19 +132,21 @@ export function FeedbackModal({
     sei.track('suggest_game_hint_shown', { game: knownGameId });
   }, [knownGameId]);
 
-  const showBackseat =
-    !!backseat && !knownGame && [...hintText.replace(/\s/g, '')].length >= BACKSEAT_HINT_MIN_CHARS;
+  const showBackseat = !!backseat && !knownGame && !saysNoGame(hintText);
+  const watchGame = showBackseat ? matchWatchGame(hintText) : null;
+  const watchGameId = watchGame?.id;
   const backseatLocked = !!backseat?.lockedReason;
   // `seen`: the row was up in either state, so the confirmation does not bring
   // Backseat up again. `offered`: it could be used, which is what gets counted.
-  const backseatRow = useRef({ seen: false, offered: false });
+  const backseatRow = useRef({ seen: false, offered: new Set<string>() });
   useEffect(() => {
     if (!showBackseat) return;
     backseatRow.current.seen = true;
-    if (backseatLocked || backseatRow.current.offered) return;
-    backseatRow.current.offered = true;
-    sei.track('suggest_game_hint_shown', { game: BACKSEAT_HINT_GAME });
-  }, [showBackseat, backseatLocked]);
+    const game = watchGameId ?? BACKSEAT_HINT_GAME;
+    if (backseatLocked || backseatRow.current.offered.has(game)) return;
+    backseatRow.current.offered.add(game);
+    sei.track('suggest_game_hint_shown', { game, ...(watchGameId ? { named: true } : {}) });
+  }, [showBackseat, backseatLocked, watchGameId]);
 
   const canSubmit = body.trim().length > 0 && !submitting;
 
@@ -153,7 +164,7 @@ export function FeedbackModal({
           ? {
               form,
               gameHintShown: hintedGames.current.size > 0,
-              backseatHintShown: backseatRow.current.offered,
+              backseatHintShown: backseatRow.current.offered.size > 0,
             }
           : {}),
       });
@@ -225,7 +236,10 @@ export function FeedbackModal({
           ) : showBackseat && backseat ? (
             <div className={styles.gameHint} role="status">
               <span className={styles.gameHintText}>
-                {backseat.lockedReason ?? t('Backseat works with any game on your screen')}
+                {backseat.lockedReason ??
+                  (watchGame
+                    ? t('Your companion can watch you play {game}', { game: watchGame.name })
+                    : t('Your companion can watch you play it'))}
               </span>
               <Button
                 kind="secondary"
@@ -234,8 +248,9 @@ export function FeedbackModal({
                 disabled={backseatLocked}
                 onClick={() => {
                   sei.track('suggest_game_hint_clicked', {
-                    game: BACKSEAT_HINT_GAME,
+                    game: watchGameId ?? BACKSEAT_HINT_GAME,
                     has_query: false,
+                    ...(watchGameId ? { named: true } : {}),
                   });
                   backseat.start();
                 }}
