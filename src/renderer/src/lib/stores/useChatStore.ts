@@ -1039,6 +1039,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         text: chatFailureLine(err, false),
         ts: Date.now(),
       };
+      // 270101 (T912): typed on a call, where the thread may not be on screen.
+      if (opts?.typed && isVoiceCallActive(characterId)) notifyCallNotice(characterId, fallback.text, { untilSpoken: true });
       put((s) => ({
         messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fallback] },
         awaiting: { ...s.awaiting, [characterId]: false },

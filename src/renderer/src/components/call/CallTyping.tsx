@@ -9,7 +9,7 @@
  * line must not vanish. Views with a box of their own (the chat beside a game,
  * Draw!, the room editor) show the line only (`box={false}`).
  */
-import React, { useRef, useState } from 'react';
+import React, { useState } from 'react';
 import { CHAT_TEXT_MAX } from '@shared/ipc';
 import { useT } from '../../lib/i18n';
 import { useChatStore } from '../../lib/stores/useChatStore';
@@ -66,7 +66,6 @@ function TypingBox(): React.ReactElement {
   const live = useVoiceStore((s) => s.status === 'live');
   const characters = useDataStore((s) => s.characters);
   const [draft, setDraft] = useState('');
-  const sends = useRef(0);
   const nameOf = (id: string): string => characters.find((c) => c.id === id)?.name ?? t('Companion');
 
   const send = (): void => {
@@ -78,15 +77,8 @@ function TypingBox(): React.ReactElement {
     const to =
       namedFirst(text, participants.map((id) => ({ id, name: nameOf(id) })))?.id ??
       (last && participants.includes(last) ? last : participants[0]);
-    const mine = ++sends.current;
     setDraft('');
-    void useChatStore
-      .getState()
-      .send(to, text, undefined, undefined, { typed: true })
-      // It did not go out: the words come back, unless they wrote on.
-      .then((r) => {
-        if (!r && mine === sends.current) setDraft((d) => d || text);
-      });
+    void useChatStore.getState().send(to, text, undefined, undefined, { typed: true });
   };
 
   const placeholder =

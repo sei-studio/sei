@@ -45,6 +45,7 @@ let greet: ReturnType<typeof vi.fn>;
 let callMicIpc: ReturnType<typeof vi.fn>;
 let nudge: ReturnType<typeof vi.fn>;
 let track: ReturnType<typeof vi.fn>;
+let chatSend: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
   vi.resetModules();
@@ -65,6 +66,7 @@ beforeEach(() => {
   callMicIpc = vi.fn(async () => undefined);
   nudge = vi.fn(async () => ({ messages: [] }));
   track = vi.fn();
+  chatSend = vi.fn(async () => ({ messages: [] }));
   const sei = new Proxy(
     {
       platform: 'win32',
@@ -77,6 +79,7 @@ beforeEach(() => {
       voiceGreet: greet,
       voiceIdleNudge: nudge,
       track,
+      chatSend,
       onChatMessage: () => () => {},
       onVoiceTtsChunk: () => () => {},
       onPersonaBlocked: () => () => {},
@@ -183,6 +186,18 @@ describe('no microphone connected', () => {
     typed('hello');
     expect(voice.getState().lastHeard).toBe('hello');
     expect(mic.useCallMicStore.getState()).toMatchObject({ missing: 'not_found', typing: true, notice: false });
+  });
+
+  it('a typed line that fails says so on the call, not only in the chat', async () => {
+    const { voice } = await dial();
+    const { useChatStore } = await import('./useChatStore');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    chatSend.mockRejectedValueOnce(new Error('Connection error.'));
+    void useChatStore.getState().send('x', 'hello', undefined, undefined, { typed: true });
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(chatSend).toHaveBeenCalledTimes(1);
+    expect(voice.getState()).toMatchObject({ status: 'live', lastHeard: 'hello' });
+    expect(voice.getState().callNotice).toMatch(/couldn't reply just now/);
   });
 
   it('nothing asks for the mic again by itself', async () => {
