@@ -47,10 +47,8 @@ describe('layout', () => {
 });
 
 describe('the other companions at the side', () => {
-  it('of a chat, without the rail of the app, and of the page before a call always', () => {
-    const before: View = { kind: 'call', characterId: 'a' };
+  it('of a chat, without the rail of the app', () => {
     expect([hasRail(chat.view, false, true), hasRail(chat.view, true, true), hasRail(chat.view, false, false)]).toEqual([true, false, false]);
-    expect([hasRail(before, false, true), hasRail(before, true, true), hasRail(before, false, false)]).toEqual([true, true, false]);
     expect([hasRail(call.view, false, true), hasRail(settings.view, false, true)]).toEqual([false, false]);
   });
 });
@@ -93,7 +91,6 @@ describe('back', () => {
   });
   it('another companion on the same page is no step', () => {
     expect(route(chat, at({ kind: 'chat', characterId: 'b' }))).toBeNull();
-    expect(route(at({ kind: 'call', characterId: 'a' }), at({ kind: 'call', characterId: 'b' }), call)).toBeNull();
     expect(route(page, at({ kind: 'character', id: 'b' }))).toEqual(page);
   });
 });

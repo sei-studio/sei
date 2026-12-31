@@ -23,7 +23,15 @@ export type IslandBox =
   | { kind: 'workshop' }
   /** The player's own house: their look, or the settings. */
   | { kind: 'your-house' }
-  | { kind: 'empty-house'; at: TownBuilding };
+  | { kind: 'empty-house'; at: TownBuilding }
+  /** With whom, and whether they see the screen. */
+  | { kind: 'call'; characterId: string }
+  | { kind: 'card' }
+  | { kind: 'letters' };
+
+/** What this player has seen of the island already (UserConfig.island_seen). */
+export type IslandSeen = NonNullable<UserConfig['island_seen']>;
+export const TOUR_DONE = 'done';
 
 export type FallbackReason = 'scene_failed' | 'load_failed' | 'crashed' | 'context_lost';
 
@@ -37,17 +45,27 @@ interface IslandState {
   box: IslandBox | null;
   /** The player's own figure as saved; island/figure/look.ts readLook() reads it. Null: the default one. */
   look: Record<string, unknown> | null;
+  /** Null until the settings of this account were read. */
+  seen: IslandSeen | null;
+  /** Changes what was seen and saves it, one after the other. Does nothing before the settings were read. */
+  noteSeen: (change: (was: IslandSeen) => IslandSeen) => void;
+  /** Every label is shown at once. */
+  labels: boolean;
+  setLabels: (v: boolean) => void;
   /** Snow or green, once the player chose (lib/islandSeason.ts). */
   season: Season | null;
   setSeason: (v: Season) => void;
   /** What was typed to somebody in the town and not sent, by companion. */
   drafts: Readonly<Record<string, string>>;
-  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail' | 'island_look'>) => void;
+  hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail' | 'island_look' | 'island_seen'>) => void;
   /** Saves first, then switches: Settings remounts on the switch and re-reads config. */
   setHomeView: (v: HomeViewMode) => Promise<void>;
   setShowRail: (v: boolean) => Promise<void>;
   /** Saves the figure (and the name next to it), then shows it. */
   setLook: (v: Look, name?: string) => Promise<void>;
+  /** Only the name; the town reads it again when `named` changes. */
+  setName: (name: string) => Promise<void>;
+  named: number;
   /** Counts account switches: a figure from before one is not saved after it. */
   scope: number;
   fail: (reason: FallbackReason) => void;
@@ -86,10 +104,22 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   back: null,
   box: null,
   look: null,
+  seen: null,
+  labels: false,
   season: readSeason(),
   drafts: {},
   scope: 0,
-  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true, look: cfg.island_look ?? null }),
+  hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true, look: cfg.island_look ?? null, seen: cfg.island_seen ?? {} }),
+  noteSeen: (change) => {
+    const { seen: was, scope } = get();
+    if (!was) return;
+    const seen = change(was);
+    if (seen === was) return;
+    set({ seen });
+    const same = (): boolean => get().scope === scope;
+    saving = saving.then(() => (same() ? save({ island_seen: get().seen ?? seen }, same) : undefined));
+  },
+  setLabels: (v) => set({ labels: v }),
   setHomeView: async (v) => {
     if (v === get().homeView && !get().failed) return;
     await save({ home_view: v });
@@ -117,15 +147,23 @@ export const useIslandStore = create<IslandState>((set, get) => ({
     // The town reads the name again whenever there is a new look, and now it finds the new one.
     if (name && same() && get().look === look) set({ look: { ...look } });
   },
+  setName: async (name) => {
+    const { scope } = get();
+    const same = (): boolean => get().scope === scope;
+    saving = saving.then(() => (same() ? save({ preferred_name: name }, same) : undefined));
+    await saving;
+    if (same()) set({ named: get().named + 1 });
+  },
+  named: 0,
   fail: (reason) => {
     if (get().failed) return;
     set({ failed: true, back: null, box: null });
     track('island_fallback', { reason });
   },
   setBack: (v) => set({ back: v }),
-  setBox: (b) => set({ box: b }),
+  setBox: (b) => set(b ? { box: b, labels: false } : { box: b }),
   setDraft: (id, text) => set((s) => ({ drafts: { ...s.drafts, [id]: text } })),
-  resetForScope: () => set((s) => ({ back: null, box: null, drafts: {}, look: null, scope: s.scope + 1 })),
+  resetForScope: () => set((s) => ({ back: null, box: null, drafts: {}, look: null, seen: null, labels: false, scope: s.scope + 1 })),
 }));
 
 /** Pure: is the island the home right now? */

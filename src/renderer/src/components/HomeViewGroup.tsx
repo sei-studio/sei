@@ -9,7 +9,9 @@ import { islandOffered, type HomeViewMode } from '../lib/homeView';
 import { useT } from '../lib/i18n';
 import { seasonAt, type Season } from '../lib/islandSeason';
 import { useIslandStore } from '../lib/stores/useIslandStore';
+import { useUiStore } from '../lib/stores/useUiStore';
 import styles from '../screens/SettingsScreen.module.css';
+import { Button } from './Button';
 import { InfoTip } from './InfoTip';
 import { Seg } from './Seg';
 import { Toggle } from './Toggle';
@@ -28,6 +30,7 @@ export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactEleme
   const setSeason = useIslandStore((s) => s.setSeason);
   const setHomeView = useIslandStore((s) => s.setHomeView);
   const setShowRail = useIslandStore((s) => s.setShowRail);
+  const navigate = useUiStore((s) => s.navigate);
   if (!islandOffered()) return null;
   // After a fallback the player is on classic, whatever was saved.
   const value: HomeViewMode = failed ? 'classic' : homeView;
@@ -81,6 +84,21 @@ export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactEleme
                 void setShowRail(next);
               }}
             />
+          </div>
+          <div className={styles.row}>
+            <span className={styles.label}>{t('Tour of the island')}</span>
+            <Button
+              kind="quiet"
+              size="sm"
+              onClick={() => {
+                const { seen, noteSeen } = useIslandStore.getState();
+                noteSeen((was) => ({ ...was, tour: undefined }));
+                if (seen) onSaved({ island_seen: { ...seen, tour: undefined } });
+                navigate({ kind: 'home' });
+              }}
+            >
+              {t('Show again')}
+            </Button>
           </div>
         </>
       ) : null}

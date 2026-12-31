@@ -1,4 +1,4 @@
-/** The other companions at the side of a chat and of the page before a call (T845). A click changes the page to them, and never starts a call. */
+/** The other companions at the side of a chat (T845). A click changes the page to them. */
 import React from 'react';
 import type { Character } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
@@ -6,7 +6,7 @@ import type { View } from '../lib/stores/useUiStore';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
 import { byJoining, type Activity } from './people';
-import { openCallPage, openChat } from './townActions';
+import { openChat } from './townActions';
 import type { CloudOnly } from './useCloudOnly';
 import { useLive } from './useParty';
 import styles from './Island.module.css';
@@ -27,7 +27,6 @@ export interface PanelRailProps {
 export function PanelRail({ view, party, cloud }: PanelRailProps): React.ReactElement {
   const t = useT();
   const { activityOf } = useLive();
-  const open = view.kind === 'call' ? openCallPage : openChat;
   return (
     <nav className={styles.rail} aria-label={t('Party')} data-island-rail>
       {/* In the order they moved in, so no face moves away under the pointer when somebody writes. */}
@@ -41,7 +40,7 @@ export function PanelRail({ view, party, cloud }: PanelRailProps): React.ReactEl
             aria-current={c.id === view.characterId || undefined}
             aria-label={faceLabel(t, c.name, activity)}
             title={c.name}
-            onClick={() => open(c.id)}
+            onClick={() => openChat(c.id)}
           >
             <Face who={c} />
             {activity ? (

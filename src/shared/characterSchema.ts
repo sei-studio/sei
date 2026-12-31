@@ -959,6 +959,20 @@ export const UserConfigSchema = z.object({
    */
   island_looks: z.record(z.string(), z.unknown()).optional().catch(undefined),
   /**
+   * T904: what the island has shown this player once, on this computer: the
+   * step its tour is at (or 'done'), the first-time hints, the companions
+   * whose move into a house was seen, and the relationship level last told.
+   */
+  island_seen: z
+    .object({
+      tour: z.string().optional(),
+      hints: z.array(z.string()).optional(),
+      homes: z.array(z.string()).optional(),
+      levels: z.record(z.string(), z.number()).optional(),
+    })
+    .optional()
+    .catch(undefined),
+  /**
    * Onboarding skin-setup gate. Set true when the user finishes the name/API
    * onboarding step, cleared when they finish OR skip the dedicated skin-setup
    * page. While true, the app routes to `{ kind: 'skin-setup' }` instead of home

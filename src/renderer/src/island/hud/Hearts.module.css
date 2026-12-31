@@ -1,0 +1,100 @@
+/* The heart with the level, and its bar (T904). Used in the town and beside a chat, so it brings its own colours. */
+.heart {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: 39px;
+  height: 36px;
+}
+
+.heart[data-big] {
+  width: 78px;
+  height: 72px;
+}
+
+.heart svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+.heart b {
+  position: relative;
+  margin-top: -5px;
+  font: 700 21px/1 Rajdhani, 'Noto Sans', sans-serif;
+  letter-spacing: 0;
+  color: #fff;
+}
+
+.heart[data-big] b {
+  margin-top: -10px;
+  font-size: 32px;
+}
+
+.bar {
+  display: block;
+  flex: 1;
+  height: 12px;
+  min-width: 0;
+  overflow: hidden;
+  background: rgba(179, 195, 220, 0.35);
+  border-radius: 2px;
+}
+
+.bar > i {
+  display: block;
+  height: 100%;
+  background: #d5444a;
+}
+
+.line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 0;
+}
+
+.button.button {
+  position: relative;
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 40px;
+  padding: 0 2px;
+}
+
+.more {
+  position: absolute;
+  z-index: 1;
+  left: 0;
+  top: calc(100% + 10px);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: max-content;
+  min-width: 180px;
+  padding: 8px 14px 12px;
+  text-align: left;
+  background: #101f45;
+  border-radius: 2px;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.more .bar {
+  flex: none;
+}
+
+.more[data-up] {
+  top: auto;
+  bottom: calc(100% + 10px);
+}
+
+.button:hover > .more,
+.button:focus-visible > .more,
+.button[aria-pressed='true'] > .more {
+  visibility: visible;
+}

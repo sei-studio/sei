@@ -13,6 +13,7 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
+import { trackPart } from './hud/track';
 import { lastWith, residentOf, type PartyMember } from './people';
 
 const ui = (): ReturnType<typeof useUiStore.getState> => useUiStore.getState();
@@ -71,21 +72,42 @@ export function openLook(): void {
 
 /** Meet, create, import or browse. With a full party only browsing is left. */
 export function openTerminal(partyFull: boolean): void {
+  if (partyFull) return openWorld();
   closeBox();
-  if (partyFull) {
-    // The same event the classic home sends when World is opened.
-    sei.track('world_browsed');
-    ui().setHomeTab('world');
-    ui().navigate({ kind: 'home' });
-  } else {
-    ui().navigate({ kind: 'awaken' });
-  }
+  ui().navigate({ kind: 'awaken' });
 }
 
-/** The page of one companion with one Call button. It never dials by itself. */
-export function openCallPage(id: string): void {
+/** The companions other people made. */
+export function openWorld(): void {
   closeBox();
-  ui().navigate({ kind: 'call', characterId: id });
+  // The same event the classic home sends when World is opened.
+  sei.track('world_browsed');
+  ui().setHomeTab('world');
+  ui().navigate({ kind: 'home' });
+}
+
+/** The small panel before a call. It never dials by itself. */
+export function openCallPanel(id: string): void {
+  useIslandStore.getState().setBox({ kind: 'call', characterId: id });
+}
+
+/** Opens a box of a corner, or closes it when it is the one that is open. */
+function toggle(kind: 'card' | 'letters'): void {
+  const { box, setBox } = useIslandStore.getState();
+  if (box?.kind === kind) return setBox(null);
+  setBox({ kind });
+  trackPart(kind, 'opened');
+}
+export const toggleCard = (): void => toggle('card');
+export const toggleLetters = (): void => toggle('letters');
+
+export function toggleLabels(): void {
+  const s = useIslandStore.getState();
+  if (!s.labels) {
+    s.setBox(null);
+    trackPart('labels', 'opened');
+  }
+  s.setLabels(!s.labels);
 }
 
 export type TownAction = 'chat' | 'call' | 'play' | 'share';
@@ -99,11 +121,15 @@ export function startAction(action: TownAction, party: readonly PartyMember[], a
     startOrOpenCall(onCall);
     return null;
   }
+  if (action === 'call' && at === undefined && useIslandStore.getState().box?.kind === 'call') {
+    closeBox();
+    return null;
+  }
   // A share belongs to the call that is running.
   const who = (action === 'share' && party.find((c) => c.id === onCall)) || lastWith(party);
   if (!who) openTerminal(false);
   else if (action === 'chat') openChat(who.id);
-  else if (action === 'call') openCallPage(who.id);
+  else if (action === 'call') openCallPanel(who.id);
   else if (action === 'play') openPlay(who.id, at);
   else return openShare(who.id);
   return null;

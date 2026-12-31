@@ -23,7 +23,6 @@ import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStor
 import { useUiStore, type View } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { applyTheme } from '../lib/theme';
-import { CallPage } from './CallPage';
 import { useEscape } from './escape';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
@@ -111,6 +110,7 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   const homeTab = useUiStore((s) => s.homeTab);
   const gameFullscreen = useUiStore((s) => s.gameFullscreen);
   const back = useIslandStore((s) => s.back);
+  const labels = useIslandStore((s) => s.labels);
   const rootRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLElement | null>(null);
   const [width, setWidth] = useState(() => window.innerWidth);
@@ -186,12 +186,6 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   const rail = 'characterId' in view && hasRail(view, appRail, party.length + cloud.length > 1) ? <PanelRail view={view} party={party} cloud={view.kind === 'chat' ? cloud : []} /> : null;
   const sideWidth = layout === 'side' ? SIDE_PANEL_MIN_W + (rail ? RAIL_W : 0) : 0;
 
-  // Whoever was about to be called was removed elsewhere.
-  const nobody = view.kind === 'call' && !who;
-  useEffect(() => {
-    if (nobody) closePanel();
-  }, [nobody]);
-
   // Keyboard users land in the panel, unless the screen took focus itself.
   const placeKey = open ? `${view.kind}:${homeTab}` : null;
   useEffect(() => {
@@ -203,7 +197,7 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   return (
     <div ref={rootRef} className={styles.root}>
       {/* `inert`: with the town covered, Tab must not reach the controls behind. */}
-      <div className={styles.town} inert={layout === 'window' || layout === 'bare'}>
+      <div className={styles.town} data-labels={labels || undefined} inert={layout === 'window' || layout === 'bare'}>
         {gone ? null : (
           <TownBoundary onGone={onGone}>
             <Town layout={layout} sideWidth={sideWidth} onGone={onGone} />
@@ -260,8 +254,7 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
               <PanelFrameContext.Provider value={frame}>
                 <div className={styles.under}>
                   {rail}
-                  {/* The page before a call is the island's own too. */}
-                  <div className={styles.body}>{view.kind === 'call' ? who && <CallPage who={who} /> : children}</div>
+                  <div className={styles.body}>{children}</div>
                 </div>
               </PanelFrameContext.Provider>
             </>

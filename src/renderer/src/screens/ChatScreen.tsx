@@ -29,6 +29,7 @@
  */
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { HeartLine } from '../island/hud/Hearts';
 import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
@@ -1319,6 +1320,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   ? userProfile?.handle && <IdTag id={userProfile.handle} size="sm" />
                   : character?.public_id && <IdTag id={character.public_id} size="sm" />}
               </div>
+              {showingUser ? null : <HeartLine id={characterId} name={companionName} />}
               <div className={styles.presKind}>
                 {showingUser ? t('Human') : kindLine === 'Companion' ? t('Companion') : kindLine}
               </div>
