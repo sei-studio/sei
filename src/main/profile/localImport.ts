@@ -55,6 +55,7 @@ import { mergeKnowledgeDir, mergeMemoryDir, dirHasFiles } from './memoryMerge';
 import { DEFAULT_CHARACTER_UUIDS } from '../defaultCharacters';
 import { atomicWrite } from '../../bot/brain/storage/atomicWrite.js';
 import { withFileLock } from '../../bot/brain/storage/fileLock.js';
+import { islandAccount } from '../islandAccount/current';
 
 const logger = {
   info: (m: string) => console.log(`[sei] local-import: ${m}`),
@@ -331,6 +332,17 @@ export async function localImportPartyFit(
   return partyFitFor(chars, cfg, accountId, localRosterIds);
 }
 
+/** T845: the island's book and growth. Only a build with the island has it, and nothing is lost when it fails: the local files stay. */
+async function bringIsland(targetScope: string): Promise<void> {
+  const account = islandAccount();
+  if (!account) return;
+  try {
+    await account.bringLocal(targetScope);
+  } catch (err) {
+    logger.warn(`the island stays in the local profile: ${(err as Error).message}`);
+  }
+}
+
 /**
  * Import the `local` profile's companions (+ memory/skins/portraits) and
  * onboarding answers into `targetScope` (the freshly signed-in account),
@@ -488,6 +500,9 @@ export async function importLocalProfileInto(
       );
     }
   }
+
+  // T845: what was done on the island before signing in. Only when all of the local profile was taken over.
+  if (imported.length > 0 && failed.length === 0 && !opts?.characterIds && !scopeMoved()) await bringIsland(targetScope);
 
   // Copy onboarding answers into the account profile only if it lacks them.
   let copiedOnboarding = false;

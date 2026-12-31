@@ -27,7 +27,7 @@ vi.mock('../lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture() {} 
 
 let dir: string;
 beforeEach(async () => { vi.stubEnv('VITE_SEI_ISLAND', '1'); dir = await mkdtemp(path.join(tmpdir(), 'sei-town-')); _setUserDataOverride(dir); });
-afterEach(async () => { disk.locked.clear(); disk.noCopy = false; initTown(null); await drainScopedWrites(); _setUserDataOverride(null); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { vi.useRealTimers(); disk.locked.clear(); disk.noCopy = false; initTown(null); await drainScopedWrites(); _setUserDataOverride(null); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 
 describe('what the island reports', () => {
   /** Each question for the config waits until it is let go. */
@@ -47,14 +47,16 @@ describe('what the island reports', () => {
     await open;
     expect(await look()).toMatch(/^You look around\. You are (?!.*the player)/);
   });
-  it('the last report counts, whichever is ready first', async () => {
+  // Where she is and what she does there is another thing each hour, and changes how it is said: with her on the jetty at 3:07 and 12:07.
+  it.each(Array.from({ length: 24 }, (_, hour) => hour))('the last report counts, whichever is ready first (%i:07)', async (hour) => {
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date(2027, 0, 5, hour, 7) });
     const first = townView({ seen: 'open', playerAt: 'bridge' }), second = townView({ seen: 'open', playerAt: 'jetty' });
     waiting[1]();
     await second;
     waiting[0]();
     // The older one still gets an answer: how the town is now.
     expect(await first).toMatchObject({ figures: { sui: {} } });
-    expect(await look()).toMatch(/The figure of the player is on the jetty\.|on the jetty with the player\./);
+    expect(await look()).toMatch(/The figure of the player is on the jetty\.|on the jetty with the player\.|on the jetty\. The player is there too\./);
   });
 });
 

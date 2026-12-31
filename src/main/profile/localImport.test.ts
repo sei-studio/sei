@@ -129,6 +129,22 @@ describe('peekLocalProfile', () => {
 });
 
 describe('importLocalProfileInto', () => {
+  it('brings the island along once everything else is there, not for a part of it, and never fails because of it (T845)', async () => {
+    const { setIslandAccount } = await import('../islandAccount/current');
+    const bringLocal = vi.fn(async (_target: string): Promise<boolean> => { throw new Error('disk'); });
+    setIslandAccount({ bringLocal } as unknown as Parameters<typeof setIslandAccount>[0]);
+    await seedLocalChar(UUID_USER);
+    await seedLocalChar(UUID_USER2);
+    setActiveScope(UUID_ACCOUNT);
+    await importLocalProfileInto(UUID_ACCOUNT, { characterIds: [UUID_USER] });
+    expect(bringLocal).not.toHaveBeenCalled();
+    expect((await importLocalProfileInto(UUID_ACCOUNT)).imported).toEqual([UUID_USER2]);
+    expect(bringLocal.mock.calls.map((c) => c[0])).toEqual([UUID_ACCOUNT]);
+    await importLocalProfileInto(UUID_ACCOUNT);
+    expect(bringLocal).toHaveBeenCalledTimes(1);
+    setIslandAccount(null);
+  });
+
   it('moves user characters + assets into the account, stamps owner, copies onboarding, leaves local clean', async () => {
     await seedLocalChar(UUID_USER, { withAssets: true });
     await seedLocalChar(SUI, { isDefault: true });

@@ -179,6 +179,20 @@ export function growAct(a: Action): Promise<GrowSnapshot & { code: Code | 'close
   });
 }
 
+/** The island as it is saved, and as `fn` leaves it: it comes together with the account's here (main/islandAccount). Null: not now, or a newer Sei wrote it. */
+export function growJoin(fn: (mine: Growth | null, now: number, tz: number) => Growth | null): Promise<{ growth: Growth | null } | null> {
+  return inTurn(async (w, file) => {
+    const { now, tz } = clock(w);
+    const { growth: was, problem } = await readGrowthFile(file, now, tz);
+    if (problem === 'newer' || problem === 'unreadable') return null;
+    const g = fn(was, now, tz);
+    if (!g || g === was) return { growth: was };
+    if (!(await keep(w, file, g))) return null;
+    w.grown?.(g);
+    return { growth: g };
+  });
+}
+
 /**
  * A transcript is about to be wiped (memory reset, companion deleted): what is
  * in it is counted now, so the days together are not lost with it. Only for
