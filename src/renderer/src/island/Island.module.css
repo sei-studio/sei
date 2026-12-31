@@ -461,6 +461,32 @@
   border-radius: var(--isl-r);
 }
 
+/* The light round the usage button, two pixels a dot (usageGlow.ts), and the
+   star that fills from below when little is left. */
+.ico .usageGlow {
+  position: absolute;
+  z-index: -2;
+  left: calc(50% - 96px);
+  top: -126px;
+  width: 192px;
+  height: 224px;
+  max-width: none;
+  image-rendering: pixelated;
+  pointer-events: none;
+}
+
+.lowStar {
+  position: relative;
+  display: inline-flex;
+  color: #5b6c93;
+}
+
+.lowStar > i {
+  position: absolute;
+  inset: 0;
+  color: #fff;
+}
+
 /* ── Boxes ──────────────────────────────────────────────────────────── */
 .who {
   padding: 8px;
