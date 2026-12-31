@@ -69,7 +69,11 @@ function resultCopy(result: BATTLESHIPResult, name: string, t: Tr): {
 export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.ReactElement {
   const t = useT();
   // Everything below shows the game as far as its shots have landed.
-  const game = useShotPlayback(useBattleshipStore((s) => s.games[characterId] ?? null));
+  const reportShown = useBattleshipStore((s) => s.shown);
+  const game = useShotPlayback(
+    useBattleshipStore((s) => s.games[characterId] ?? null),
+    (gameId, shots) => reportShown(characterId, gameId, shots),
+  );
   const starting = useBattleshipStore((s) => s.starting[characterId] ?? false);
   const start = useBattleshipStore((s) => s.start);
   const move = useBattleshipStore((s) => s.move);

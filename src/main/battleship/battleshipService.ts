@@ -47,6 +47,8 @@ import type {
 import {
   BATTLESHIP_ERR_MC_ACTIVE,
   BATTLESHIP_SHOTS_PER_TURN,
+  BATTLESHIP_SHOT_GAP_MS,
+  BATTLESHIP_TURN_GAP_MS,
   battleshipFirstTurnShots,
   BATTLESHIP_SHIP_NAMES,
   SHIP_SIZES,
@@ -110,6 +112,8 @@ const PLACE_MAX_TOKENS = 1000;
 const NO_IDLE_MS = 2_000_000_000;
 /** How many of its own recent move lines the turn block shows it. */
 const RECENT_LINES = 4;
+/** How much longer than the landing itself lines and the play row wait for the board's report (untilShown). */
+const BOARD_SLACK_MS = 1000;
 
 const sessions = new Map<string, Session>();
 let deps: BATTLESHIPDeps | null = null;
@@ -117,6 +121,7 @@ let providerOverride: BoardTurnArgs['provider'];
 let sleepOverride: ((ms: number) => Promise<void>) | undefined;
 let randomOverride: (() => number) | undefined;
 let shotsPerTurnOverride: number | undefined;
+let boardSlackOverride: number | undefined;
 
 export interface BATTLESHIPDeps {
   pushState: (state: BATTLESHIPGameState) => void;
@@ -154,6 +159,11 @@ interface Session {
   aiThinking: boolean;
   result: BATTLESHIPResult | null;
   history: BATTLESHIPShotRecord[];
+  /** Shots the player has seen land (boardShown), and when the board is done with all of them at the latest. */
+  shotsSeen: number;
+  boardBusyUntil: number;
+  /** Lines and the play row waiting for the board (untilShown). */
+  seenWaiters: Set<() => void>;
   playerShots: number;
   aiShots: number;
   startedAt: number;
@@ -369,6 +379,9 @@ export async function startBATTLESHIP(
     aiThinking: false,
     result: null,
     history: [],
+    shotsSeen: 0,
+    boardBusyUntil: 0,
+    seenWaiters: new Set(),
     playerShots: 0,
     aiShots: 0,
     startedAt: Date.now(),
@@ -486,6 +499,47 @@ export async function playerMove(
   enqueueAiTurn(s);
   return { ok: true, state: snapshot(s) };
 }
+
+/** The board reports how many shots of the game it has shown. */
+export function boardShown(characterId: string, gameId: string, shots: number): void {
+  const s = sessions.get(characterId);
+  if (!s || s.gameId !== gameId) return;
+  s.shotsSeen = Math.max(s.shotsSeen, shots);
+  if (s.shotsSeen >= s.history.length) s.boardBusyUntil = Date.now();
+  for (const wake of [...s.seenWaiters]) wake();
+}
+
+/** Nobody is looking at this board any more, or it shows everything at once: nothing waits for it. */
+function releaseBoard(s: Session): void {
+  s.shotsSeen = Infinity;
+  for (const wake of [...s.seenWaiters]) wake();
+}
+
+/**
+ * Until the board has shown every shot fired so far. With more than one shot a
+ * turn they land one by one there (useShotPlayback), and a chat line or the
+ * play row that came at once would tell how they end. A board that never
+ * reports (closed, another screen, a hidden window) holds nothing longer than
+ * the landing takes plus BOARD_SLACK_MS.
+ */
+function untilShown(s: Session): Promise<void> {
+  const total = s.history.length;
+  const seen = (): boolean => s.shotsSeen >= total;
+  if (s.shotsPerTurn === 1 || seen()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = (): void => {
+      clearTimeout(timer);
+      s.seenWaiters.delete(wake);
+      resolve();
+    };
+    const wake = (): void => { if (seen()) done(); };
+    const timer = setTimeout(done, Math.max(0, s.boardBusyUntil + (boardSlackOverride ?? BOARD_SLACK_MS) - Date.now()));
+    s.seenWaiters.add(wake);
+  });
+}
+
+/** runBoardTurn's `hold`; the classic game shows a shot as it lands and has none. */
+const holdFor = (s: Session): { hold?: () => Promise<void> } => (salvo(s) ? { hold: () => untilShown(s) } : {});
 
 /** Give up. Allowed during placement too (the game simply ends). */
 export async function resign(characterId: string): Promise<BATTLESHIPGameState> {
@@ -666,6 +720,7 @@ async function dispatchAiTurn(s: Session, token: number): Promise<void> {
                 : 'You have not fired yet. Call fire() with your cells now.',
           registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
           pushChatMessage: requireDeps().pushChatMessage,
+          ...holdFor(s),
           onUnread: (what) => noteUnread(s, what),
           check: (line) => checkInput(s, line, null),
           onChecked: (wrong) => noteChecked(s, wrong),
@@ -1164,6 +1219,7 @@ async function dispatchChat(s: Session): Promise<void> {
       }),
       registerAbort: (ctrl, done) => registerAbort(s, ctrl, done),
       pushChatMessage: requireDeps().pushChatMessage,
+      ...holdFor(s),
       onUnread: (what) => noteUnread(s, what),
       check: (line) => checkInput(s, line, entries.map((e) => e.text)),
       onChecked: (wrong) => noteChecked(s, wrong),
@@ -1209,6 +1265,7 @@ function dropSession(s: Session): void {
   try { s.reactionCtrl?.abort(); } catch { /* already done */ }
   s.reactionCtrl = null;
   if (sessions.get(s.characterId) === s) sessions.delete(s.characterId);
+  releaseBoard(s);
 }
 
 function registerAbort(s: Session, ctrl: AbortController, done: boolean): void {
@@ -1277,6 +1334,8 @@ function endSession(
   s.queue?.dispose();
   s.queue = null;
   flushChatBuffer(s);
+  // Given up or left: the board shows the end at once.
+  if (result.reason !== 'all-ships-sunk') releaseBoard(s);
   push(s);
 
   const durationMs = Date.now() - s.startedAt;
@@ -1321,8 +1380,9 @@ function endSession(
 
   // Only once both sides have made a move: opening the game, hearing her first
   // line and leaving is not a game they played, nor anything to remember.
+  let row: Promise<void> = Promise.resolve();
   if (s.playerShots > 0 && s.aiShots > 0) {
-    void trackScopedWrite((async () => {
+    row = trackScopedWrite((async () => {
       let name = 'your companion';
       let personaExpanded: string | undefined;
       let zh = false;
@@ -1332,6 +1392,7 @@ function endSession(
         personaExpanded = c?.persona?.expanded;
         if (c && companionLanguageFor(c, await loadConfig()).language === 'zh') zh = true;
       } catch { /* generic name */ }
+      await untilShown(s);
       const ev: ChatMessage = {
         id: randomUUID(),
         role: 'system',
@@ -1348,7 +1409,7 @@ function endSession(
   }
 
   if (!opts?.silent && !quiet && result.reason !== 'abandoned') {
-    void runGameOverTurn(s).catch(() => {});
+    void runGameOverTurn(s, row).catch(() => {});
   }
 }
 
@@ -1367,7 +1428,8 @@ export function resultText(s: Pick<Session, 'names' | 'aiGrid' | 'playerGrid'>, 
   return `${won} won by sinking all five of ${lost}'s ships, with ${left} of ${won}'s own still afloat.`;
 }
 
-async function runGameOverTurn(s: Session): Promise<void> {
+/** `row`: the play row on its way into the chat, which her line comes after. */
+async function runGameOverTurn(s: Session, row: Promise<void>): Promise<void> {
   const r = await runBoardTurn({
     surface: 'battleship',
     characterId: s.characterId,
@@ -1387,6 +1449,7 @@ async function runGameOverTurn(s: Session): Promise<void> {
       else if (s.reactionCtrl === ctrl) s.reactionCtrl = null;
     },
     pushChatMessage: requireDeps().pushChatMessage,
+    ...(salvo(s) ? { hold: () => untilShown(s).then(() => row) } : {}),
     onUnread: (what) => noteUnread(s, what),
     onRefused: () => { s.stats.refusedCalls++; },
     provider: providerOverride,
@@ -1440,6 +1503,8 @@ function landShots(s: Session, by: 'player' | 'ai', cells: ReadonlyArray<Cell>):
     if (allShipsSunk(target)) break;
   }
   logTurn(s, by, shots);
+  // A turn that comes while the last one is still landing on the board waits behind it.
+  s.boardBusyUntil = Math.max(Date.now(), s.boardBusyUntil + BATTLESHIP_TURN_GAP_MS) + shots.length * BATTLESHIP_SHOT_GAP_MS;
   return shots;
 }
 
@@ -2296,11 +2361,14 @@ export function __setBattleshipTestHooks(h: {
   random?: () => number;
   /** Shots per turn for games started from now on (default BATTLESHIP_SHOTS_PER_TURN). */
   shotsPerTurn?: number;
+  /** Waiting for a board that never reports, past the landing itself. */
+  boardSlackMs?: number;
 }): void {
   providerOverride = h.provider;
   sleepOverride = h.sleep;
   randomOverride = h.random;
   shotsPerTurnOverride = h.shotsPerTurn;
+  boardSlackOverride = h.boardSlackMs;
 }
 
 /** Test-only: drop every session without analytics. */

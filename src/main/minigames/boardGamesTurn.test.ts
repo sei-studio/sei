@@ -154,7 +154,8 @@ const fleet = (name: string, shotsPerTurn: number): Game => ({
   surface: 'battleship',
   hooks: (h) => bs.__setBattleshipTestHooks({ ...h, shotsPerTurn }),
   init: () =>
-    bs.initBATTLESHIPService({ pushState: () => {}, pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
+    // The board shows every shot at once here (battleshipService.test.ts holds lines back for it).
+    bs.initBATTLESHIPService({ pushState: (g) => bs.boardShown(CHAR, g.gameId, g.history.length), pushChatMessage: (_id, m) => chatPushed.push(m), isSummoned: () => false }),
   reset: bs.__resetBattleshipForTests,
   start: () => bs.startBATTLESHIP(CHAR),
   open: async () => {

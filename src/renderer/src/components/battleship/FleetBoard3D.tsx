@@ -17,8 +17,9 @@
  *     fire. With more than one shot a turn (game.shotsPerTurn) a click picks a
  *     square, a second click on it takes it back, and the Fire button fires
  *     once every shot has its square. The turn line, the shot callouts ("Hit", "{name} sank your
- *     cruiser") and the companion's roaming aim while it thinks. Shots are
- *     attributed by history[].by.
+ *     cruiser"; a turn of several shots is one line that names every square)
+ *     and the companion's roaming aim while it thinks. Shots are attributed
+ *     by history[].by.
  *   - aiTurnFailed (placement or shot): "{name} couldn't move" with a
  *     borderless Try again in the turn line.
  *
@@ -45,6 +46,7 @@ import {
   type BATTLESHIPGameState,
   type BATTLESHIPPlacement,
   type BATTLESHIPShipName,
+  type BATTLESHIPShotRecord,
 } from '@shared/battleshipIpc';
 import { FleetScene, type FleetView } from './three/FleetScene';
 import {
@@ -96,6 +98,21 @@ interface Callout {
   text: string;
   tone: 'hit' | 'miss' | 'sunk';
 }
+
+/** A turn of several shots, as far as it has landed: one entry per shot, none pushes another out. */
+interface TurnShots {
+  id: string;
+  /** Whose shots, for when the turn line has moved on. */
+  label: string;
+  shots: Array<{ coord: string; text: string; tone: Callout['tone'] }>;
+  done: boolean;
+}
+
+/** How long a whole turn stays readable after its last shot. */
+const TURN_SHOTS_MS = 3600;
+
+const toneOf = (rec: BATTLESHIPShotRecord): Callout['tone'] => (rec.sunkShip ? 'sunk' : rec.hit ? 'hit' : 'miss');
+const toneClass = (tone: Callout['tone']): string => (tone === 'hit' ? hud.calloutHit : tone === 'sunk' ? hud.calloutSunk : '');
 
 /** Seconds until a new peg reaches the board (FleetScene's splash). */
 const PEG_LANDS_S = 0.26;
@@ -180,15 +197,24 @@ export function FleetBoard3D({
   /** More than one shot a turn: squares are picked first, then fired together. */
   const salvo = !!game && game.shotsPerTurn > 1;
   const [picks, setPicks] = useState<GridPos[]>([]);
+  /** The turn is fired and still coming down. */
+  const landing = salvo && active && game.turn === 'player' && (!!pending || shotsNow === 0);
+  /** Clicks on open water that could not count: the counter (or the turn line, while shots land) gives a small shake. */
+  const [nudges, setNudges] = useState(0);
   useEffect(() => {
     setPicks([]);
   }, [gameId, status, game?.turn]);
+  useEffect(() => {
+    setNudges(0);
+  }, [gameId, landing, game?.turn]);
+  const nudgeClass = nudges === 0 ? '' : nudges % 2 ? hud.nudgeA : hud.nudgeB;
   const picked = (pos: GridPos): boolean => picks.some((p) => samePos(p, pos));
   const allPicked = salvo && canFire && picks.length === shotsNow;
   const enemyFleet = useMemo(() => (game ? enemyShips(game) : []), [game]);
 
   // ── Shot callouts ─────────────────────────────────────────────────────────
   const [callout, setCallout] = useState<Callout | null>(null);
+  const [turnShots, setTurnShots] = useState<TurnShots | null>(null);
   const seen = useRef<BATTLESHIPGameState | null>(null);
   useEffect(() => {
     if (!game) return;
@@ -197,6 +223,30 @@ export function FleetBoard3D({
     if (!prev || prev.gameId !== game.gameId || game.history.length <= prev.history.length) return;
     const rec = game.history[game.history.length - 1];
     const byPlayer = rec.by === 'player';
+    const before = game.history[game.history.length - 2];
+    const tone = toneOf(rec);
+    // The player's own shot was heard when it was fired, the rest of the turn leaves now.
+    if (!byPlayer || before?.by === 'player') playTableSound('shot');
+    playTableSound(tone, PEG_LANDS_S);
+    if (game.shotsPerTurn > 1) {
+      const cells = lastTurnBy(game, rec.by);
+      setTurnShots({
+        id: `${game.gameId}:${game.history.length - cells.length}`,
+        label: byPlayer ? t('Your shots') : t("{name}'s shots", { name: companionName }),
+        shots: game.history.slice(-cells.length).map((h) => ({
+          coord: coordName(h),
+          text: !h.sunkShip
+            ? t(h.hit ? 'Hit' : 'Miss')
+            : byPlayer
+              ? t('You sank their {ship}', { ship: t(h.sunkShip) })
+              : t('{name} sank your {ship}', { name: companionName, ship: t(h.sunkShip) }),
+          tone: toneOf(h),
+        })),
+        // shotsThisTurn is 0 until the last one is down (gameUpTo).
+        done: game.status !== 'active' || game.shotsThisTurn > 0,
+      });
+      return;
+    }
     const ship = rec.sunkShip ? t(rec.sunkShip) : '';
     const text = byPlayer
       ? rec.sunkShip
@@ -209,18 +259,18 @@ export function FleetBoard3D({
         : rec.hit
           ? t('{name} hit your fleet', { name: companionName })
           : t('{name} missed', { name: companionName });
-    const tone = rec.sunkShip ? 'sunk' : rec.hit ? 'hit' : 'miss';
     setCallout({ id: Date.now(), text, tone });
-    // The player's own shot was heard when it was fired, the rest of the turn leaves now.
-    const before = game.history[game.history.length - 2];
-    if (!byPlayer || before?.by === 'player') playTableSound('shot');
-    playTableSound(tone, PEG_LANDS_S);
   }, [game, companionName, t]);
   useEffect(() => {
     if (!callout) return;
     const timer = window.setTimeout(() => setCallout(null), 1800);
     return () => window.clearTimeout(timer);
   }, [callout]);
+  useEffect(() => {
+    if (!turnShots?.done) return;
+    const timer = window.setTimeout(() => setTurnShots(null), TURN_SHOTS_MS);
+    return () => window.clearTimeout(timer);
+  }, [turnShots]);
 
   // ── Scene lifecycle ───────────────────────────────────────────────────────
   useEffect(() => {
@@ -420,7 +470,7 @@ export function FleetBoard3D({
       e.currentTarget.setPointerCapture?.(e.pointerId);
       return;
     }
-    if (e.button !== 0 || !canFire) return;
+    if (e.button !== 0 || !(canFire || landing)) return;
     const p = scene.pick(e.clientX, e.clientY);
     if (p?.kind === 'cell' && p.board === 'enemy') tap({ row: p.row, col: p.col });
   }
@@ -448,7 +498,9 @@ export function FleetBoard3D({
 
   /** A click or key on a square: the classic game fires, otherwise it is picked or taken back. */
   function tap(pos: GridPos): void {
-    if (!game || !canFire || !canFireAt(game, pos)) return;
+    if (!game || !canFireAt(game, pos)) return;
+    if (landing) setNudges(nudges + 1);
+    if (!canFire) return;
     if (!salvo) {
       fire([pos]);
       return;
@@ -459,6 +511,8 @@ export function FleetBoard3D({
     } else if (!allPicked) {
       setPicks([...picks, pos]);
       playTableSound('place');
+    } else {
+      setNudges(nudges + 1);
     }
   }
 
@@ -475,6 +529,11 @@ export function FleetBoard3D({
   function onKeyDown(e: React.KeyboardEvent<HTMLDivElement>): void {
     if (!game) return;
     const k = e.key;
+    // A held key is one press: it must not pick a square and take it back, or fire, by itself.
+    if (e.repeat && (k === 'Enter' || k === ' ')) {
+      e.preventDefault();
+      return;
+    }
     const arrows: Record<string, GridPos> = {
       ArrowUp: { row: -1, col: 0 },
       ArrowDown: { row: 1, col: 0 },
@@ -559,12 +618,15 @@ export function FleetBoard3D({
           : game.aiThinking
             ? t('{name} is thinking…', { name: companionName })
             : game.turn === 'player'
-              ? t('Your turn')
+              ? landing
+                ? t('Your shots')
+                : t('Your turn')
               : t("{name}'s turn", { name: companionName });
 
   // Until the player's first shot: where to click and what the pegs mean.
   const firstShot = canFire && !aiFailed && !game?.history.some((h) => h.by === 'player');
 
+  const count = t('{k} of {n}', { k: picks.length, n: shotsNow });
   let liveHint = '';
   if (keyboard && cursor) {
     const coord = coordName(cursor);
@@ -577,6 +639,8 @@ export function FleetBoard3D({
     } else {
       liveHint = coord;
     }
+  } else if (salvo && canFire && picks.length > 0) {
+    liveHint = count; // picked with the pointer
   }
 
   const ariaLabel = !game
@@ -617,7 +681,9 @@ export function FleetBoard3D({
           ) : (
             <div
               className={
-                shimmer ? `${hud.turnChip} ${hud.thinking}${watched ? '' : ` ${hud.unwatched}`}` : hud.turnChip
+                shimmer
+                  ? `${hud.turnChip} ${hud.thinking}${watched ? '' : ` ${hud.unwatched}`}`
+                  : `${hud.turnChip} ${landing ? nudgeClass : ''}`
               }
               aria-live="polite"
             >
@@ -649,10 +715,21 @@ export function FleetBoard3D({
           {callout ? (
             <div
               key={callout.id}
-              className={[hud.callout, callout.tone === 'hit' ? hud.calloutHit : callout.tone === 'sunk' ? hud.calloutSunk : ''].join(' ')}
+              className={`${hud.callout} ${toneClass(callout.tone)}`}
               role="status"
             >
               {callout.text}
+            </div>
+          ) : null}
+          {/* Each shot joins the ones before it, so a sink is not pushed out by the next miss. */}
+          {turnShots ? (
+            <div key={turnShots.id} className={`${hud.turnShots} ${turnShots.done ? hud.turnShotsDone : ''}`} aria-hidden="true">
+              {turnShots.done ? <span className={hud.turnShotsLabel}>{turnShots.label}</span> : null}
+              {turnShots.shots.map((s) => (
+                <span key={s.coord} className={`${hud.turnShot} ${toneClass(s.tone)}`}>
+                  <span className={hud.turnShotAt}>{s.coord}</span> {s.text}
+                </span>
+              ))}
             </div>
           ) : null}
         </div>
@@ -686,33 +763,6 @@ export function FleetBoard3D({
         </div>
       ) : null}
 
-      {salvo && canFire && !aiFailed && anchors ? (
-        <div
-          className={hud.boardAction}
-          style={{ left: anchors.fire.x, top: anchors.fire.y }}
-          onPointerDown={(e) => e.stopPropagation()}
-          onPointerUp={(e) => e.stopPropagation()}
-          onKeyDown={(e) => e.stopPropagation()}
-        >
-          <Button
-            kind="accent"
-            size="sm"
-            disabled={!allPicked}
-            onClick={() => {
-              fire(picks);
-              // The button goes away with the turn; the keys stay on the board.
-              containerRef.current?.focus({ preventScroll: true });
-            }}
-          >
-            {t('Fire')}
-          </Button>
-          {/* In a narrow panel the name of the waters needs the room; the picks are on the board. */}
-          {anchors.enemy.x - anchors.fire.x > 180 ? (
-            <span className={hud.turnChip}>{t('{k} of {n}', { k: picks.length, n: shotsNow })}</span>
-          ) : null}
-        </div>
-      ) : null}
-
       {game && anchors ? (
         <>
           <div className={`${hud.sceneLabel} ${hud.sceneLabelArea}`} style={{ left: anchors.player.x, top: anchors.player.y }}>
@@ -726,9 +776,44 @@ export function FleetBoard3D({
                   {t(d.name)}
                 </div>
               ))
-          ) : (
+          ) : !salvo ? (
             <div className={`${hud.sceneLabel} ${hud.sceneLabelArea}`} style={{ left: anchors.enemy.x, top: anchors.enemy.y }}>
               {t("{name}'s waters", { name: companionName })}
+            </div>
+          ) : (
+            // One row for the name and the turn's button, laid out so that they cannot meet.
+            <div
+              className={hud.boardFoot}
+              style={{ left: anchors.enemyEdge.left, width: anchors.enemyEdge.right - anchors.enemyEdge.left }}
+            >
+              <div style={{ flex: `0 1 ${anchors.enemy.y}px` }} />
+              <div className={hud.boardRow}>
+                <div className={`${hud.sceneLabelArea} ${hud.boardRowName}`}>{t("{name}'s waters", { name: companionName })}</div>
+                {canFire && !aiFailed ? (
+                  <div
+                    className={hud.boardAction}
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onPointerUp={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                  >
+                    <Button
+                      kind="accent"
+                      disabled={!allPicked}
+                      aria-label={`${t('Fire')}, ${count}`}
+                      onClick={() => {
+                        fire(picks);
+                        // The button goes away with the turn; the keys stay on the board.
+                        containerRef.current?.focus({ preventScroll: true });
+                      }}
+                    >
+                      {t('Fire')}
+                    </Button>
+                    <span className={`${hud.turnChip} ${nudgeClass}`} aria-hidden="true">
+                      {count}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
             </div>
           )}
         </>
@@ -736,6 +821,10 @@ export function FleetBoard3D({
 
       <div className={hud.srOnly} aria-live="polite">
         {liveHint}
+      </div>
+      {/* The whole turn in one announcement, once its last shot is down. */}
+      <div className={hud.srOnly} role="status">
+        {turnShots?.done ? `${turnShots.label}: ${turnShots.shots.map((s) => `${s.coord} ${s.text}`).join(', ')}` : ''}
       </div>
     </div>
   );

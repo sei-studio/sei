@@ -348,6 +348,12 @@ export interface BoardTurnArgs {
   registerAbort: (ctrl: AbortController, done: boolean) => void;
   pushChatMessage: (characterId: string, message: ChatMessage) => void;
   /**
+   * Waited for before anything of hers is said: the board may still be showing
+   * what the line is about (Fleet Battle lands a turn shot by shot). She thinks
+   * meanwhile; a turn that is over by then says nothing. Absent = said at once.
+   */
+  hold?: () => Promise<void>;
+  /**
    * An answer was asked for a second time, or was still missing after that.
    * For the game's counters; what she wrote is never passed on.
    */
@@ -806,14 +812,18 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
   };
   // `gone` (comments): checked before every part, so a board that moved on
   // stops the line there.
-  const speak = async (text: string, gone: () => boolean = () => false): Promise<void> => {
+  const speak = async (text: string, gone?: () => boolean): Promise<void> => {
+    if (a.hold) {
+      await a.hold();
+      if ((gone ?? stale)()) return;
+    }
     // Whatever way a line came in, a call written as text is never said whole.
     const written = readWrittenAnswer(text);
     for (const raw of splitReply(written ? (written.line ?? '') : text, punctuation)) {
       // "Sui: nice one": the chat log's own format, copied into the line (T775).
       const part = stripSpeakerTag(raw, character.name);
       if (!part || isSilenceFiller(part)) continue;
-      if (partsNow >= maxParts || gone()) continue;
+      if (partsNow >= maxParts || gone?.()) continue;
       partsNow++;
       await persist({
         id: randomUUID(),
@@ -875,6 +885,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
           // Nobody waits for this line: a false one is just not said.
           if (why !== null) break;
         }
+        clearTimeout(timer); // the limit is for writing the line, not for the board (hold)
         if (line) await speak(line, gone);
         break;
       }
@@ -1125,6 +1136,7 @@ export async function runBoardTurn(a: BoardTurnArgs): Promise<BoardTurnResult> {
       }
     }
 
+    if (lost && a.unansweredIds?.length) await a.hold?.();
     if (a.isStale()) {
       const e = new Error(CHAT_ABORTED);
       e.name = 'AbortError';

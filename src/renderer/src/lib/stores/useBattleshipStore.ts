@@ -31,6 +31,7 @@ interface BATTLESHIPApi {
   ): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }>;
   BATTLESHIPResign(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPRematch(characterId: string): Promise<BATTLESHIPGameState>;
+  BATTLESHIPShown(characterId: string, gameId: string, shots: number): Promise<void>;
   BATTLESHIPRetry(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPEnd(characterId: string): Promise<void>;
   onBATTLESHIPState(cb: (state: BATTLESHIPGameState) => void): () => void;
@@ -60,6 +61,8 @@ export interface BATTLESHIPStoreState {
   start: (characterId: string, playerStarts?: boolean) => Promise<void>;
   /** The player's turn: every shot it has, in firing order. Returns main's verdict; state applies either way. */
   move: (characterId: string, cells: Array<{ row: number; col: number }>) => Promise<boolean>;
+  /** The board has shown the first `shots` shots: main holds the play row and her lines for that. */
+  shown: (characterId: string, gameId: string, shots: number) => void;
   /** Confirm the fleet drawn during placement (`null` = random) and start the battle. */
   placeFleet: (characterId: string, ships: BATTLESHIPPlacement[] | null) => Promise<boolean>;
   resign: (characterId: string) => Promise<void>;
@@ -163,6 +166,11 @@ export const useBattleshipStore = create<BATTLESHIPStoreState>((set, get) => {
       } catch {
         return false;
       }
+    },
+
+    shown: (characterId, gameId, shots) => {
+      // Never load-bearing: main stops waiting on its own.
+      void Promise.resolve(BATTLESHIPApi().BATTLESHIPShown?.(characterId, gameId, shots)).catch(() => {});
     },
 
     placeFleet: async (characterId, ships) => {

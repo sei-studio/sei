@@ -356,6 +356,8 @@ const api: RendererApi = {
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.resign, characterId),
   BATTLESHIPRematch: (characterId) =>
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.rematch, characterId),
+  BATTLESHIPShown: (characterId, gameId, shots) =>
+    ipcRenderer.invoke(IpcChannel.BATTLESHIP.shown, { characterId, gameId, shots }),
   BATTLESHIPRetry: (characterId) =>
     ipcRenderer.invoke(IpcChannel.BATTLESHIP.retry, characterId),
   BATTLESHIPEnd: (characterId) =>

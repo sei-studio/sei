@@ -2025,6 +2025,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { rematch } = await import('./battleship/battleshipService');
     return await rematch(id);
   });
+  ipcMain.handle(IpcChannel.BATTLESHIP.shown, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({ characterId: IdSchema, gameId: z.string().max(64), shots: z.number().int().min(0).max(200) })
+      .parse(argsRaw);
+    const { boardShown } = await import('./battleship/battleshipService');
+    boardShown(args.characterId, args.gameId, args.shots);
+  });
   ipcMain.handle(IpcChannel.BATTLESHIP.retry, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
     if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();

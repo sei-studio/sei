@@ -61,6 +61,7 @@ import {
   startBATTLESHIP,
   placeFleet,
   playerMove,
+  boardShown,
   retryAiTurn,
   resign,
   rematch,
@@ -1031,7 +1032,16 @@ describe('Fleet Battle with three shots a turn', () => {
   const fleetOr = (f: Reply): Reply => (p, i) => (isPlaceTurn(p) ? { content: [toolUse('place_fleet', AI_FLEET)] } : f(p, i));
   /** The character's shots so far, by cell. */
   const hers = (): string => state().history.filter((h) => h.by === 'ai').map((h) => battleshipCellName(h.row, h.col)).join(' ');
+  /** A board that has shown every shot as soon as it hears of it; `watching` off = one that never reports. */
+  let watching = true;
+  const seenAll = (): void => boardShown(CHAR, state().gameId, state().history.length);
   beforeEach(() => {
+    watching = true;
+    initBATTLESHIPService({
+      pushState: (g) => { if (watching) boardShown(CHAR, g.gameId, g.history.length); },
+      pushChatMessage: (_id, m) => chatPushed.push(m),
+      isSummoned: () => false,
+    });
     __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {} });
   });
 
@@ -1249,6 +1259,116 @@ describe('Fleet Battle with three shots a turn', () => {
     expect(JSON.stringify(one.system)).toContain('one shot per turn');
     expect(JSON.stringify(one.system)).not.toMatch(/three shots|your shots have landed/);
     expect(events('battleship_game_started').at(-1)).toMatchObject({ shots_per_turn: 1 });
+  });
+
+  // ── the board shows a turn shot by shot: nothing tells how it ends before that ──
+
+  const pause = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  const companion = (): string[] => chatPushed.filter((m) => m.role === 'companion').map((m) => m.text);
+  const playRows = (): ChatMessage[] => chatPushed.filter((m) => m.event?.kind === 'play');
+  /** A game up to the player's last turn, which is fired with nobody reporting what the board shows. */
+  async function winUnseen(slack?: number): Promise<number> {
+    let over = 0;
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: slack });
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('The game is over')) { over++; return { content: [text('Well played.')] }; }
+      const open = state().playerGrid.cells.flatMap((r, i) => r.map((c, k) => ({ c, i, k }))).filter((x) => x.c === 'empty').slice(-3);
+      return fire(open.map((x) => battleshipCellName(x.i, x.k)).join(' '));
+    });
+    await startBattle();
+    const hits = AI_SHIP_CELLS.map(([row, col]) => ({ row, col }));
+    for (let i = 0; i < hits.length; ) {
+      const n = state().shotsThisTurn;
+      const turn = hits.slice(i, i + n);
+      i += n;
+      if (i >= hits.length) watching = false;
+      await playerMove(CHAR, turn);
+      if (i < hits.length) await waitFor(mine);
+    }
+    expect(state().status).toBe('ended');
+    await waitFor(() => over === 1); // she already thinks about her line
+    return state().history.length;
+  }
+
+  it('the play row and her last line wait until the board has shown the last shot, the row first', async () => {
+    const total = await winUnseen(60_000);
+    boardShown(CHAR, state().gameId, total - 1);
+    boardShown(CHAR, 'another-game', total);
+    await pause(60);
+    expect(playRows()).toHaveLength(0);
+    expect(companion()).toEqual([]);
+    boardShown(CHAR, state().gameId, total);
+    await waitFor(() => companion().length === 1);
+    expect(chatPushed.slice(-2).map((m) => m.event?.kind ?? m.text)).toEqual(['play', 'Well played']);
+  });
+
+  it('a board that never reports holds the row and the line only as long as the landing takes', async () => {
+    await winUnseen(50);
+    expect(playRows()).toHaveLength(0);
+    await waitFor(() => companion().length === 1, 6000);
+    expect(playRows()).toHaveLength(1);
+  });
+
+  it('closing the panel writes the row at once and says nothing more', async () => {
+    await winUnseen(60_000);
+    await endBATTLESHIP(CHAR);
+    await waitFor(() => playRows().length === 1);
+    await pause(30);
+    expect(companion()).toEqual([]);
+  });
+
+  it('her comment on her turn and an answer in the chat wait for the board too, and the game goes on meanwhile', async () => {
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 3, sleep: async () => {}, boardSlackMs: 60_000 });
+    let asked = false;
+    reply = fleetOr((p) => {
+      if (isReactionHop(p)) { asked = true; return { content: [text('Got something there.')] }; }
+      if (lastUserText(p).includes('nice weather')) { asked = true; return { content: [text('Very nice.')] }; }
+      return fire('A2 C3 E5', { talk: true });
+    });
+    await startBattle();
+    watching = false;
+    await playerMove(CHAR, at('J1 A1'));
+    await waitFor(mine);
+    await waitFor(() => asked);
+    await pause(40);
+    expect(companion()).toEqual([]);
+    seenAll();
+    await waitFor(() => companion().length === 1);
+    expect(companion()).toEqual(['Got something there']);
+
+    asked = false;
+    reply = fleetOr((p) => {
+      if (lastUserText(p).includes('nice weather')) { asked = true; return { content: [text('Very nice.')] }; }
+      return new Promise<FakeReply>((r) => setTimeout(() => r(fire('B3 D4 F5')), 30));
+    });
+    await playerMove(CHAR, at('I1 I2 I4'));
+    const sent = handlePlayerChat({ characterId: CHAR, text: 'nice weather' });
+    await waitFor(() => asked);
+    await pause(40);
+    expect(companion()).toHaveLength(1);
+    seenAll();
+    await sent;
+    expect(companion().at(-1)).toBe('Very nice');
+  });
+
+  it('one shot a turn: nothing waits for a report', async () => {
+    watching = false;
+    __setBattleshipTestHooks({ provider, shotsPerTurn: 1, sleep: async () => {}, boardSlackMs: 60_000 });
+    let n = 0;
+    reply = fleetOr((p) => {
+      if (isReactionHop(p)) return { content: [text('Ha.')] };
+      if (lastUserText(p).includes('The game is over')) return { content: [text('Good game.')] };
+      return { content: [toolUse('fire', { cell: PLAYER_SHIP_CELLS[n++], talk: true })] };
+    });
+    await startBattle();
+    for (let i = 0; i < 100 && state().status === 'active'; i++) {
+      await playerFire(1 + 2 * Math.floor(i / 10), i % 10);
+      const from = i + 1;
+      await waitFor(() => state().status === 'ended' || (mine() && state().aiShots === from));
+      if (i === 0) await waitFor(() => companion().includes('Ha'));
+    }
+    await waitFor(() => companion().includes('Good game'));
+    expect(playRows()).toHaveLength(1);
   });
 
   it('the facts of a turn: the whole last turn of each side in the note and for the line check', () => {

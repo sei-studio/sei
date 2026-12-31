@@ -2992,6 +2992,8 @@ export interface RendererApi {
   BATTLESHIPResign(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPRematch(characterId: string): Promise<BATTLESHIPGameState>;
   /** Run the character's failed turn (placement or shot) again. */
+  /** The board has shown the first `shots` shots of the game: the play row and her lines wait for the last one. */
+  BATTLESHIPShown(characterId: string, gameId: string, shots: number): Promise<void>;
   BATTLESHIPRetry(characterId: string): Promise<BATTLESHIPGameState>;
   BATTLESHIPEnd(characterId: string): Promise<void>;
   onBATTLESHIPState(cb: (state: BATTLESHIPGameState) => void): Unsubscribe;
@@ -4627,6 +4629,7 @@ export const IpcChannel = {
     getState: 'battleship:get-state',
     placeFleet: 'battleship:place-fleet',
     move: 'battleship:move',
+    shown: 'battleship:shown',
     resign: 'battleship:resign',
     rematch: 'battleship:rematch',
     retry: 'battleship:retry',

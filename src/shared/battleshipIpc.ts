@@ -135,6 +135,11 @@ export function battleshipFirstTurnShots(shotsPerTurn: number): number {
   return Math.max(1, shotsPerTurn - 1);
 }
 
+/** On the board, from one shot of a turn landing to the next: quick, and each still its own small moment. */
+export const BATTLESHIP_SHOT_GAP_MS = 480;
+/** From the last shot of one side to the first of the other: what the turn came to can be read first. */
+export const BATTLESHIP_TURN_GAP_MS = 1300;
+
 /** One ship of the player's fleet, as placed on their own grid. */
 export interface BATTLESHIPPlacement {
   name: BATTLESHIPShipName;
@@ -229,6 +234,7 @@ function randomFleetOnce(): BATTLESHIPPlacement[] {
  *   BATTLESHIPResign(characterId): Promise<BATTLESHIPGameState>
  *   BATTLESHIPRematch(characterId): Promise<BATTLESHIPGameState>
  *     New game against the same character; the other side fires first.
+ *   BATTLESHIPShown(characterId, gameId, shots): Promise<void>, the board has shown that many shots
  *   BATTLESHIPRetry(characterId): Promise<BATTLESHIPGameState>
  *     Run the character's failed turn (placement or shot) again.
  *   BATTLESHIPEnd(characterId): Promise<void>
