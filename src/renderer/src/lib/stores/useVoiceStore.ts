@@ -885,7 +885,11 @@ const goingOn = new Set<string>();
 /** What each companion was working on when the player pressed the interrupt
  * button: nothing of it is spoken any more. */
 const hushed = new Map<string, { turn: number | null; greeting: Promise<void> | undefined }>();
-function isHushed(characterId: string): boolean {
+/** When it was pressed last. What a game session was working on is told by the
+ * time of the event (SpokenLineContext.causedAt): its lines carry no turn. */
+let hushedAt = 0;
+function isHushed(characterId: string, ctx: SpokenLineContext): boolean {
+  if (ctx.causedAt !== undefined && ctx.causedAt <= hushedAt) return true;
   const was = hushed.get(characterId);
   if (!was) return false;
   return (was.turn !== null && was.turn === chatTurnSince(characterId)) || (was.greeting !== undefined && was.greeting === greetings.get(characterId));
@@ -1538,7 +1542,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     text: string,
     ctx: SpokenLineContext,
   ): { characterId: string; text: string; more?: boolean; prev?: string } {
-    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, cutIn: _cutIn, lead: _lead, ...ttsCtx } = ctx;
+    const { turn: _turn, confirmId: _confirmId, ambientCapturedAt: _captured, replyTiming: _timing, cutIn: _cutIn, lead: _lead, causedAt: _causedAt, ...ttsCtx } = ctx;
     return { characterId, text, ...ttsCtx };
   }
 
@@ -1754,7 +1758,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
     // `ambientCapturedAt` (261010) is the staleness gate's input, never sent.
     // `replyTiming` (261123) is reply_latency bookkeeping, never sent either.
     // `cutIn` (261214) is queue bookkeeping too (AudioQueue opts.cutIn).
-    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, cutIn, lead: _lead, ...ttsCtx } = ctx;
+    const { turn, confirmId, ambientCapturedAt, replyTiming: _replyTiming, cutIn, lead: _lead, causedAt: _causedAt, ...ttsCtx } = ctx;
     // 261128 (T571): a prefetch started for this line is used only when it
     // took the same route; otherwise it is dropped and the line fetched now.
     const route = ttsRouteFor(text);
@@ -2408,6 +2412,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       cutShort.clear();
       for (const turn of playerTurns.values()) turn.closed = true;
       for (const id of get().participants) hushed.set(id, { turn: chatTurnSince(id), greeting: greetings.get(id) });
+      hushedAt = Date.now();
       replyClock.stopped();
     }
     // The player spoke over the companions: cut playback AND cancel any
@@ -2781,15 +2786,16 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       // generation was dispatched (see speakerOriginSeq). No record = no turn of
       // hers is under way, so the line is current by definition.
       const originSeq = speakerOriginSeq.get(characterId)?.seq ?? directorSeq;
-      if (isHushed(characterId)) return;
+      // A greeting or an answer about the screen has no send() that ends: it is
+      // over with its last line. A look of her own, or a line before a lookup, is not it.
+      // One that is not spoken any more ends it all the same (T888).
+      if (!ctx.more && lineOpensChain(ctx) && !chatTurnRunning(characterId)) speakerOriginSeq.delete(characterId);
+      if (isHushed(characterId, ctx)) return;
       if (own?.held) {
         own.held.push({ characterId, text, seq: originSeq, ctx });
         return;
       }
       clearSpokenNotice();
-      // A greeting or an answer about the screen has no send() that ends: it is
-      // over with its last line. A look of her own, or a line before a lookup, is not it.
-      if (!ctx.more && lineOpensChain(ctx) && !chatTurnRunning(characterId)) speakerOriginSeq.delete(characterId);
       // 261127 (T563): the dialed companion's first line is the greeting.
       connectClock.greetLine(characterId, ctx.replyTiming?.llmStartAt);
       // Lines can arrive before the (first) line opens, or while a call scene
@@ -3036,6 +3042,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
       cutShort.clear();
       goingOn.clear();
       hushed.clear();
+      hushedAt = 0;
       wordsOut = 0;
       nextReaction.clear();
       clearTurnCapture();

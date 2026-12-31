@@ -639,14 +639,14 @@ function pushChatMessage(characterId: string, message: ChatMessage, speech?: Spo
 }
 
 /** Persist a pushed chat message to the transcript, then surface it live. */
-async function appendChatMessage(characterId: string, message: ChatMessage): Promise<void> {
+async function appendChatMessage(characterId: string, message: ChatMessage, speech?: SpokenLineContext): Promise<void> {
   try {
     const { appendMessage } = await import('./chat/chatStore');
     await appendMessage(characterId, message);
   } catch (err) {
     console.warn(`[sei] failed to persist pushed chat message: ${(err as Error).message}`);
   }
-  pushChatMessage(characterId, message);
+  pushChatMessage(characterId, message, speech);
 }
 
 // Play-session tracking: when a bot goes online we stamp the moment (and the
@@ -1558,7 +1558,7 @@ async function bootstrap(): Promise<void> {
     sendVisionCapability: broadcastVisionCapability,
     // Task 4 — a live in-game bot replied to a message routed in from the chat.
     // Persist it to the transcript and surface it live (same as a normal reply).
-    onBotChat: (characterId, text) => {
+    onBotChat: (characterId, text, causedAt) => {
       const trimmed = (text ?? '').trim();
       if (!trimmed) return;
       void appendChatMessage(characterId, {
@@ -1572,7 +1572,7 @@ async function bootstrap(): Promise<void> {
         // the bot began mid-call but finished a beat after hang-up from leaking
         // into the DM (the "she answered in DM after the call ended" report).
         ...(wasCallRecentlyActive(characterId) ? { voice: true } : {}),
-      });
+      }, causedAt === undefined ? undefined : { causedAt });
     },
     // Party redesign §2/§5 — the live bot's current world action (verb line).
     onBotAction: broadcastAction,

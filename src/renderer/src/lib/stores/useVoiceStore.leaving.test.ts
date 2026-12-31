@@ -1040,3 +1040,179 @@ describe('the player cuts in on the one who was named (T871)', () => {
     c.call().endCall('user_hangup');
   }, 30_000);
 });
+
+describe('the interrupt button and a companion who is in a game (T888)', () => {
+  /** What each game session is told. Like the real one it hears the others, but not the button. */
+  let told: string[];
+  let observed: string[];
+  /** Her first line, before each test begins. */
+  let hello = true;
+
+  /** x is in a game, y (and z) in the app. */
+  async function inGame(...ids: string[]) {
+    talkative = false;
+    const c = await callWith(...ids);
+    const { useDataStore } = await import('./useDataStore');
+    useDataStore.setState({ summons: { x: { kind: 'online' } } } as never);
+    told = [];
+    observed = [];
+    const sei = (globalThis as unknown as { window: { sei: Record<string, (a: { characterId: string; text: string; from?: string }) => Promise<unknown>> } }).window.sei;
+    const inApp = sei.chatSend;
+    sei.chatSend = async (a) => {
+      if (a.characterId !== 'x') return inApp(a);
+      told.push(a.text);
+      return { replies: [], routed: true };
+    };
+    sei.voiceObserve = async (a) => {
+      observed.push(`${a.characterId} < ${a.from}: ${a.text}`);
+      return undefined;
+    };
+    if (hello) {
+      push('x', 'hi, i am in the game', { causedAt: Date.now() - 1000 });
+      await c.run(20_000);
+      for (const l of [h.heard, turns, observed]) l.length = 0;
+    }
+    return {
+      ...c,
+      /** Her session sends a line about something from `since`. */
+      sends: (text: string, since: number): void => push('x', text, { causedAt: since }),
+      press: async (): Promise<void> => {
+        c.call().interrupt();
+        await c.run(10);
+      },
+      heard: (): Array<[string, string]> => h.heard.map((l) => [l.id, l.text]),
+      over: (): void => c.call().endCall('user_hangup'),
+    };
+  }
+
+  it('thought up: her line comes after the press, is not played, and nobody reacts to it', async () => {
+    for (const ids of [['x'], ['x', 'y']]) {
+      const c = await inGame(...ids);
+      const asked = Date.now();
+      c.asks('Xena, how is it going');
+      await c.run(300);
+      const before = turns.length;
+      await c.press();
+      await c.run(2200);
+      c.sends('pretty good over here', asked);
+      await c.run(15_000);
+      expect(c.heard()).toEqual([]);
+      expect(turns.length).toBe(before);
+      expect(observed.filter((l) => l.includes('pretty good'))).toEqual([]);
+      c.over();
+      vi.resetModules();
+    }
+  }, 60_000);
+
+  it('sent, and in the last moment before the press', async () => {
+    const c = await inGame('x', 'y');
+    c.sends('pretty good over here', Date.now() - 2000);
+    await c.press();
+    await c.run(15_000);
+    expect(h.heard.filter((l) => l.full)).toEqual([]);
+    expect(c.turnsOf('y')).toEqual([]);
+    c.over();
+  }, 30_000);
+
+  it('on its way as speech, playing, or waiting behind another line', async () => {
+    for (const at of [200, 1000]) {
+      const c = await inGame('x', 'y');
+      const since = Date.now() - 2000;
+      c.sends('pretty good over here, i found some iron', since);
+      c.sends('and the house is nearly done as well', since);
+      await c.run(at);
+      await c.press();
+      await c.run(15_000);
+      expect([at, h.heard.filter((l) => l.full)]).toEqual([at, []]);
+      expect([at, c.turnsOf('y')]).toEqual([at, []]);
+      c.over();
+      vi.resetModules();
+    }
+  }, 60_000);
+
+  it('what comes of something new is played, and the room has its turn on it', async () => {
+    const c = await inGame('x', 'y');
+    await c.press();
+    await c.run(1000);
+    const sei = (globalThis as unknown as { window: { sei: Record<string, (a: object) => Promise<unknown>> } }).window.sei;
+    const asked: object[] = [];
+    for (const k of ['voiceTtsStream', 'voiceTts']) {
+      const real = sei[k];
+      sei[k] = (a) => (asked.push(a), real(a));
+    }
+    c.sends('creeper behind you', Date.now() - 500);
+    await c.run(6000);
+    expect(asked[0]).toMatchObject({ characterId: 'x', text: 'creeper behind you' });
+    expect(asked[0]).not.toHaveProperty('causedAt');
+    expect(c.heard()[0]).toEqual(['x', 'creeper behind you']);
+    expect(c.turnsOf('y')).toEqual(['y < creeper behind you']);
+    c.over();
+  }, 30_000);
+
+  it('her first hello was cut off by the press: the room has its turn on the next line', async () => {
+    hello = false;
+    const c = await inGame('x', 'y');
+    hello = true;
+    const since = Date.now();
+    await c.run(500);
+    await c.press();
+    c.sends('hi, i am in the game', since);
+    await c.run(3000);
+    expect(c.heard()).toEqual([]);
+    c.sends('creeper behind you', Date.now());
+    await c.run(6000);
+    expect(c.heard()[0]).toEqual(['x', 'creeper behind you']);
+    expect(c.turnsOf('y')).toEqual(['y < creeper behind you']);
+    c.over();
+  }, 30_000);
+
+  it('both answer the next line of the player', async () => {
+    const c = await inGame('x', 'y');
+    const first = Date.now();
+    c.asks('how is it going');
+    await c.run(300);
+    await c.press();
+    await c.run(500);
+    const second = Date.now();
+    c.asks('what do you see');
+    await c.run(700);
+    c.sends('pretty good over here', first);
+    c.sends('trees, mostly', second);
+    await c.run(15_000);
+    expect(told).toEqual(['how is it going', 'what do you see']);
+    const heard = h.heard.filter((l) => l.full).map((l) => l.text);
+    expect(heard).toContain('trees, mostly');
+    expect(heard).not.toContain('pretty good over here');
+    expect(h.heard.some((l) => l.id === 'y' && l.full)).toBe(true);
+    c.over();
+  }, 30_000);
+
+  it('pressed twice, and pressed while nobody speaks', async () => {
+    const c = await inGame('x', 'y');
+    await c.press();
+    await c.run(2000);
+    const between = Date.now();
+    await c.run(500);
+    await c.press();
+    c.sends('pretty good over here', between);
+    await c.run(5000);
+    expect(c.heard()).toEqual([]);
+    c.sends('i am home', Date.now() - 100);
+    await c.run(4000);
+    expect(c.heard()[0]).toEqual(['x', 'i am home']);
+    c.over();
+  }, 30_000);
+
+  it('a cut by voice leaves her line as it was: the button is the wish for quiet', async () => {
+    const c = await inGame('x', 'y');
+    const asked = Date.now();
+    c.asks('how is it going');
+    await c.run(300);
+    c.cutsIn();
+    await c.run(500);
+    c.sends('pretty good over here', asked);
+    await c.run(6000);
+    expect(c.heard()).toContainEqual(['x', 'pretty good over here']);
+    c.over();
+  }, 30_000);
+});
