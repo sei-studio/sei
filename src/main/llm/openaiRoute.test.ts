@@ -13,9 +13,8 @@ import { costUsd, normalizeUsage, priceFor } from '../../shared/llmUsage';
 import type { LlmCallParams } from './types';
 
 const OPENAI = 'https://api.openai.com/v1';
-type Fake = Awaited<ReturnType<typeof startFakeOpenAI>> & { respond: unknown; models: Record<string, unknown> };
-let fake: Fake;
-beforeAll(async () => { fake = (await startFakeOpenAI()) as Fake; });
+let fake: Awaited<ReturnType<typeof startFakeOpenAI>>;
+beforeAll(async () => { fake = await startFakeOpenAI(); });
 afterAll(() => fake.close());
 beforeEach(() => {
   fake.reset();

@@ -120,6 +120,7 @@ export function responseEvents(parts, usage = { input_tokens: 100, output_tokens
  * `fetchImpl` sends any URL here, so the code under test keeps its real one.
  */
 export async function startFakeOpenAI() {
+  /** @type {any} */
   const fake = { requests: [], respond: null, key: 'sk-good', models: { ...FAKE_MODELS } }
   const server = http.createServer((req, res) => {
     let raw = ''
