@@ -880,6 +880,16 @@ and `device_picked` (the line reaches people whose mic is fine, for example
 one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
 over 0 with a high `mic_muted_pct`.
 
+**Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
+(lines the audio queue gave up on by itself; a line cut off, superseded or
+whose synthesis failed is not one), `voice_lost_why` (the first one's reason:
+`empty|decode|refused`) and `voice_lines_late_ready`: lines handed over whole
+before the player had read their first bytes. Those play; before 261231 each
+of them was dropped with no caption and no error, so this says how often that
+hit players. Per companion, only on the renderer's hang-up, 0 when none
+(`shared/callLines.ts`). Health: `voice_lines_lost` stays near 0. Chat read
+aloud reports the same case as `chat_broadcast_spoken` with `ok` false.
+
 **Call connect timing on `voice_call_ended` (261127, O5 speed, T563).**
 reply_latency starts at the first utterance, so nothing timed the dial. The
 dialed companion's `voice_call_ended` now carries, as integer ms from the

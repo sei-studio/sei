@@ -20,6 +20,7 @@ type Slot = {
   failed: boolean;
   heard: boolean;
   onDone?: (completed: boolean) => void;
+  onTrouble?: (what: string) => void;
 };
 
 const h = vi.hoisted(() => ({
@@ -65,8 +66,8 @@ vi.mock('../voice/audioQueue', () => ({
     h.stopped = false;
     return {
       enqueue: () => {},
-      enqueueStream: (cid: string, text?: string, _rate?: number, opts?: { onDone?: (c: boolean) => void }) => {
-        const slot: Slot = { cid, text, chunks: 0, ended: false, failed: false, heard: false, onDone: opts?.onDone };
+      enqueueStream: (cid: string, text?: string, _rate?: number, opts?: { onDone?: (c: boolean) => void; onTrouble?: (what: string) => void }) => {
+        const slot: Slot = { cid, text, chunks: 0, ended: false, failed: false, heard: false, onDone: opts?.onDone, onTrouble: opts?.onTrouble };
         if (h.stopped) {
           opts?.onDone?.(false);
           return { push: () => {}, end: () => {}, fail: () => {} };
@@ -305,6 +306,26 @@ describe('opener TTS during the pickup beat (261128, T571)', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(h.heard.map((x) => x.text)).toEqual(['well, that was quick of her to leave.']);
     useVoiceStore.getState().endCall('user_hangup');
+  });
+
+  it('a line the queue could not play is on the hang-up report of who said it (261231, T879)', async () => {
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCompanionText } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('sui');
+    useVoiceStore.getState().addParticipant('lyra');
+    await vi.advanceTimersByTimeAsync(5000);
+    await vi.advanceTimersByTimeAsync(3000);
+    await dial;
+    notifyCompanionText('sui', LONG, {});
+    h.slots.at(-1)!.onTrouble!('late_ready');
+    notifyCompanionText('lyra', SHORT, {});
+    h.slots.at(-1)!.onTrouble!('decode');
+    useVoiceStore.getState().removeParticipant('lyra');
+    useVoiceStore.getState().endCall('user_hangup');
+    const lines = (id: string): unknown =>
+      callState.mock.calls.map((c) => c[0] as Record<string, unknown>).find((a) => a.characterId === id && a.active === false)?.lines;
+    expect(lines('lyra')).toEqual({ lost: 1, lost_why: 'decode', late_ready: 0 });
+    expect(lines('sui')).toEqual({ lost: 0, late_ready: 1 });
   });
 
   it('the early TTS fails: the opener is shown as text after the beat, never retried twice', async () => {
