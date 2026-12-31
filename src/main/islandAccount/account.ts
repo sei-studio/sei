@@ -680,9 +680,13 @@ export class IslandAccount {
   /** What went into an account is no longer in the local profile. False: a file is still held, and nothing there is anybody's now. */
   private async cleared(): Promise<boolean> {
     const dir = this.w.dir(LOCAL);
-    if (!(await readOwner(dir))?.done) return true;
-    const growth = await this.w.town(LOCAL).remove('growth');
-    return (await removeFiles(dir)) && growth && (await removeOwner(dir));
+    const owner = await readOwner(dir);
+    if (!owner?.done) return true;
+    // Only once: what grows there after that is nobody's yet.
+    const town = owner.town || (await this.w.town(LOCAL).remove('growth'));
+    if ((await removeFiles(dir)) && town) return removeOwner(dir);
+    if (town && !owner.town) await writeOwner(dir, { ...owner, town }).catch(() => {});
+    return false;
   }
   /**
    * What was done before signing in goes into the account, when the player took their companions over (profile/localImport.ts). Can be done

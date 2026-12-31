@@ -2,7 +2,7 @@
  * The island and the account with real files and a server that keeps rows like the tables do (rev, older app, one letter for one player).
  * Two computers are two folders. The rules of the database itself are tested where they are (sei-proxy, supabase/tests).
  */
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -508,6 +508,23 @@ describe('two accounts on one computer', () => {
     one.to(B);
     expect(await one.account.bringLocal(B)).toBe(true);
     expect((await one.account.look())!.finished).toEqual(['after-a']);
+  });
+  it('and what grows signed out afterwards is not deleted with the rest of it', async () => {
+    const one = computer('1', LOCAL);
+    one.growths.set(LOCAL, { ...emptyGrowth('old', T0, 0), welcomed: true });
+    await finish(one, 'q1');
+    one.to(A);
+    // Only the book cannot be deleted: a folder with something in it stands in its place.
+    const file = path.join(root, '1', LOCAL, 'island', 'account.broken.json');
+    await mkdir(path.join(file, 'x'), { recursive: true });
+    expect(await one.account.bringLocal(A)).toBe(true);
+    expect(one.growths.has(LOCAL)).toBe(false);
+    one.to(LOCAL);
+    one.growths.set(LOCAL, emptyGrowth('new', T0, 0));
+    expect(await one.account.look()).toBeNull();
+    await rm(file, { recursive: true });
+    expect((await one.account.look())!.finished).toEqual([]);
+    expect(one.growths.get(LOCAL)?.seed).toBe('new');
   });
   it('and half a way into one account goes on into the same', async () => {
     const one = computer('1', LOCAL);

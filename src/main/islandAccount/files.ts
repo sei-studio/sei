@@ -119,12 +119,14 @@ export const removeFiles = (dir: string): Promise<boolean> =>
 export interface Owner {
   to: string;
   done: boolean;
+  /** The growth is deleted already. */
+  town?: boolean;
 }
 const OWNER = 'owner.json';
 export async function readOwner(dir: string): Promise<Owner | null> {
   try {
     const o = JSON.parse(await readFile(path.join(dir, OWNER), 'utf8')) as Partial<Owner> | null;
-    return { to: typeof o?.to === 'string' ? o.to : '', done: o?.done === true };
+    return { to: typeof o?.to === 'string' ? o.to : '', done: o?.done === true, ...(o?.town === true ? { town: true } : {}) };
   } catch (err) {
     // Not readable: somebody's, only not known whose.
     return (err as NodeJS.ErrnoException).code === 'ENOENT' ? null : { to: '', done: false };
