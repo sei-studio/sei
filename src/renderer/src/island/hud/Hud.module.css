@@ -773,7 +773,8 @@ i.sideFace {
 }
 
 /* ── The tour ── */
-.dark {
+/* Twice, because of `.town svg`. */
+.dark.dark {
   position: absolute;
   inset: 0;
   width: 100%;

@@ -72,7 +72,7 @@ function You({ playerName }: { playerName: string }): React.ReactElement {
         <b>{playerName}</b>
         {title ? <small>{t(title)}</small> : null}
       </span>
-      <span className={styles.tip} aria-hidden="true">
+      <span className={styles.tip} aria-hidden="true" data-hud>
         {t('Your card')}
       </span>
     </button>

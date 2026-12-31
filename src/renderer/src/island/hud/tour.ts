@@ -45,6 +45,7 @@ const over = (a: Rect, b: Rect): number => Math.max(0, Math.min(a.right, b.right
 
 /** Air between the box and what it is about. */
 const AIR = 28;
+const GRID = 32;
 
 /**
  * The box goes next to the first thing in the light, on the side where it hides the least: never what is in the light, if there is any
@@ -69,12 +70,16 @@ export function tourSpot(town: Size, box: Size, lit: readonly Rect[], taken: rea
         ['high', spot((town.w - box.w) / 2, EDGE)],
       ]
     : [['low', spot((town.w - box.w) / 2, low)]];
+  // Nothing of these is free: anywhere, the nearer the better.
+  const far = sides.length;
+  if (home) for (let y = EDGE; y <= low; y += GRID) for (let x = EDGE; x <= right; x += GRID) sides.push([`${x} ${y}`, { x, y }]);
   let best = sides[0];
   let least = Infinity;
   sides.forEach(([side, p], i) => {
     const r = { left: p.x, top: p.y, right: p.x + box.w, bottom: p.y + box.h };
     const hidden = lit.reduce((n, b) => n + 4 * over(r, b), 0) + taken.reduce((n, b) => n + 2 * over(r, b), 0);
-    const cost = hidden / (box.w * box.h) + i * 0.01 - (side === before ? 0.06 : 0);
+    const away = i < far ? i * 0.01 : far * 0.01 + (Math.abs(p.x - sides[0][1].x) + Math.abs(p.y - sides[0][1].y)) / 10_000;
+    const cost = hidden / (box.w * box.h) + away - (side === before ? 0.06 : 0);
     if (cost < least) [best, least] = [[side, p], cost];
   });
   return { ...best[1], side: best[0] };

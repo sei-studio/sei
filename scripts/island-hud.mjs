@@ -4,7 +4,7 @@
  *
  *   VITE_SEI_ISLAND=1 npm run build
  *   xvfb-run -a -s '-screen 0 2000x1200x24' node scripts/island-hud.mjs --out <folder> [--faces <folder>]
- *     [--only corners,card,letters,call,hearts,tour,fresh,workshop,backseat,words] [--langs ru,ja]
+ *     [--only corners,card,letters,call,hearts,tour,fresh,workshop,backseat,words] [--langs ru,ja] [--sizes 1000x600,1440x900]
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -116,7 +116,7 @@ async function corners() {
     const { page } = a;
     await account(a, view({ unread: 2 }), LETTERS);
     for (const v of VIEWS) {
-      for (const [w, h] of [[1000, 600], [1440, 900], [1920, 1080]]) {
+      for (const [w, h] of arg('sizes', '1000x600,1440x900,1920x1080').split(',').map((x) => x.split('x').map(Number))) {
         await a.window('setContentSize', w, h);
         await townReady(page);
         const n = `${hour === 12 ? 'day' : 'night'}-${v}-${w}`;
@@ -364,7 +364,7 @@ async function words() {
 
 const parts = { corners, card, letters, call, hearts, tour, fresh, workshop, backseat, words };
 try {
-  for (const [name, part] of Object.entries(parts)) if (!ONLY.length || ONLY.includes(name)) await part();
+  for (const name of ONLY.length ? ONLY : Object.keys(parts)) await parts[name]();
 } catch (err) {
   failed += 1;
   console.error(err);
