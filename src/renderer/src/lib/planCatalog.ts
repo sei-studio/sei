@@ -132,14 +132,17 @@ export const RECOMMENDED_TIER: PlanTier = 'quest';
 export const PLAN_HOURS: Record<
   Exclude<PlanTier, 'free'>,
   {
-    /** Playing Minecraft with a companion, no call. */
-    minecraft: number;
+    /**
+     * Playing a game with a companion, no call. Measured on Minecraft, which
+     * uses the most; Stardew Valley and Don't Starve Together last longer.
+     */
+    games: number;
     /** Calls alone, no game. */
     calls: number;
   }
 > = {
-  quest: { minecraft: 7, calls: 20 },
-  party: { minecraft: 20, calls: 60 },
+  quest: { games: 7, calls: 20 },
+  party: { games: 20, calls: 60 },
 };
 
 /** Rank order, free < quest < party. Used to label Upgrade vs Downgrade. */
@@ -235,8 +238,8 @@ export function planBlurb(card: PlanCard): string {
 /** The two short lines under the blurb, in the UI language. Every tier has two. */
 export function planDetails(tier: PlanTier): [string, string] {
   if (tier === 'free') return [t('A little play every day'), t('More on your first day')];
-  const { minecraft, calls } = PLAN_HOURS[tier];
-  return [t('{n}h of Minecraft', { n: minecraft }), t('or {n}h of calls', { n: calls })];
+  const { games, calls } = PLAN_HOURS[tier];
+  return [t('{n}h of gaming', { n: games }), t('or {n}h of calls', { n: calls })];
 }
 
 /** The one note under the plan cards: what the hours on them mean. */
