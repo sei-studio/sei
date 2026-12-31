@@ -320,7 +320,7 @@ export interface ReplyLatencySample {
   typingSent?: (typeof BOT_TYPING_SENT)[number];
   typingReason?: (typeof BOT_TYPING_REASONS)[number];
 }
-export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end'] as const;
+export const VOICE_ABORT_CAUSES = ['next_utterance', 'call_reset', 'call_end', 'interrupt_button'] as const;
 /**
  * 261225 (T796), voice (lib/voice/replyClock.ts): whose main stamps the
  * turn's first queued line carried ('none' = no stamps), what Backseat's loop

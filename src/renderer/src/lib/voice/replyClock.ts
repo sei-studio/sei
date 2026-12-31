@@ -136,10 +136,11 @@ export type VoiceReplyPath = 'app' | 'in_game' | 'backseat';
  * 261213: why a turn ended 'aborted' (a quarter of Backseat turns did, with
  * no way to tell which). next_utterance = the player said something else
  * before hearing a reply (a split sentence, a filler, impatience with a slow
- * answer); call_reset / call_end = the call restarted or ended. Stage is how
+ * answer); call_reset / call_end = the call restarted or ended;
+ * interrupt_button (261231) = they pressed it, and the answer is dropped. Stage is how
  * far the reply had got: no line yet, or a line queued but not yet audible.
  */
-export type VoiceAbortCause = 'next_utterance' | 'call_reset' | 'call_end';
+export type VoiceAbortCause = 'next_utterance' | 'call_reset' | 'call_end' | 'interrupt_button';
 export type VoiceAbortStage = 'before_line' | 'line_queued';
 
 /** Phase offsets, integer ms from the dispatch (see the header). */
@@ -275,6 +276,8 @@ export interface VoiceReplyClock {
   settled(seq: number): void;
   /** The director gave up on a failed turn for `seq`. */
   failed(seq: number): void;
+  /** 261231 (T871): the player pressed the interrupt button. */
+  stopped(): void;
   /** The call ended. */
   end(): void;
 }
@@ -496,6 +499,9 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
     },
     failed(seq) {
       if (pending && pending.seq === seq) pending.failed = true;
+    },
+    stopped() {
+      resolve('aborted', 'interrupt_button');
     },
     end() {
       resolve('aborted', 'call_end');

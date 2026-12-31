@@ -171,6 +171,7 @@ describe('sanitizeRendererReplyLatency', () => {
     const ab = sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted' })!;
     expect(ab).toMatchObject({ abortCause: 'next_utterance', abortStage: 'line_queued' });
     expect(replyLatencyProps(ab)).toMatchObject({ abort_cause: 'next_utterance', abort_stage: 'line_queued' });
+    expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted', abort_cause: 'interrupt_button' })).toMatchObject({ abortCause: 'interrupt_button' });
     expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'replied' })).not.toHaveProperty('abortCause');
     expect(sanitizeRendererReplyLatency({ ...raw, outcome: 'aborted', abort_cause: 'boredom' })).not.toHaveProperty('abortCause');
   });
