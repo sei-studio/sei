@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { TOUR_DONE } from '../../lib/stores/useIslandStore';
-import { boxLight, light, stepAfter, STEPS, tourSpot, tourStep } from './tour';
+import { boxLight, light, stepAfter, STEPS, tourSpot, tourStep } from './tourSteps';
 
 // The store behind it wants the bridge of a window.
 vi.mock('../../lib/ipcClient', () => ({ sei: {} }));
