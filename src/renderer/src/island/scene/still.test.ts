@@ -30,6 +30,8 @@ import { openScene } from './scene';
 type Fake = HTMLCanvasElement & { clientWidth: number; clientHeight: number; fire: (type: string) => void };
 let sizeChanged: () => void = () => {};
 let hidden = false;
+/** The graphics card is done with what it was asked for. */
+const card = { done: true };
 let showChanged: () => void = () => {};
 let clock = 0;
 let frames: ((now: number) => void)[] = [];
@@ -41,7 +43,7 @@ function canvas(w = 800, h = 600): Fake {
   const on = new Map<string, ((e: unknown) => void)[]>();
   return {
     width: 0, height: 0, clientWidth: w, clientHeight: h, style: {},
-    getContext: () => ({ isContextLost: () => false, getExtension: () => null }),
+    getContext: () => ({ isContextLost: () => false, getExtension: () => null, fenceSync: () => ({}), flush() {}, deleteSync() {}, SIGNALED: 1, getSyncParameter: () => (card.done ? 1 : 0) }),
     addEventListener: (type: string, f: (e: unknown) => void) => { on.set(type, [...(on.get(type) ?? []), f]); },
     removeEventListener: () => {},
     fire: (type: string) => on.get(type)?.forEach((f) => f({ preventDefault() {} })),
@@ -123,6 +125,27 @@ describe('a resting town', () => {
     c.clientWidth = 1000;
     sizeChanged();
     expect(screen.ghost).toBe(1);
+  });
+  it('says when its first picture is done: in the right light, and not before the graphics card says so', async () => {
+    const { scene } = await openScene(canvas());
+    const seen = vi.fn();
+    card.done = false;
+    scene.setTime('night');
+    void scene.firstPicture().then(seen);
+    run(1); // the night sky is still on its way
+    expect(screen).toMatchObject({ night: 0, empty: false });
+    card.done = true;
+    await vi.advanceTimersByTimeAsync(100);
+    expect(seen).not.toHaveBeenCalled();
+    card.done = false;
+    await settle();
+    run();
+    expect(screen.night).toBe(1);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(seen).not.toHaveBeenCalled();
+    card.done = true;
+    await vi.advanceTimersByTimeAsync(40);
+    expect(seen).toHaveBeenCalledTimes(1);
   });
   it('draws nothing while nothing changes', async () => {
     await resting();

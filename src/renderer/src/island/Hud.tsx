@@ -6,13 +6,13 @@
 import React from 'react';
 import { UpdateRailButton } from '../components/UpdateRailButton';
 import { useT } from '../lib/i18n';
-import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { PartyMember } from './people';
 import { PlayerFace } from './PlayerFace';
 import { openLook, startAction } from './townActions';
+import { UsageButton } from './UsageButton';
 import styles from './Island.module.css';
 
 export interface HudProps {
@@ -52,11 +52,7 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
   const box = useIslandStore((s) => s.box);
   const showRail = useIslandStore((s) => s.showRail);
   const navigate = useUiStore((s) => s.navigate);
-  const usagePct = useCreditsStore((s) => s.usage_pct);
-  const usageKnown = useCreditsStore((s) => s.initialized && !s.snapshotFailed && s.ai_backend_kind === 'cloud-proxy');
   const quick = box?.kind === 'quick-chat';
-  // The same words the side rail's star shows.
-  const usage = usageKnown ? t('Usage: {pct}%', { pct: Math.max(0, Math.min(100, Math.round(usagePct))) }) : t('Playtime');
 
   return (
     <>
@@ -86,7 +82,7 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
           {/* The rail has its own star. */}
           {showRail ? null : (
             <div className={styles.left}>
-              <Ico icon="star" label={usage} onClick={() => navigate({ kind: 'credits', from: 'nav' })} />
+              <UsageButton onClick={() => navigate({ kind: 'credits', from: 'nav' })} />
             </div>
           )}
           <div className={styles.right}>

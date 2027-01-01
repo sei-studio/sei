@@ -132,7 +132,11 @@ function changeErrorCopy(code: string): string {
   }
 }
 
-export function SeiPlanTab(): React.ReactElement {
+/**
+ * Everything the Sei plan page knows and can do, and the windows it opens.
+ * Drawn by SeiPlanTab here and by the island's own page (island/plan, T904).
+ */
+export function useSeiPlan() {
   const t = useT();
   // Separate selectors so React only re-subscribes the slices we read.
   const usagePct = useCreditsStore((s) => s.usage_pct);
@@ -317,6 +321,133 @@ export function SeiPlanTab(): React.ReactElement {
   const extraPct = extraTotal > 0 ? (extraUsed / extraTotal) * 100 : 0;
   const extraLeft = Math.max(0, extraTotal - extraUsed).toLocaleString(uiLocale());
 
+  const dialogs = (
+    <>
+      {showTopUp ? (
+        <TopUpModal
+          onClose={() => setShowTopUp(false)}
+          onProceed={(kind) => {
+            setInPlaceChange(false);
+            void beginPurchase(kind, { source: checkoutSource });
+          }}
+        />
+      ) : null}
+
+      {/* In-app confirmation for a tier change on an EXISTING subscription: the
+          one purchase path with no hosted Polar page to disclose the recurring
+          terms (260725). */}
+      {pendingChange !== null ? (
+        <PlanChangeConfirmModal
+          tier={pendingChange}
+          currentTier={plan}
+          onCancel={() => setPendingChange(null)}
+          onConfirm={() => void handleConfirmChange()}
+        />
+      ) : null}
+
+      {/* "Complete your purchase in your browser" watcher — stays up while we
+          poll for the webhook-driven change (useCreditsStore.beginPurchase).
+          Dismissing it stops polling; the focus-refetch backstop still catches
+          a payment completed after the user closes this. */}
+      {checkoutStatus !== 'idle' ? (
+        <CheckoutWaitingModal
+          status={checkoutStatus}
+          kind={checkoutKind}
+          inPlace={inPlaceChange}
+          onClose={dismissCheckout}
+          onRetry={() => {
+            // Same kind and source as the attempt that failed.
+            if (checkoutKind && checkoutKind !== 'resume') {
+              void beginPurchase(checkoutKind, { source: checkoutSourceInFlight ?? checkoutSource });
+            }
+          }}
+        />
+      ) : null}
+
+      {/* Standing feedback form (260706) — reachable once the reward banner
+          has been used. */}
+      {showFeedbackModal ? <FeedbackModal onClose={() => setShowFeedbackModal(false)} /> : null}
+    </>
+  );
+  /** One-time feedback offer: see where SeiPlanTab draws it. */
+  const showReward =
+    cloudMode && rewardClaimed === false && feedbackRewardAvailable !== false && usedPct >= FEEDBACK_PROMPT_USAGE_PCT;
+  const showFeedback = cloudMode && rewardClaimed === true;
+  return {
+    plan,
+    planCards,
+    periodDays,
+    usedPct,
+    atLimit,
+    overLimit,
+    snapshotFailed,
+    extraPct,
+    extraLeft,
+    extraCount: Math.max(0, extraTotal - extraUsed),
+    isSubscribed,
+    cancelScheduled,
+    subscriptionStatusRaw,
+    renewsAt,
+    endsAt,
+    renewalText,
+    endsText,
+    resetLine,
+    showResetCallout,
+    checkoutActive,
+    managing,
+    manageError,
+    changeError,
+    showReward,
+    showFeedback,
+    claimReward: () => setRewardClaimed(true),
+    openTopUp: () => setShowTopUp(true),
+    openFeedback: () => setShowFeedbackModal(true),
+    /** Straight to the checkout of one package. */
+    buy: (kind: string) => {
+      if (checkoutActive) return;
+      setInPlaceChange(false);
+      void beginPurchase(kind, { source: checkoutSource });
+    },
+    handleManage,
+    handlePlanSelect,
+    handleResume,
+    dialogs,
+  };
+}
+
+export function SeiPlanTab(): React.ReactElement {
+  const t = useT();
+  const {
+    plan,
+    planCards,
+    periodDays,
+    usedPct,
+    atLimit,
+    snapshotFailed,
+    extraPct,
+    extraLeft,
+    isSubscribed,
+    cancelScheduled,
+    subscriptionStatusRaw,
+    renewalText,
+    endsText,
+    resetLine,
+    showResetCallout,
+    checkoutActive,
+    managing,
+    manageError,
+    changeError,
+    showReward,
+    showFeedback,
+    claimReward,
+    openTopUp,
+    openFeedback,
+    handleManage,
+    handlePlanSelect,
+    handleResume,
+    dialogs,
+  } = useSeiPlan();
+
   return (
     <>
       <div className={styles.tab}>
@@ -329,12 +460,7 @@ export function SeiPlanTab(): React.ReactElement {
             after writing the feedback. Only an explicit `false` suppresses the
             banner: unknown (signed out, cold load, failed read) still falls
             back to the local mirror. */}
-        {cloudMode &&
-        rewardClaimed === false &&
-        feedbackRewardAvailable !== false &&
-        usedPct >= FEEDBACK_PROMPT_USAGE_PCT ? (
-          <FeedbackRewardCard onDone={() => setRewardClaimed(true)} />
-        ) : null}
+        {showReward ? <FeedbackRewardCard onDone={claimReward} /> : null}
 
         {/* Usage — two label/bar/value rows per the 260725 sketch, in one
             panel (261110, mock 01). */}
@@ -383,7 +509,7 @@ export function SeiPlanTab(): React.ReactElement {
                   kind="ghost"
                   size="md"
                   disabled={checkoutActive}
-                  onClick={() => setShowTopUp(true)}
+                  onClick={openTopUp}
                 >
                   {t('Top up')}
                 </Button>
@@ -541,9 +667,9 @@ export function SeiPlanTab(): React.ReactElement {
 
           {/* Standing feedback entry point once the one-time reward banner has
               been used (260706). Sits under Manage billing, same style. */}
-          {cloudMode && rewardClaimed === true ? (
+          {showFeedback ? (
             <div className={styles.foot}>
-              <Button kind="ghost" size="sm" onClick={() => setShowFeedbackModal(true)}>
+              <Button kind="ghost" size="sm" onClick={openFeedback}>
                 {t('Submit feedback')}
               </Button>
             </div>
@@ -551,50 +677,7 @@ export function SeiPlanTab(): React.ReactElement {
         </div>
       </div>
 
-      {showTopUp ? (
-        <TopUpModal
-          onClose={() => setShowTopUp(false)}
-          onProceed={(kind) => {
-            setInPlaceChange(false);
-            void beginPurchase(kind, { source: checkoutSource });
-          }}
-        />
-      ) : null}
-
-      {/* In-app confirmation for a tier change on an EXISTING subscription: the
-          one purchase path with no hosted Polar page to disclose the recurring
-          terms (260725). */}
-      {pendingChange !== null ? (
-        <PlanChangeConfirmModal
-          tier={pendingChange}
-          currentTier={plan}
-          onCancel={() => setPendingChange(null)}
-          onConfirm={() => void handleConfirmChange()}
-        />
-      ) : null}
-
-      {/* "Complete your purchase in your browser" watcher — stays up while we
-          poll for the webhook-driven change (useCreditsStore.beginPurchase).
-          Dismissing it stops polling; the focus-refetch backstop still catches
-          a payment completed after the user closes this. */}
-      {checkoutStatus !== 'idle' ? (
-        <CheckoutWaitingModal
-          status={checkoutStatus}
-          kind={checkoutKind}
-          inPlace={inPlaceChange}
-          onClose={dismissCheckout}
-          onRetry={() => {
-            // Same kind and source as the attempt that failed.
-            if (checkoutKind && checkoutKind !== 'resume') {
-              void beginPurchase(checkoutKind, { source: checkoutSourceInFlight ?? checkoutSource });
-            }
-          }}
-        />
-      ) : null}
-
-      {/* Standing feedback form (260706) — reachable once the reward banner
-          has been used. */}
-      {showFeedbackModal ? <FeedbackModal onClose={() => setShowFeedbackModal(false)} /> : null}
+      {dialogs}
     </>
   );
 }

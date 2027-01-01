@@ -1342,7 +1342,7 @@ export function App(): React.ReactElement {
   const screen = (
     <>
       {view.kind === 'skin-setup' && <SkinSetupScreen />}
-      {(view.kind === 'home' || view.kind === 'look' || view.kind === 'call') && !bareTown && <CharactersScreen />}
+      {(view.kind === 'home' || view.kind === 'look' || view.kind === 'call' || view.kind === 'arcade' || view.kind === 'portal') && !bareTown && <CharactersScreen />}
       {view.kind === 'awaken' && <AwakenScreen />}
       {view.kind === 'add-character' && (
         <AddCharacterScreen importFirst={view.importFirst === true} />
@@ -1571,7 +1571,7 @@ export function App(): React.ReactElement {
       {/* Phase 18/19 — chat "Play together" surface: the game picker grid
           (per-game info is a hover popup inside it). */}
       {modal?.kind === 'games-picker' ? (
-        <GamesPickerModal characterId={modal.characterId} shown={modal.shown} />
+        <GamesPickerModal characterId={modal.characterId} />
       ) : null}
       {/* 260803 — the screen-share source picker, opened from the call
           controls' share button (the games-picker tile is gone). */}

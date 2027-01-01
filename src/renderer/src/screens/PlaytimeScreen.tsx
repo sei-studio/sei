@@ -37,6 +37,7 @@ import { Button } from '../components/Button';
 import { SignInModal } from '../components/SignInModal';
 import { SwitchBackendConfirmModal } from '../components/SwitchBackendConfirmModal';
 import { ChatgptTab } from '../components/playtime/ChatgptTab';
+import type { MyKeysSetupProps } from '../components/playtime/MyKeysSetup';
 import { MyKeysTab } from '../components/playtime/MyKeysTab';
 import { keyNotTakenText } from '../components/playtime/PlaytimeParts';
 import type { Provider } from '../components/ProviderSelect';
@@ -44,9 +45,13 @@ import { CloudVoiceAdvanced } from '../components/playtime/CloudVoiceAdvanced';
 import { SeiPlanTab } from './CreditsScreen';
 import styles from './PlaytimeScreen.module.css';
 
-const TAB_LABELS: Record<PlaytimeTab, string> = { sei: 'Sei', chatgpt: 'ChatGPT', mykeys: 'API key' };
+export const TAB_LABELS: Record<PlaytimeTab, string> = { sei: 'Sei', chatgpt: 'ChatGPT', mykeys: 'API key' };
 
-export function PlaytimeScreen(): React.ReactElement {
+/**
+ * What the Playtime page knows and can do, and the windows it opens. Drawn by
+ * PlaytimeScreen here and by the island's own page (island/plan, T904).
+ */
+export function usePlaytime() {
   const t = useT();
   const viewTab = useUiStore((s) => (s.view.kind === 'credits' ? s.view.tab ?? null : null));
   const chatgptPlanIntent = useUiStore((s) => s.view.kind === 'credits' && s.view.useChatgptPlan === true);
@@ -323,6 +328,78 @@ export function PlaytimeScreen(): React.ReactElement {
   };
 
   const running = setupTab === 'chatgpt' ? 'ChatGPT' : 'Sei';
+  const setup: MyKeysSetupProps | null = keySetup
+    ? {
+        initialProvider: keySetup.provider,
+        running,
+        error: keySetup.verdict ? keyNotTakenText(keySetup.verdict, keySetup.provider, running, t) : null,
+        savedKey: keySetup.savedKey,
+        checking,
+        onSubmit: (provider, key) => applySwitch('mykeys', { provider, key }),
+        onAnyway:
+          keySetup.verdict && mayGoAnyway(keySetup.verdict)
+            ? (provider, key) => {
+                sei.track('own_key_setup', { step: 'anyway', reason: keySetup.verdict });
+                return applySwitch('mykeys', { provider, key }, true);
+              }
+            : undefined,
+        onCancel: () => {
+          dropCheck();
+          setKeySetup(null);
+        },
+      }
+    : null;
+  const dialogs = (
+    <>
+      {pendingSwitch ? (
+        <SwitchBackendConfirmModal
+          direction={pendingSwitch === 'sei' ? 'cloud-proxy' : 'local'}
+          via={pendingSwitch === 'chatgpt' ? 'chatgpt' : undefined}
+          checking={checking}
+          onCancel={() => {
+            dropCheck();
+            sei.track('playtime_backend_switch', { from: setupTab ?? 'unknown', to: pendingSwitch, result: 'cancelled' });
+            setPendingSwitch(null);
+          }}
+          onConfirm={async () => {
+            // Cancelled during the check: already closed, and maybe asked again since.
+            if (await applySwitch(pendingSwitch)) setPendingSwitch(null);
+          }}
+        />
+      ) : null}
+
+      {signInOpen ? (
+        <SignInModal
+          framingLabel={null}
+          // Also called on a successful sign-in, before the auth push may
+          // land, so the pending switch stays armed (it dies with the page).
+          onClose={() => setSignInOpen(false)}
+        />
+      ) : null}
+    </>
+  );
+  return {
+    tab,
+    pickTab,
+    /** Once the setup is known. */
+    ready: backendKnown,
+    cfg,
+    persist,
+    activeHere,
+    error,
+    plan,
+    signedIn,
+    askSwitch,
+    askOwnKey: () => void askOwnKey(),
+    manage: () => void handleManage(),
+    setup,
+    dialogs,
+  };
+}
+
+export function PlaytimeScreen(): React.ReactElement {
+  const t = useT();
+  const { tab, pickTab, ready, cfg, persist, activeHere, error, plan, signedIn, askSwitch, askOwnKey, manage, setup, dialogs } = usePlaytime();
   return (
     <div className={styles.root}>
       <div className={styles.col}>
@@ -352,7 +429,7 @@ export function PlaytimeScreen(): React.ReactElement {
           </p>
         ) : null}
 
-        {tab === 'sei' && cfg && backendKnown ? (
+        {tab === 'sei' && cfg && ready ? (
           activeHere ? (
             <>
               <SeiPlanTab />
@@ -376,7 +453,7 @@ export function PlaytimeScreen(): React.ReactElement {
                 {t('Switch to Sei')}
               </Button>
               {signedIn && plan !== 'free' ? (
-                <Button kind="quiet" size="sm" onClick={() => void handleManage()}>
+                <Button kind="quiet" size="sm" onClick={manage}>
                   {t('Manage billing')}
                 </Button>
               ) : null}
@@ -384,7 +461,7 @@ export function PlaytimeScreen(): React.ReactElement {
           )
         ) : null}
 
-        {tab === 'chatgpt' && cfg && backendKnown ? (
+        {tab === 'chatgpt' && cfg && ready ? (
           <ChatgptTab
             active={activeHere}
             cfg={cfg}
@@ -394,65 +471,19 @@ export function PlaytimeScreen(): React.ReactElement {
           />
         ) : null}
 
-        {tab === 'mykeys' && cfg && backendKnown ? (
+        {tab === 'mykeys' && cfg && ready ? (
           <MyKeysTab
             active={activeHere}
             cfg={cfg}
             persist={persist}
             signedIn={signedIn}
-            onSwitch={() => void askOwnKey()}
-            setup={
-              keySetup
-                ? {
-                    initialProvider: keySetup.provider,
-                    running,
-                    error: keySetup.verdict ? keyNotTakenText(keySetup.verdict, keySetup.provider, running, t) : null,
-                    savedKey: keySetup.savedKey,
-                    checking,
-                    onSubmit: (provider, key) => applySwitch('mykeys', { provider, key }),
-                    onAnyway:
-                      keySetup.verdict && mayGoAnyway(keySetup.verdict)
-                        ? (provider, key) => {
-                            sei.track('own_key_setup', { step: 'anyway', reason: keySetup.verdict });
-                            return applySwitch('mykeys', { provider, key }, true);
-                          }
-                        : undefined,
-                    onCancel: () => {
-                      dropCheck();
-                      setKeySetup(null);
-                    },
-                  }
-                : null
-            }
+            onSwitch={askOwnKey}
+            setup={setup}
           />
         ) : null}
       </div>
 
-      {pendingSwitch ? (
-        <SwitchBackendConfirmModal
-          direction={pendingSwitch === 'sei' ? 'cloud-proxy' : 'local'}
-          via={pendingSwitch === 'chatgpt' ? 'chatgpt' : undefined}
-          checking={checking}
-          onCancel={() => {
-            dropCheck();
-            sei.track('playtime_backend_switch', { from: setupTab ?? 'unknown', to: pendingSwitch, result: 'cancelled' });
-            setPendingSwitch(null);
-          }}
-          onConfirm={async () => {
-            // Cancelled during the check: already closed, and maybe asked again since.
-            if (await applySwitch(pendingSwitch)) setPendingSwitch(null);
-          }}
-        />
-      ) : null}
-
-      {signInOpen ? (
-        <SignInModal
-          framingLabel={null}
-          // Also called on a successful sign-in, before the auth push may
-          // land, so the pending switch stays armed (it dies with the page).
-          onClose={() => setSignInOpen(false)}
-        />
-      ) : null}
+      {dialogs}
     </div>
   );
 }

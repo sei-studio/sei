@@ -56,6 +56,11 @@ describe('the other companions at the side', () => {
 });
 
 describe('back', () => {
+  it.each(['arcade', 'portal'] as const)('choosing a game or a companion in the %s is no step', (kind) => {
+    const first = at({ kind, characterId: 'a' }), other = at({ kind, characterId: 'b', game: 'chess' });
+    expect(route(chat, first, other)).toEqual(chat);
+    expect(route(first, other)).toEqual(route(first));
+  });
   it('a panel opened from the town has no Back', () => {
     expect(route(chat)).toBeNull();
     expect(route(world)).toBeNull();

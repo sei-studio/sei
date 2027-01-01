@@ -19,11 +19,10 @@ import { useUiStore } from '../lib/stores/useUiStore';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { attemptSummon } from '../lib/summonFlow';
-import { launchBackseat, openGame, requestGameLaunch, isBotGame, type LaunchGameId } from '../lib/gameLaunch';
-import { GAMES, gamesShown, type GameDef, type GamesShown } from '../lib/games';
+import { launchBackseat, playGame } from '../lib/gameLaunch';
+import { GAMES, type GameDef } from '../lib/games';
 import { useIslandOn } from '../lib/stores/useIslandStore';
-import { visionBlocked, visionGateReason } from '../lib/visionGate';
-import { isBackseatGameId } from '@shared/backseatGames';
+import { gameLockReason, visionBlocked, visionGateReason } from '../lib/visionGate';
 import type { KnownGameMatch } from '@shared/knownGame';
 import { MCBlock, CloseIcon, GamepadIcon, InfoIcon, PlusIcon } from './icons';
 import { CompanionSwitch } from './CompanionSwitch';
@@ -33,7 +32,6 @@ import styles from './GamesPickerModal.module.css';
 
 export interface GamesPickerModalProps {
   characterId: string;
-  shown?: GamesShown;
 }
 
 /** Hover popup metrics — width fixed for placement math; height is estimated
@@ -49,14 +47,13 @@ interface InfoPopup {
   y: number;
 }
 
-export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModalProps): React.ReactElement {
+export function GamesPickerModal({ characterId }: GamesPickerModalProps): React.ReactElement {
   const openModal = useUiStore((s) => s.openModal);
   const closeModal = useUiStore((s) => s.closeModal);
   const character = useDataStore((s) => s.characters.find((c) => c.id === characterId));
   const t = useT();
   // On the island (T845) this has a close button, and says who it is with.
   const island = useIslandOn();
-  const games = gamesShown(shown);
   const companionName = character?.name ?? t('your companion');
 
   // china-compat W9: Draw! is an image surface, so a text-only local model
@@ -65,13 +62,10 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
   // the authoritative backstop).
   const llmVision = useUiStore((s) => s.llmVision);
   const llmModel = useUiStore((s) => s.llmModel);
-  const drawVisionLocked = visionBlocked(llmVision);
   // 260929: a backseat game tile (Roblox) is a screen share, so it locks the
   // same way, with the screen-sharing reason.
-  const isVisionLocked = (g: GameDef): boolean =>
-    (g.id === 'draw' || isBackseatGameId(g.id)) && drawVisionLocked;
-  const lockReason = (g: GameDef): string =>
-    visionGateReason(t, isBackseatGameId(g.id) ? 'backseat' : 'draw', llmModel);
+  const lockReason = (g: GameDef): string | null => gameLockReason(t, g.id, llmVision, llmModel);
+  const isVisionLocked = (g: GameDef): boolean => lockReason(g) !== null;
 
   // ── Hover-only info popup ─────────────────────────────────────────────
   const [popup, setPopup] = useState<InfoPopup | null>(null);
@@ -142,30 +136,8 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
       setSuggestOpen(true);
       return;
     }
-    // 260721: every tile routes through the SHARED launch gate
-    // (lib/gameLaunch). With another game active for this companion it shows
-    // the cross-launch confirm first; otherwise openGame mounts the picked
-    // surface in the chat's game area (chess card / Minecraft launch panel,
-    // or the live dashboard when the bot is already online).
-    // Game adapters (M0): the bot-backed games (stardew, dontstarve) route
-    // through the same gate and open their registered launch panel.
-    if (g.id === 'chess' || g.id === 'minecraft' || g.id === 'draw' || isBotGame(g.id)) {
-      const id = g.id as LaunchGameId;
-      closeModal();
-      requestGameLaunch(characterId, { id, name: g.name }, () => openGame(characterId, id));
-      return;
-    }
-    // 260929 backseat games (Roblox): not a surface of their own but a way
-    // into the screen share, through the one-time intro and the optional
-    // "which game" step (BackseatGameModal). Gated like a share, because a
-    // share cannot run beside a Minecraft summon.
-    if (isBackseatGameId(g.id)) {
-      closeModal();
-      requestGameLaunch(characterId, { id: 'backseat', name: t(g.name) }, () =>
-        openModal({ kind: 'backseat-game', characterId, gameId: g.id, ...(query ? { query } : {}) }),
-      );
-      return;
-    }
+    // Every game this app has a launch path for (lib/gameLaunch).
+    if (playGame(characterId, g, query)) return;
     // Fallback for any future summon-launched game.
     void attemptSummon(characterId);
     closeModal();
@@ -181,12 +153,12 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
         if (e.target === e.currentTarget) closeModal();
       }}
     >
-      <div className={styles.modal} data-tutorial="games-modal" data-few={games.length < 3 || undefined}>
+      <div className={styles.modal} data-tutorial="games-modal">
         <div className={styles.header}>
           <h2 id="games-picker-title" className={styles.title}>
-            {shown === 'arcade' ? t('Arcade') : t('Play together')}
+            {t('Play together')}
           </h2>
-          <CompanionSwitch characterId={characterId} onPick={(id) => openModal({ kind: 'games-picker', characterId: id, shown })} />
+          <CompanionSwitch characterId={characterId} onPick={(id) => openModal({ kind: 'games-picker', characterId: id })} />
           {island ? (
             <button type="button" className={styles.close} onClick={closeModal} aria-label={t('Close')}>
               <CloseIcon size={22} />
@@ -194,7 +166,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
           ) : null}
         </div>
         <div className={styles.grid}>
-          {games.map((g) => {
+          {GAMES.map((g) => {
             const visionLocked = isVisionLocked(g);
             return (
               <div
@@ -217,7 +189,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
                   className={styles.tileMain}
                   disabled={!g.available || visionLocked}
                   aria-disabled={!g.available || visionLocked}
-                  aria-label={visionLocked ? lockReason(g) : undefined}
+                  aria-label={lockReason(g) ?? undefined}
                   onClick={() => onPlay(g)}
                 >
                   {g.image ? null : (
@@ -267,9 +239,7 @@ export function GamesPickerModal({ characterId, shown = 'all' }: GamesPickerModa
           <div className={styles.infoPopBody}>
             <span className={styles.infoPopTitle}>{t(popup.game.name)}</span>
             <p className={styles.infoPopText}>
-              {isVisionLocked(popup.game)
-                ? lockReason(popup.game)
-                : popup.game.description(companionName)}
+              {lockReason(popup.game) ?? popup.game.description(companionName)}
             </p>
           </div>
         </div>

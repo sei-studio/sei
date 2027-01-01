@@ -22,8 +22,8 @@ vi.mock('./sceneFactory', () => ({
   createIslandScene: async () => {
     const none = (): void => {};
     return {
-      setPeople: none, where: () => null, placeAt: () => null, gesture: none, iconOf: () => null, stride: none, turn: none, setView: none, focus: none, setTime: none, setPaused: none, dispose: none, setReducedMotion: (b: boolean) => { seen.still.push(b); },
-      setGrowth: async () => {}, walk: async () => 'arrived', view: () => 'diagonal', screenPos: () => ({ x: 640, y: 300 }), buildingRects: () => [], on: () => none,
+      setPeople: none, where: () => null, placeAt: () => null, gesture: none, iconOf: () => null, stride: none, turn: none, setView: none, focus: none, setTime: none, setWinter: none, setPaused: none, dispose: none, setReducedMotion: (b: boolean) => { seen.still.push(b); },
+      setGrowth: async () => {}, firstPicture: async () => {}, walk: async () => 'arrived', view: () => 'diagonal', screenPos: () => ({ x: 640, y: 300 }), buildingRects: () => [], on: () => none,
       setIdle: (o: unknown) => { seen.idle.push(o); return seen.moves; },
     };
   },

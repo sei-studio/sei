@@ -125,17 +125,3 @@ export const GAMES: GameDef[] = [
       t('Tell us what you want to play together. Suggestions go straight to the team.'),
   },
 ];
-
-/**
- * Which tiles the picker shows. On the island (T845) the Portal leads to the
- * games of other makers and the Arcade to our own; Play has every one.
- */
-export type GamesShown = 'all' | 'portal' | 'arcade';
-
-const OUR_OWN: ReadonlySet<string> = new Set(['chess', 'draw']);
-
-export function gamesShown(shown: GamesShown): GameDef[] {
-  if (shown === 'arcade') return GAMES.filter((g) => OUR_OWN.has(g.id));
-  if (shown === 'portal') return GAMES.filter((g) => !OUR_OWN.has(g.id));
-  return GAMES;
-}

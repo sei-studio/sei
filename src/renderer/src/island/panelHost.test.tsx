@@ -10,7 +10,7 @@ import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
-  made: 0, fail: false, hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
+  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
   people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
@@ -24,7 +24,7 @@ vi.mock('./sceneFactory', () => ({
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
-      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setPaused: none, setReducedMotion: none, dispose: none,
+      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, dispose: none, firstPicture: () => scenes.first,
       walk: async () => 'arrived',
       view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
@@ -59,6 +59,7 @@ beforeEach(async () => {
   merged.mockResolvedValue({ characters: [] });
   scenes.made = 0;
   scenes.fail = false;
+  scenes.first = Promise.resolve();
   Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [] });
   page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
@@ -137,8 +138,8 @@ describe('Escape', () => {
     expect(page.find('[data-form]')?.value).toBe('A pirate who hates the sea');
   });
   it('keeps any other screen open while a field in it holds typed text', async () => {
-    const s = await open({ settings: <Form />, credits: <Form />, chat: <Form /> });
-    for (const view of [{ kind: 'settings' }, { kind: 'credits' }, { kind: 'chat', characterId: 'a' }] as const) {
+    const s = await open({ settings: <Form />, 'coming-soon': <Form />, chat: <Form /> });
+    for (const view of [{ kind: 'settings' }, { kind: 'coming-soon' }, { kind: 'chat', characterId: 'a' }] as const) {
       await page.act(() => s.ui.getState().navigate(view));
       await page.type(page.find('[data-form]'), 'sk-12');
       for (let i = 0; i < 3; i++) await page.key('Escape');
@@ -159,9 +160,9 @@ describe('Escape', () => {
   });
   it('a search, a field that saves on its own, or an editor just saved does not hold the screen', async () => {
     const s = await open({
-      settings: <div data-saves-itself="true"><Form /></div>, credits: <Form kind="search" />, character: <section data-editor="true"><Form /></section>,
+      settings: <div data-saves-itself="true"><Form /></div>, 'coming-soon': <Form kind="search" />, character: <section data-editor="true"><Form /></section>,
     });
-    for (const view of [{ kind: 'settings' }, { kind: 'credits' }, { kind: 'character', id: 'a' }] as const) {
+    for (const view of [{ kind: 'settings' }, { kind: 'coming-soon' }, { kind: 'character', id: 'a' }] as const) {
       const { kind } = view;
       await page.act(() => s.ui.getState().navigate(view));
       await page.type(page.find('[data-form]'), 'Sam');
@@ -392,15 +393,86 @@ describe('quick chat', () => {
 });
 
 describe('the buildings with games', () => {
-  it.each(['portal', 'arcade'] as const)('the %s opens the picker with its own games and the companion of the last time', async (id) => {
-    const s = await open({}, [PARTY[0], { ...PARTY[1], last_chatted: '2026-02-01' }]);
+  const BEN_LAST = [PARTY[0], { ...PARTY[1], last_chatted: '2026-02-01' }];
+  const game = (id: string): MiniElement | null => page.find(`[data-arcade-game="${id}"],[data-portal-game="${id}"]`);
+  const pressed = (): (string | null)[] => page.document.querySelectorAll('[data-companions] [aria-pressed="true"]').map((b) => b.getAttribute('aria-label'));
+  const visit = async (id: 'portal' | 'arcade', party: typeof PARTY = BEN_LAST): Promise<Stores> => {
+    const s = await open({}, party);
     await page.act(() => scenes.hit({ kind: 'building', id }));
-    expect(s.ui.getState().modal).toEqual({ kind: 'games-picker', characterId: 'bb', shown: id });
+    return s;
+  };
+  it.each(['portal', 'arcade'] as const)('the %s is a page of its own, with the companion of the last time', async (id) => {
+    const s = await visit(id);
+    expect([panel(), s.ui.getState().view, s.ui.getState().modal]).toEqual([id, { kind: id, characterId: 'bb' }, null]);
+    await page.key('Escape');
+    expect(panel()).toBeNull();
   });
   it('Play in the corner has all of them', async () => {
     const s = await open({}, [PARTY[0]]);
     await page.click(page.find('[data-key="play"]'));
-    expect(s.ui.getState().modal).toMatchObject({ kind: 'games-picker', shown: 'all' });
+    expect(s.ui.getState().modal).toEqual({ kind: 'games-picker', characterId: 'a' });
+  });
+  it('the Arcade starts the chosen game with the chosen companion, and Back finds both as they were', async () => {
+    const s = await visit('arcade');
+    expect(pressed()).toEqual(['Ben']);
+    await page.click(page.button('Ann'));
+    await page.click(game('draw'));
+    expect([pressed(), game('draw')?.getAttribute('aria-pressed'), game('chess')?.getAttribute('aria-pressed')]).toEqual([['Ann'], 'true', 'false']);
+    await page.click(page.find('[data-place-play]'));
+    expect(s.ui.getState().view).toEqual({ kind: 'draw', characterId: 'a' });
+    await page.key('Escape');
+    expect([panel(), pressed(), game('draw')?.getAttribute('aria-pressed')]).toEqual(['arcade', ['Ann'], 'true']);
+  });
+  it('a game the model cannot see says so and has no Play', async () => {
+    const s = await visit('arcade');
+    await page.act(() => s.ui.setState({ llmVision: 'no', llmModel: 'tiny' }));
+    expect(page.find('[data-place-play]')?.hasAttribute('disabled')).toBe(false);
+    await page.click(game('draw'));
+    expect(page.find('[data-place-play]')?.hasAttribute('disabled')).toBe(true);
+    expect(page.find('[data-arcade]')?.textContent).toContain('tiny');
+  });
+  it('the Portal: a game opens on the page, Escape goes to all games first, then to the town', async () => {
+    const s = await visit('portal');
+    const move = async (): Promise<void> => { await new Promise((ok) => setTimeout(ok, 450)); await page.act(); };
+    const shown = (): string | null | undefined => page.find('[data-portal]')?.getAttribute('data-portal');
+    expect(shown()).toBe('all');
+    const others = page.document.querySelectorAll('[data-portal-game]').length - 1;
+    await page.click(game('stardew'));
+    await move();
+    expect([shown(), page.find('[data-shelf]')?.querySelectorAll('button').length]).toEqual(['stardew', others]);
+    // The shelf leads to another one.
+    await page.click(page.find('[data-shelf]')!.querySelector('[data-portal-game="backseat"]'));
+    await move();
+    expect(shown()).toBe('backseat');
+    await page.key('Escape');
+    await move();
+    expect([shown(), panel(), page.find('[data-shelf]')]).toEqual(['all', 'portal', null]);
+    await page.key('Escape');
+    expect(panel()).toBeNull();
+    expect(s.ui.getState().view).toEqual({ kind: 'home' });
+  });
+  it('Play in the Portal goes to the setup of the game, Any other game to Backseat', async () => {
+    const s = await visit('portal');
+    await page.click(game('backseat'));
+    await page.click(page.find('[data-place-play]'));
+    expect(s.ui.getState().modal).toEqual({ kind: 'share-screen', characterId: 'bb' });
+    await page.act(() => s.ui.getState().closeModal());
+    await page.click(page.find('[data-portal-steps="roblox"]'));
+    expect(s.ui.getState().modal).toEqual({ kind: 'backseat-game', characterId: 'bb', gameId: 'roblox' });
+    await page.act(() => s.ui.getState().closeModal());
+    await page.click(page.find('[data-shelf]')!.querySelector('[data-portal-game="stardew"]'));
+    await page.click(page.find('[data-place-play]'));
+    expect(s.ui.getState().view).toEqual({ kind: 'chat', characterId: 'bb' });
+    const { useMcDashboardStore } = await import('../lib/stores/useMcDashboardStore');
+    expect(useMcDashboardStore.getState().launch.bb).toBe('stardew');
+  });
+  it('Suggest a game is there, quiet, and Escape closes the form first', async () => {
+    await visit('portal');
+    await page.click(game('minecraft'));
+    await page.click(page.find('[data-suggest-game]'));
+    expect(page.find('[role="dialog"]')).not.toBeNull();
+    await page.key('Escape');
+    expect([page.find('[role="dialog"]'), page.find('[data-portal]')?.getAttribute('data-portal')]).toEqual([null, 'minecraft']);
   });
 });
 
@@ -569,6 +641,18 @@ describe('where the companions are', () => {
     await t.gesture(sui, 'dance');
     expect(scenes.did).toEqual([`${sui} dance`]);
     expect(page.find('[data-island-icon="note"]')).not.toBeNull();
+  });
+});
+
+describe('the first moments', () => {
+  it('shows the sky of the hour and the season, and the town only when its first picture is done', async () => {
+    let done = (): void => {};
+    scenes.first = new Promise((ok) => { done = ok; });
+    await open();
+    expect(page.find('[data-sky]')!.getAttribute('data-sky')).toMatch(/^(winter|green)-(day|night)$/);
+    expect(page.find('canvas')!.getAttribute('data-seen')).toBeNull();
+    await page.act(() => done());
+    expect(page.find('canvas')!.getAttribute('data-seen')).toBe('');
   });
 });
 

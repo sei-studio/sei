@@ -309,7 +309,7 @@ const film = {
     for (let i = 0; i < 100 && (await page.locator('[data-island-panel]').count()); i++) { await page.waitForTimeout(60); if (i % 10 === 9) await frame(); }
     await hold(0.1);
     await press(key('play'), 0.45);
-    await open('[aria-labelledby="games-picker-title"]');
+    await open(b === 'portal' ? '[data-portal]' : '[data-arcade]');
     await hold(1.3);
     await away();
     await hold(0.2);
@@ -337,12 +337,12 @@ const film = {
     model.gate = null;
     await hold(2.2);
   },
-  /** The two buildings that open a picker. */
+  /** The two buildings with games. */
   async pickers() {
     for (const b of ['portal', 'arcade']) {
       await move((await buildingSpots(page))[b], b === 'portal' ? 0.6 : 0.4);
       await click();
-      await open('[aria-labelledby="games-picker-title"]');
+      await open(b === 'portal' ? '[data-portal]' : '[data-arcade]');
       await move([1050, b === 'portal' ? 330 : 420], 0.35);
       await hold(1);
       await away(0.3);

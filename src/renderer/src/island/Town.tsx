@@ -10,6 +10,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { MAX_COMPANION_SLOTS } from '@shared/characterSchema';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
+import { seasonAt } from '../lib/islandSeason';
 import { useIslandStore, type FallbackReason } from '../lib/stores/useIslandStore';
 import type { Anchor, Drawn } from './follow';
 import { readLook } from './figure/look';
@@ -110,10 +111,12 @@ function useScene(host: React.RefObject<HTMLDivElement | null>, onGone: (reason:
     const still = window.matchMedia('(prefers-reduced-motion: reduce)');
     const onStill = (): void => live?.setReducedMotion(still.matches);
     still.addEventListener?.('change', onStill);
-    createIslandScene(canvas, { reducedMotion: still.matches })
+    createIslandScene(canvas, { reducedMotion: still.matches, winter: seasonAt(useIslandStore.getState().season) === 'winter' })
       .then((s) => {
         if (gone) return s.dispose();
         live = s;
+        s.setTime(timeOfDay()); // before the first picture, so that it is the right one
+        void s.firstPicture().then(() => canvas.setAttribute('data-seen', ''));
         onStill(); // it may have changed while this one loaded
         since = performance.now();
         // For scripts/island-shots.mjs: where things are, and how many pictures were drawn.
@@ -164,6 +167,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   useFocusReturn(scene !== null && layout === null && box === null);
 
   const covered = layout === 'window' || layout === 'bare';
+  const season = useIslandStore((s) => s.season);
   const paused = scenePaused({
     covered,
     windowShown: shown,
@@ -192,11 +196,14 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
 
   useEffect(() => {
     if (!scene) return;
-    const set = (): void => scene.setTime(timeOfDay());
+    const set = (): void => {
+      scene.setTime(timeOfDay());
+      void scene.setWinter(seasonAt(season) === 'winter');
+    };
     set();
     const timer = window.setInterval(set, 5 * 60_000);
     return () => window.clearInterval(timer);
-  }, [scene]);
+  }, [scene, season]);
 
   const idle = useIdleCamera(scene, layout !== null || box !== null || !shown || asleep);
   const idleRef = useRef(idle);
@@ -308,6 +315,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
         ref={hostRef}
         className={idle ? `${styles.stage} ${idleStyles.idle}` : `${styles.stage} ${idleStyles.stage}`}
         data-island-paused={paused}
+        data-sky={`${seasonAt(season)}-${timeOfDay()}`}
         // A press anywhere in the town puts a building's box away; the
         // quick chat stays until the click lands on something.
         onPointerDown={() => {

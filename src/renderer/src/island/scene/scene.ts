@@ -7,6 +7,7 @@ import { hasSheet, Props, shownOf } from './acts/draw';
 import type { ActIcon } from '../../../../shared/townActs';
 import type { ExtraPose } from '../figure/sheet';
 import { Engine, type Actor } from './engine';
+import { Frost } from './frost';
 import { hitAt } from './hit';
 import { BUILDING_IDS, ITEMS, MODELS, type Item } from './layout';
 import { load, loadFigure, loadLand, loadSky, points, type Figure, type Land } from './load';
@@ -34,7 +35,7 @@ const TALL = 1.42;
 
 export interface Stats { frames: number; /** ms of script and drawing calls of the last picture */ last: number; engine: Engine; crowd: Crowd }
 
-export interface SceneOptions { reducedMotion?: boolean; items?: Item[] }
+export interface SceneOptions { reducedMotion?: boolean; /** Opens in snow. */ winter?: boolean; items?: Item[] }
 
 /** Contexts this module gave back, so the same canvas can be used again (React mounts twice while developing). */
 const given = new WeakMap<HTMLCanvasElement, { ext: WEBGL_lose_context; lost: Promise<void> }>();
@@ -81,7 +82,11 @@ async function start(canvas: HTMLCanvasElement, o: SceneOptions, free: () => voi
   const items = o.items ?? ITEMS, stop = new AbortController();
   try {
     const data = await load([...new Set(items.map((i) => i.model))], stop.signal);
-    const s = new Living(canvas, gl, new Engine(canvas, data, items), items, o.reducedMotion ?? false, free);
+    const frost = new Frost();
+    // The cold colours are made while the shaders are.
+    if (o.winter) { void frost.palette(data.palette); void frost.sky((data.sky.image as { data: Uint8Array }).data, false); }
+    const s = new Living(canvas, gl, new Engine(canvas, data, items, frost), items, o.reducedMotion ?? false, free);
+    if (o.winter) await s.setWinter(true); // so that it does not open green
     return { scene: s, stats: s.stats };
   } catch (e) {
     stop.abort();
@@ -162,6 +167,8 @@ class Living implements IslandScene {
 
   constructor(private readonly canvas: HTMLCanvasElement, private readonly gl: WebGL2RenderingContext, private readonly e: Engine, private readonly items: Item[], private reduced: boolean, private readonly free: () => void) {
     this.crowd = new Crowd(new WalkMap(items), reduced);
+    this.e.flakes = !reduced;
+    this.e.onChange = () => { this.stale = true; this.wake(); };
     this.crowd.onRest = (id, r) => { for (const f of [...this.resters]) f(id, r); };
     this.stats = { frames: 0, last: 0, engine: e, crowd: this.crowd };
     const at = { signal: this.off.signal };
@@ -280,6 +287,8 @@ class Living implements IslandScene {
     this.wake();
   }
 
+  async setWinter(on: boolean): Promise<void> { if (!this.gone) await this.e.setWinter(on); }
+
   setTime(t: 'day' | 'night'): void {
     if (this.gone || t === this.wanted) return;
     this.wanted = t;
@@ -332,6 +341,7 @@ class Living implements IslandScene {
     if (this.gone || b === this.reduced) return;
     this.reduced = b;
     this.crowd.setReduced(b);
+    this.e.flakes = !b;
     if (b) {
       this.endIdle();
       if (this.turning) this.settle(this.turning.to);
@@ -361,6 +371,24 @@ class Living implements IslandScene {
       out.push(r);
     }
     return out;
+  }
+
+  firstPicture(): Promise<void> {
+    return new Promise((ok) => {
+      const off = this.on('drawn', () => {
+        if (this.e.night !== (this.wanted === 'night' ? 1 : 0)) return;
+        off();
+        const gl = this.gl, done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const look = (): void => {
+          if (this.gone || this.lost) return;
+          if (done && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) { setTimeout(look, 30); return; }
+          gl.deleteSync(done);
+          ok();
+        };
+        setTimeout(look);
+      });
+    });
   }
 
   on(ev: 'hit', f: (h: Hit) => void): () => void;

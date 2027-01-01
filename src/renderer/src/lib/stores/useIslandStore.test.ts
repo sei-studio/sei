@@ -188,8 +188,8 @@ describe('buildings', () => {
       opened[id] = useIslandStore.getState().box ?? useUiStore.getState().modal ?? useUiStore.getState().view;
     }
     expect(opened).toEqual({
-      portal: { kind: 'games-picker', characterId: 'a', shown: 'portal' },
-      arcade: { kind: 'games-picker', characterId: 'a', shown: 'arcade' },
+      portal: { kind: 'portal', characterId: 'a' },
+      arcade: { kind: 'arcade', characterId: 'a' },
       campfire: { kind: 'call', characterId: 'a' },
       tower: { kind: 'share-screen', characterId: 'a' },
       terminal: { kind: 'awaken' },

@@ -107,7 +107,7 @@ async function buildings() {
     check(`${kind}: closed`, (await panelKind(page)) === null && (await paused(page)) === 'false');
   }
   for (const [spot, sel] of [
-    ['portal', PICKER], ['campfire', '[data-island-panel="call"]'], ['tower', '[data-companion-switch]'],
+    ['portal', '[data-portal="all"]'], ['arcade', '[data-arcade]'], ['campfire', '[data-island-panel="call"]'], ['tower', '[data-companion-switch]'],
     ['guild', '[data-island-box="guild"]'], ['workshop', '[data-island-box="workshop"]'], ['house4', '[data-island-box="empty-house"]'],
   ]) {
     const before = await personAt(page, 'player');
@@ -123,10 +123,14 @@ async function buildings() {
 
   // The portal has another companion one click away.
   await clickBuilding(page, 'portal');
-  await page.locator('[data-companion-switch]').getByRole('button', { name: 'Lyra' }).click();
+  await page.locator('[data-portal-game="minecraft"]').first().click();
   await page.waitForTimeout(800);
-  check('portal, Lyra: the games are open with her', (await page.locator(`${PICKER} [data-companion-switch] [aria-pressed="true"]`).getAttribute('aria-label')) === 'Lyra');
+  await page.locator('[data-companions]').getByRole('button', { name: 'Lyra' }).click();
+  check('portal, Lyra: the game is open with her', (await page.locator('[data-companions] [aria-pressed="true"]').getAttribute('aria-label')) === 'Lyra');
   await shot(page, 'games');
+  await page.keyboard.press('Escape');
+  await page.waitForTimeout(800);
+  check('portal: Escape shows all games again', (await count(page, '[data-portal="all"]')) === 1);
   await page.keyboard.press('Escape');
   await page.waitForTimeout(300);
 

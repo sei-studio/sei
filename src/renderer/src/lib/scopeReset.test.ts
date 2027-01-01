@@ -85,6 +85,14 @@ describe('resetAccountScopedState', () => {
     expect(useUiStore.getState().gameFullscreen).toBe(false);
   });
 
+  it.each(['arcade', 'portal'] as const)('the %s goes too: it names a companion of the old account', async (kind) => {
+    const { useUiStore } = await import('./stores/useUiStore');
+    const { endLiveSurfaces } = await import('./scopeReset');
+    useUiStore.getState().navigate({ kind, characterId: 'sui' });
+    endLiveSurfaces();
+    expect(useUiStore.getState().view).toEqual({ kind: 'home' });
+  });
+
   it('with nothing live it does not hang up, and a screen that is not per-account stays', async () => {
     const { useVoiceStore } = await import('./stores/useVoiceStore');
     const { useUiStore } = await import('./stores/useUiStore');

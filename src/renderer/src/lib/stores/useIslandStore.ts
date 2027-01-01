@@ -8,6 +8,7 @@
 import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { UserConfig } from '@shared/characterSchema';
+import { keepSeason, readSeason, type Season } from '../islandSeason';
 import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
 import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
@@ -36,6 +37,9 @@ interface IslandState {
   box: IslandBox | null;
   /** The player's own figure as saved; island/figure/look.ts readLook() reads it. Null: the default one. */
   look: Record<string, unknown> | null;
+  /** Snow or green, once the player chose (lib/islandSeason.ts). */
+  season: Season | null;
+  setSeason: (v: Season) => void;
   /** What was typed to somebody in the town and not sent, by companion. */
   drafts: Readonly<Record<string, string>>;
   hydrate: (cfg: Pick<UserConfig, 'home_view' | 'island_rail' | 'island_look'>) => void;
@@ -82,6 +86,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   back: null,
   box: null,
   look: null,
+  season: readSeason(),
   drafts: {},
   scope: 0,
   hydrate: (cfg) => set({ homeView: homeViewOf(cfg), showRail: cfg.island_rail === true, look: cfg.island_look ?? null }),
@@ -95,6 +100,11 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   setShowRail: async (v) => {
     await save({ island_rail: v });
     set({ showRail: v });
+  },
+  setSeason: (v) => {
+    keepSeason(v);
+    set({ season: v });
+    track('island_season_changed', { to: v });
   },
   setLook: async (v, name) => {
     const { scope } = get();
