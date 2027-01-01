@@ -22,7 +22,7 @@ const length = (name: string): number => [...name].reduce((n, c) => n + (c > '\u
 /** Whether the large plate fits under the player's figure. */
 export const isShort = (name: string): boolean => length(name) <= 10;
 /** Smaller letters, so that the longest names are whole on the wall. */
-const isLong = (name: string): boolean => length(name) > 18;
+const isLong = (name: string): boolean => length(name) > 17;
 
 export function Plate({ title, big, off }: MarkProps): React.ReactElement | null {
   const t = useT();
