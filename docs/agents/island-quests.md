@@ -41,6 +41,8 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 | Calls, talk, first line | rows of the transcript | `main/quests/rows.ts` |
 | Together in a world, a party, Backseat | the times of the sessions, side by side | `atOnce` in `engine.ts` |
 | Chess | the moves that are kept with a finished game | `chessDone` |
+| Four in a Row | `event.four` in its row: every disc in order, read by playing them again | `fourDone` in `boards.ts` |
+| Fleet Battle | `event.fleet` in its row: every shot of both sides, hit or not, and which ship it sank | `fleetDone` in `boards.ts` |
 | Draw! | `event.draw` in its row: turn by turn, guessed or not | `draw/drawService.ts` |
 | Backseat games | `event.watched` in its row; before T904 only what was started from a tile | `watchedInRow` |
 | Minecraft | the game's message, by its code; near the companion a diamond picked up, an iron pickaxe held, wings worn | `observers/advancements.js`, `observers/deeds.js` |
@@ -55,6 +57,14 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 **The companion is told nothing of it.** The quest book has its own listener for the game's message (`observers/deeds.js`). Her chat handling (`behaviors/chat.js`) is not touched: to her an advancement is what it was before the quest book, almost always nothing. A line for it would be new prompt text for everybody, with and without the island.
 
 **Chess, and what a companion decides.** Giving up and agreeing to a draw are the companion's choice, and a player can talk it into them, so neither proves anything. A game it gave up is a win only when the board says so (`main/quests/chessWon.ts`): the player is at least a rook ahead, and after every move the companion could make still at least a minor piece, with no mate against the player. It also needs the ten moves that a game without a winner needs. Else it is a finished game without a winner. `chess.nobody` needs a draw by the rules (stalemate, repetition, fifty moves, too few pieces), never an agreed one.
+
+**Four in a Row and Fleet Battle** (`boards.ts`). The services write the moves into the row when a game ends, from the board in the main process; the winner is not written, it is worked out from the moves, and moves that do not end where the row says are no game (`bad_row`). A row from before this has no moves: it can be read as ever and proves nothing, not even time together.
+- Only the player can give up. That is never an end and never a win. After ten moves (discs, or turns in Fleet Battle) it was time together, as in chess. In Four in a Row it is a loss (for `four.revenge`) only when the board was lost: the companion has its four with the next disc, whatever the player does.
+- A game that was left, or cut off when the app was closed, is nothing: it proves nothing and does not stand between two wins either. So a player who leaves a bad round keeps the one they won before.
+- `four.revenge` is with the same companion, within a quarter of an hour. `four.twice` is two rounds won one after the other, with anybody and however many days apart (`Local.four`); a round that was lost, drawn or given up in between ends it.
+- `four.stop_three`: the companion would have had four with its next disc, the player put theirs there without winning by it, and won later. `star.five`: the line that won has five or more.
+- `fleet.three_hits` may go over two turns. `fleet.smallest_first` is the destroyer, the only ship with two places. `fleet.last_boats`: each side had one ship left at the same moment. `star.unhit`: won, and no ship of the player's was hit at all. The single deeds also count in a battle that was given up after ten turns.
+- For the island they are kinds of their own (`four`, `fleet` in `shared/grow`): they bring marble and glass, can be suggested as new, and no part of a house comes with them yet.
 
 **Together.** What a companion does with the player there counts too: the machine, the pot and the fire in Don't Starve Together are seen standing near the player, not who made them. Such a quest is worded as done together, never as "you did" (`words.ts`). In Minecraft the game's message and a thing in the player's hand say that the player has it, not how they came by it: the companion may have led them there, or handed them the iron or the pickaxe. So those are worded as done together too. What a companion gets does not count, and neither does a diamond that was thrown to the player, unless the game itself announces it.
 
@@ -79,6 +89,7 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 - A clock that was far ahead: the drawings go on counting when it is right again, but a quest that was finished or opened again meanwhile has that later date, and cannot be proven again before it.
 - Two drawings that were begun signed out and in the account are not added up when signing in: the larger number stays.
 - Two computers that were both offline and both finished the same quest: the companions of both get its points.
+- Four in a Row and Fleet Battle played before their rows had the moves cannot be proven.
 - Another player's companion looks like a person. The question may then have its name in it.
 
 ## Tests

@@ -62,6 +62,7 @@ import {
   randomFleetPlacement,
 } from '../../shared/battleshipIpc';
 import { turnFailureNeedsSetup, type MinigameTurnFailure } from '../../shared/minigameTurn';
+import { fleetGame } from '../../shared/quests/boards';
 import { loadAnalytics } from '../lazyAnalytics';
 import { getCharacter } from '../characterStore';
 import { loadConfig } from '../configStore';
@@ -1439,7 +1440,7 @@ function endSession(
         role: 'system',
         text: playSummaryText(name, zh ? BATTLESHIP_GAME_NAME_ZH : BATTLESHIP_GAME_NAME, durationMs, zh ? 'zh' : undefined),
         ts: answer ? Date.now() : endedAt,
-        event: { kind: 'play', game: BATTLESHIP_GAME_NAME, durationMs, result: resultText(s, result) },
+        event: { kind: 'play', game: BATTLESHIP_GAME_NAME, durationMs, result: resultText(s, result), fleet: fleetGame(s.history, result.reason === 'all-ships-sunk' ? undefined : result.reason) },
       };
       try {
         // The history has it at once; only the screen waits for the board.

@@ -39,6 +39,7 @@ import type {
 } from '../../shared/connect4Ipc';
 import { CONNECT4_ERR_MC_ACTIVE } from '../../shared/connect4Ipc';
 import { turnFailureNeedsSetup, type MinigameTurnFailure } from '../../shared/minigameTurn';
+import { fourGame } from '../../shared/quests/boards';
 import { loadAnalytics } from '../lazyAnalytics';
 import { getCharacter } from '../characterStore';
 import { loadConfig } from '../configStore';
@@ -1009,7 +1010,7 @@ function endSession(
         role: 'system',
         text: playSummaryText(name, zh ? CONNECT4_GAME_NAME_ZH : CONNECT4_GAME_NAME, durationMs, zh ? 'zh' : undefined),
         ts: Date.now(),
-        event: { kind: 'play', game: CONNECT4_GAME_NAME, durationMs, result: resultText(s, result) },
+        event: { kind: 'play', game: CONNECT4_GAME_NAME, durationMs, result: resultText(s, result), four: fourGame(s.history, s.playerColor, leftBy(result)) },
       };
       try {
         await chatStore.appendMessage(s.characterId, ev);
@@ -1025,6 +1026,9 @@ function endSession(
     void runGameOverTurn(s, Date.now()).catch(() => {});
   }
 }
+
+/** For the quest book (T904): how it was left before the rules ended it. */
+const leftBy = ({ reason }: CONNECT4Result): 'resign' | 'abandoned' | undefined => (reason === 'connect-four' || reason === 'draw' ? undefined : reason === 'resign' ? 'resign' : 'abandoned');
 
 /**
  * How the game ended, one sentence for the model on the play row (T829): with

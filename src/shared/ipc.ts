@@ -14,6 +14,7 @@
  *   - UI-SPEC §Defaults (channel naming)
  */
 
+import type { FleetGame, FourGame } from './quests/boards';
 import type { DrawDone } from './quests/facts';
 import type { QuestsApi } from './quests/view';
 import type { FaceCue, FacepackDevInfo, FacepackManifest } from './facepack';
@@ -684,6 +685,9 @@ export interface ChatMessage {
         /** T904, for the quest book only: how a game of Draw! went (no words, no pictures), and what a shared screen showed (an id of our own list, never a title). */
         draw?: DrawDone;
         watched?: { kind: string; game?: string };
+        /** T904, for the quest book and the island only: the moves of the two board games, never shown to the model (that is `result`). */
+        four?: FourGame;
+        fleet?: FleetGame;
         result?: string;
       }
     | { kind: 'call'; durationMs: number };
