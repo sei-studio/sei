@@ -89,6 +89,8 @@ export interface SummonFailureInfo {
   game?: string;
   /** 261203 (T615): the bot's Fabric registry sync outcome, when it reported one. */
   fabricSync?: unknown;
+  /** T915: why the bot process died (closed lists, see crashCause.ts). */
+  crash?: { crash_code: string; crash_class: string; crash_stage: string };
 }
 
 const FABRIC_SYNC_STATUSES = new Set<FabricSyncOutcome['status']>(['joined', 'accepted', 'refused', 'n/a']);
@@ -501,6 +503,7 @@ export function buildSummonDiagnostic(
   };
   if (info.reclassifiedFrom) diag.reclassified_from = info.reclassifiedFrom;
   if (info.boot) Object.assign(diag, bootPhaseProps(info.boot));
+  if (info.crash) Object.assign(diag, info.crash);
   if (info.game === 'minecraft') Object.assign(diag, fabricSyncProps(info.fabricSync));
   if (!omitsHeavyText(info.errorClass, info.phase)) {
     const r = { botName: info.botName, playerNames: info.playerNames };

@@ -49,8 +49,8 @@ function digContext(bot) {
 // unbreakable in survival (bedrock). null means we could not compute it.
 export function digTimeWith(block, item, ctx) {
   if (typeof block?.digTime !== 'function') return null
-  const ench = (item?.enchants ?? []).concat(ctx.helmet)
   try {
+    const ench = (item?.enchants ?? []).concat(ctx.helmet)
     return block.digTime(item ? item.type : null, ctx.creative, ctx.inWater, ctx.notOnGround, ench, ctx.effects)
   } catch (_) { return null }
 }

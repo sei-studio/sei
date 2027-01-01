@@ -297,6 +297,8 @@ describe('renderer, child process and hang events', () => {
     r.onChildGone({ type: 'GPU', reason: 'crashed', exitCode: 1, name: 'GPU' });
     r.onChildGone({ type: 'Utility', reason: 'crashed', exitCode: 1, serviceName: 'sei-bot-0f3c9a2e-1111' });
     r.onChildGone({ type: 'Utility', reason: 'killed', exitCode: 9, serviceName: 'sei-bot-abc' });
+    // What Electron really sends for utilityProcess.fork({ serviceName: 'sei-bot-abc' }) (T915).
+    r.onChildGone({ type: 'Utility', reason: 'killed', exitCode: 1, serviceName: 'node.mojom.NodeService', name: 'sei-bot-abc' });
     expect(events).toHaveLength(1);
     expect(events[0].props).toMatchObject({ kind: 'child_gone', process_type: 'gpu', service: 'GPU', reason: 'crashed' });
     const log = crashLog();

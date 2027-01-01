@@ -70,6 +70,30 @@ flush runs before `supervisor.shutdown()`, so it is bounded
 and with PostHog unreachable quit hung that long with the bot still in the
 world.
 
+**Why a bot process died (T915).** `bot_session_ended`, `bot_session_failed`
+and `summon_failed` carry `crash_code`, `crash_class` and `crash_stage` when the
+bot process ended in an error. All three are closed lists
+(`src/main/crashCause.ts`), never a message, path or name: an errno (`EBUSY`,
+`EPERM`, `EADDRINUSE`, ...) or a kind (`module_load`, `config_parse`,
+`json_parse`, `code_error`, `out_of_memory`, `native_crash`, `no_error_output`),
+the error's class, and the last boot phase reached (`start` = none, `in_world` =
+after the join). The bot sends the raw `{kind, name, code}` with its BOT_CRASH
+lifecycle error (`src/bot/crashFacts.js`); main validates it, and reads the exit
+code and the output only when the bot could not speak. The player's own bot log
+gets the same three values as its last line.
+
+- `exit_code: 1` with Chromium's reason `killed` is NOT an outside kill. Our own
+  crash handler exits with 1, and Windows calls every exit code 1 "killed".
+  `no_error_output` is the one that points outside the app.
+- `character_summoned` is sent after the join, so "died 0.5 s after
+  `character_summoned`" is 0.5 s into the world, not into the process start.
+- `error_class` of a dead process is decided on the line that names the error.
+  The whole tail used to be matched: a bug thrown from a timer became
+  BOT_START_TIMEOUT (`Timeout.run` in its stack) until T915, so do not read older
+  `mid_session` / `fork` classes as what happened; read `stderr_tail`.
+- A throw inside a timer or event callback of the body ends the whole bot. New
+  watchers catch and log, as `startAutoArmor` does.
+
 **World wait (261130).** A summon into a game whose world is not open waits
 for it (BotStatus `connecting` / `stage: 'waiting_world'`, "Waiting for your
 world...") instead of failing with LAN_NOT_OPEN / GAME_WORLD_NOT_OPEN, and a
