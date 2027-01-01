@@ -373,6 +373,24 @@ class Living implements IslandScene {
     return out;
   }
 
+  firstPicture(): Promise<void> {
+    return new Promise((ok) => {
+      const off = this.on('drawn', () => {
+        if (this.e.night !== (this.wanted === 'night' ? 1 : 0)) return;
+        off();
+        const gl = this.gl, done = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+        gl.flush();
+        const look = (): void => {
+          if (this.gone || this.lost) return;
+          if (done && gl.getSyncParameter(done, gl.SYNC_STATUS) !== gl.SIGNALED) { setTimeout(look, 30); return; }
+          gl.deleteSync(done);
+          ok();
+        };
+        setTimeout(look);
+      });
+    });
+  }
+
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   on(ev: 'drawn', f: () => void): () => void;
   on(ev: 'rest', f: (id: string, r: 'arrived' | 'stuck') => void): () => void;
