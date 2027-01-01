@@ -155,3 +155,39 @@ describe('a resting town', () => {
     expect(screen.pictures).toBe(0);
   });
 });
+
+describe('a town with a slow pace (the desktop)', () => {
+  /** Lets a second go by: the browser's refreshes every 16 ms, and the timers between them. */
+  const second = async (): Promise<number> => {
+    const before = screen.pictures;
+    for (let t = 0; t < 1000; t += 16) { clock += 16; const f = frames; frames = []; f.forEach((g) => g(clock)); await vi.advanceTimersByTimeAsync(16); }
+    return screen.pictures - before;
+  };
+  const moving = async (): Promise<Awaited<ReturnType<typeof openScene>>['scene']> => {
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    const { scene } = await openScene(canvas());
+    await settle();
+    // Somebody is always on the way, so there is always a next picture.
+    (scene as unknown as { crowd: object }).crowd = new Proxy((scene as unknown as { crowd: object }).crowd, { get: (c, k) => (k === 'moving' ? true : Reflect.get(c, k, c)) });
+    return scene;
+  };
+  it('never draws more often than it may, and not much less', async () => {
+    const scene = await moving();
+    for (const n of [10, 20, 30]) {
+      scene.setPace(n);
+      await second();
+      const got = await second();
+      expect(got).toBeLessThanOrEqual(n + 2);
+      expect(got).toBeGreaterThanOrEqual(n * 0.7);
+    }
+  });
+  it('draws as before without one', async () => {
+    const scene = await moving();
+    const plain = await second();
+    scene.setPace(10);
+    await second();
+    scene.setPace(null);
+    await second();
+    expect(Math.abs((await second()) - plain)).toBeLessThanOrEqual(2);
+  });
+});

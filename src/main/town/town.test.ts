@@ -8,7 +8,7 @@ import { _setUserDataOverride } from '../paths';
 import { beginScopeSwitch, drainScopedWrites } from '../profile/scopeBarrier';
 import { growBeforeWipe, growLook, initGrow } from './grow';
 import { partyCards } from './partyCards';
-import { growsFor, initTown, townForget, townBuilt, townForgetIn, townForTurn, townOrder, townShown, townView, type TownWorld } from './town';
+import { growsFor, initTown, townForDesk, townForget, townBuilt, townForgetIn, townForTurn, townOnDesk, townOrder, townShown, townView, type TownWorld } from './town';
 import { readTown } from './townStore';
 import type { Seen } from '../../shared/townDay';
 import type { Growth, News } from '../../shared/grow';
@@ -27,7 +27,7 @@ vi.mock('../lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture() {} 
 
 let dir: string;
 beforeEach(async () => { vi.stubEnv('VITE_SEI_ISLAND', '1'); dir = await mkdtemp(path.join(tmpdir(), 'sei-town-')); _setUserDataOverride(dir); });
-afterEach(async () => { vi.useRealTimers(); disk.locked.clear(); disk.noCopy = false; initTown(null); await drainScopedWrites(); _setUserDataOverride(null); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
+afterEach(async () => { vi.useRealTimers(); await townOnDesk(false); disk.locked.clear(); disk.noCopy = false; initTown(null); await drainScopedWrites(); _setUserDataOverride(null); vi.unstubAllEnvs(); await rm(dir, { recursive: true, force: true }); });
 
 describe('what the island reports', () => {
   /** Each question for the config waits until it is let go. */
@@ -402,5 +402,52 @@ describe('the town and what grows on it, on the same disk', () => {
     expect([Object.keys(town.beings), Object.keys(town.note)].flat()).not.toContain(who);
     expect(JSON.stringify(town.beings)).not.toContain(`"${who}"`);
     expect(asksFor(growth, who)).toEqual([]);
+  });
+});
+
+describe('the island on the desktop (T904)', () => {
+  const cfg = { home_view: 'island' as const, preferred_name: 'Mika', added_default_ids: [], added_world_ids: [] };
+  const two = [{ id: 'sui', name: 'Sui' }, { id: 'ann', name: 'Ann' }];
+  const changed = vi.fn();
+  beforeEach(() => { changed.mockClear(); initTown({ party: async () => two, config: async () => cfg, doingOf: () => null, changed, gesture() {} }); });
+
+  it('shows nothing of it before it is there, and the same town as the window then', async () => {
+    expect(await townForDesk()).toBeNull();
+    await townOnDesk(true);
+    const alone = await townForDesk();
+    expect(Object.keys(alone!.snapshot.figures).sort()).toEqual(['ann', 'sui']);
+    await townShown(true);
+    const window = await townView({ seen: 'open', playerAt: 'jetty' });
+    const both = await townForDesk();
+    expect(both!.snapshot.figures).toEqual(window!.figures);
+    expect(both!.playerAt).toBe('jetty');
+  });
+  it('lets the day go on without the window, and stops with the desktop', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date(2027, 0, 5, 10) });
+    await townOnDesk(true);
+    await townForDesk();
+    changed.mockClear();
+    await vi.advanceTimersByTimeAsync(4 * 3600_000);
+    expect(changed).toHaveBeenCalled();
+    await townOnDesk(false);
+    changed.mockClear();
+    await vi.advanceTimersByTimeAsync(4 * 3600_000);
+    expect(changed).not.toHaveBeenCalled();
+    expect(await townForDesk()).toBeNull();
+  });
+  it('goes on when the window closes', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'], now: new Date(2027, 0, 5, 10) });
+    await townShown(true);
+    await townView({ seen: 'open', playerAt: 'bridge' });
+    await townOnDesk(true);
+    await townForDesk();
+    await townShown(false);
+    changed.mockClear();
+    await vi.advanceTimersByTimeAsync(4 * 3600_000);
+    expect(changed).toHaveBeenCalled();
+  });
+  it('gives a companion nothing to do in a town the window does not show', async () => {
+    await townOnDesk(true);
+    expect(await townForTurn('sui', cfg, { inGame: false })).toBeNull();
   });
 });
