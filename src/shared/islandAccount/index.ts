@@ -4,6 +4,7 @@ import type { Answer, AnswerProblem, Letter } from './letters';
 
 export * from './book';
 export * from './letters';
+export * from './levels';
 
 /**
  * `local`: nobody is signed in, it stays on this computer. `waiting`: the account was not asked yet, so a new computer may still be about

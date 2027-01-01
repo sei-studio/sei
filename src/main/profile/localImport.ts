@@ -56,6 +56,7 @@ import { DEFAULT_CHARACTER_UUIDS } from '../defaultCharacters';
 import { atomicWrite } from '../../bot/brain/storage/atomicWrite.js';
 import { withFileLock } from '../../bot/brain/storage/fileLock.js';
 import { islandAccount } from '../islandAccount/current';
+import { questsImported } from '../quests/current';
 
 const logger = {
   info: (m: string) => console.log(`[sei] local-import: ${m}`),
@@ -410,6 +411,7 @@ export async function importLocalProfileInto(
     charPath: (id: string) => path.join(targetRoot, 'characters', `${id}.json`),
   };
   const scopeMoved = (): boolean => getActiveScope() !== targetScope;
+  const older: string[] = [];
 
   for (const id of ids) {
     // saveCharacterRaw writes through the ACTIVE scope; if the account changed
@@ -421,6 +423,7 @@ export async function importLocalProfileInto(
     try {
       // Memories first, always merged (never replaced). saveCharacterRaw
       // pre-creates an empty target memory dir, which the merge treats as empty.
+      older.push(id);
       await mergeMemoryDir(localMemoryDir(id), target.memoryDir(id));
       await mergeKnowledgeDir(localKnowledgeDir(id), target.knowledgeDir(id));
 
@@ -500,6 +503,9 @@ export async function importLocalProfileInto(
       );
     }
   }
+
+  // T904: the quest book has read the account's transcripts up to a time these rows are older than.
+  if (older.length > 0) await questsImported(targetScope, older);
 
   // T845: what was done on the island before signing in. Only when all of the local profile was taken over.
   if (imported.length > 0 && failed.length === 0 && !opts?.characterIds && !scopeMoved()) await bringIsland(targetScope);

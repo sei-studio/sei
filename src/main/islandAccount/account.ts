@@ -18,6 +18,8 @@ import {
   type AccountSync, type Answer, type AnswerResult, type Book, type BookCode, type GameAction, type IslandAccountChanged, type IslandAccountView, type Letter, type PlayerAction,
 } from '../../shared/islandAccount';
 import { isNewerGrowth, joinGrowth, savedGrowth } from '../../shared/islandAccount/growth';
+import { joinLocal } from '../../shared/quests/local';
+import { questsBrought } from '../quests/current';
 import { CloudError, isDown, type Head, type IslandCloud, type Part, type SaveRow, type SendOutcome } from './cloud';
 import { pictureOf, putAside, readInbox, readOwner, readPicture, readSaved, removeFiles, removeOwner, writeInbox, writeOwner, writePicture, writeSaved, type Inbox, type Saved } from './files';
 
@@ -78,7 +80,8 @@ export interface AccountWorld {
   /** 0 to 1. */
   random(): number;
 }
-interface Turn {
+/** Whose island it is right now. */
+export interface Turn {
   scope: string;
   turn: number;
   dir: string;
@@ -210,6 +213,26 @@ export class IslandAccount {
     if (r.changed) this.pushSoon(t);
     const view = await this.view(t, r.book);
     return view && { code: r.code, view };
+  }
+
+  /** The account that is open now, for something that has to be read before `quests` can be asked. Null: not while it changes. */
+  moment(): Turn | null {
+    return this.w.switching() ? null : this.here();
+  }
+  /** The quests look at the book and change it, together with what only this computer keeps for them. Null: another account is open by now, or a newer Sei wrote it. */
+  async quests<T>(t: Turn, fn: (s: Saved) => T): Promise<{ out: T; book: Book; local: Saved['quests'] } | null> {
+    let changed = false;
+    const r = await this.withBook(t, (s) => {
+      const was = s.book;
+      const out = fn(s);
+      changed = s.book !== was;
+      return { out, book: s.book, local: s.quests };
+    });
+    if (r && changed) {
+      this.pushSoon(t);
+      this.w.changed({ growth: false, card: false });
+    }
+    return r;
   }
 
   // ── the inbox ─────────────────────────────────────────────────────────
@@ -725,6 +748,7 @@ export class IslandAccount {
     });
     const brought = await this.withBook(t, (s) => {
       s.book = mergeBooks(s.book, asOldest(local.book));
+      s.quests = joinLocal(s.quests, local.quests);
       return s.book.card.picture.is ?? 'none';
     });
     if (!brought) return false;
@@ -736,6 +760,7 @@ export class IslandAccount {
       await writeOwner(from, { to: target, done: true });
       await this.cleared();
     });
+    questsBrought(target);
     this.w.changed({ growth: old !== null, card: false });
     if (this.shown) void this.sync().catch(() => {});
     return true;

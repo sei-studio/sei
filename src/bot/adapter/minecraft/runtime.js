@@ -31,6 +31,7 @@ import { classifyConnectError } from './errors.js'
 import { mcUsernameFromName } from '../../names.js'
 import { bootMarks, markBoot } from '../../bootTiming.js'
 import { configurePovStackLoader, loadPovStack } from './render/povStackLoader.js'
+import { watchDeeds } from './observers/deeds.js'
 import { sessionActionStats } from '../../brain/actionStats.js'
 
 /**
@@ -156,7 +157,7 @@ export async function worldAnswers(ping, { timeouts = LIVENESS_PING_TIMEOUTS_MS,
  * @returns {Promise<import('../../brain/types.js').RuntimeHandle>}
  */
 export async function createRuntime(config, hooks) {
-  const { logger, createBrain, onBrainReady, onBrainLost, onConnected, onDisconnected, onError, onDashboard, emitVisionCapability } = hooks
+  const { logger, createBrain, onBrainReady, onBrainLost, onConnected, onDisconnected, onError, onDashboard, emitVisionCapability, postPortMessage } = hooks
   const mc = config.adapter.minecraft
   // The render-stack loader's timing line goes to the bot log (diagnostics).
   configurePovStackLoader({ log: (m) => logger.info(m) })
@@ -552,6 +553,8 @@ export async function createRuntime(config, hooks) {
     try { _bot._sei_startChat?.(null) } catch (err) {
       logger.warn(`startChat hookup failed: ${err && err.message}`)
     }
+    // T904: what the player does here, for the quest book.
+    watchDeeds(_bot, config, postPortMessage)
   }
 
   function makeHandle() {

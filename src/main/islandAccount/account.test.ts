@@ -456,6 +456,15 @@ describe('without a connection or an account', () => {
     expect(await one.account.bringLocal(B)).toBe(false);
     expect(await one.account.bringLocal(LOCAL)).toBe(false);
   });
+  it('brings along what the quest book keeps on this computer: the question, the names, the winters (T904 review)', async () => {
+    const one = computer('1', LOCAL);
+    const ask = { names: ['Kai', 'Tom'], deeds: [{ by: 'Kai', id: 'minecraft.diamond', who: 'x', at: T0 }] };
+    await one.account.quests(one.account.moment()!, (s) => void (s.quests = { ...s.quests, read: { x: T0 }, ask, names: { me: [], alone: ['Kai'], others: ['Ben'] }, winters: { w: { at: T0, day: 23, next: 36, winter: { at: T0, missed: 1, died: false } } } }));
+    one.to(A);
+    await one.account.quests(one.account.moment()!, (s) => void (s.quests = { ...s.quests, read: { y: T0 } }));
+    expect(await one.account.bringLocal(A)).toBe(true);
+    expect((await one.account.quests(one.account.moment()!, () => null))!.local).toMatchObject({ read: { y: T0 }, ask, names: { me: [], alone: ['Kai'], others: ['Ben'] }, winters: { w: { at: T0, day: 23, next: 36, winter: { at: T0, missed: 1, died: false } } } });
+  });
   it('puts a broken file aside and starts from the account', async () => {
     const one = computer('1');
     await finish(one, 'q1');

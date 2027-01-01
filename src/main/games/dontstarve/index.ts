@@ -247,6 +247,7 @@ export function createDontStarveGameModule(overrides: Partial<DstModuleDeps> = {
       }
       return {
         session: hb.session,
+        worldSession: watcher.worldSession() ?? hb.session,
         label: hb.world || 'Your world',
         day: hb.day,
         season: hb.season,

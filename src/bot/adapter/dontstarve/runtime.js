@@ -47,6 +47,7 @@ import { isDarknessHit } from './darkness.js'
 import { lightFacts } from './danger.js'
 import { createRespawnPolicy, describeDeathCause, sanitizeDeathCause, MAX_RESPAWNS, QUICK_DEATH_MS } from './respawn.js'
 import { createWorldPause } from './worldPause.js'
+import { watchDstDeeds } from './deeds.js'
 
 const MAX_BODY_BYTES = 65_536
 const REPORT_MARGIN_MS = 3_000
@@ -134,6 +135,7 @@ export function adapterConfigFrom({ joinTarget, botUsername, character }) {
   return {
     username: botUsername,
     session: typeof jt.session === 'string' ? jt.session : '',
+    worldSession: typeof jt.worldSession === 'string' ? jt.worldSession : '',
     label: typeof jt.label === 'string' ? jt.label : '',
     day: Number.isFinite(jt.day) ? jt.day : 1,
     season: typeof jt.season === 'string' ? jt.season : '',
@@ -242,6 +244,8 @@ export function createDstLink({ dst, logger = console, holdMs = null, resultTime
     /** The body's entity guid in the world (from `spawned`), or null. */
     get guid() { return bodyGuid },
     session: dst?.session ?? '',
+    /** The master shard's id: `session` is the one she spawned on, and the caves have their own. */
+    worldSession: dst?.worldSession ?? '',
     body: { fight: true, followLabel: dst?.nearName || null },
     playerName: () => dst?.nearName || null,
     playerUserid: () => dst?.nearUserid || '',
@@ -686,6 +690,8 @@ export async function createRuntime(config, hooks) {
     else if (edge === 'release') holdBrain(false)
   })
   link.events.on('attacked', (p) => { if (isDarknessHit(p, link.state)) _lastDarkHitAt = Date.now() })
+  // T904: for the quest book.
+  if (typeof postPortMessage === 'function') watchDstDeeds(link, postPortMessage)
   // T767: the death event arrives after the body dropped everything, so the
   // last living observation is what she had on her.
   link.events.on('obs', () => {

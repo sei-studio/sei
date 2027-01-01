@@ -60,6 +60,7 @@ import path from 'node:path';
 import type Anthropic from '@anthropic-ai/sdk';
 import { raiseUsageLimitPopup } from '../chat/usageLimit';
 import type { ChatMessage, ChatSendResult, LogBatch, SpokenLineContext } from '../../shared/ipc';
+import type { DrawDone } from '../../shared/quests/facts';
 import { isCallActive } from '../voice/callState';
 import {
   CANVAS_H,
@@ -424,6 +425,8 @@ interface Session {
   chat: DrawChatMessage[];
   scores: { player: number; ai: number };
   gallery: DrawGalleryEntry[];
+  /** T904: how the turns went, for the quest book. '-': nothing was drawn. */
+  deeds: Omit<DrawDone, 'done' | 'won'>;
   guessed: boolean;
   poll: NodeJS.Timeout | null;
   turnTimer: NodeJS.Timeout | null;
@@ -662,6 +665,7 @@ async function newSession(
     chat: [],
     scores: { player: 0, ai: 0 },
     gallery: [],
+    deeds: { shown: '', guess: '' },
     guessed: false,
     poll: null,
     turnTimer: null,
@@ -1088,7 +1092,7 @@ async function recordFinishedGame(
     role: 'system',
     text: playSummaryText(s.aiName, 'Draw!', durationMs, s.language === 'zh' ? 'zh' : undefined),
     ts: Date.now(),
-    event: { kind: 'play', game: 'Draw!', durationMs },
+    event: { kind: 'play', game: 'Draw!', durationMs, draw: { ...s.deeds, done: reason === 'completed', won: reason === 'completed' && s.scores.player > s.scores.ai } },
   } as ChatMessage;
   try {
     await chatStore.appendMessage(s.characterId, ev);
@@ -1202,6 +1206,9 @@ function endTurn(s: Session, guessed: boolean): void {
     else s.scores.player += 1;
   }
   captureTurn(s, guessed ? 'guessed' : 'timeout');
+  s.deeds[drawer === 'player' ? 'shown' : 'guess'] += guessed ? '1' : s.strokes.length ? '0' : '-';
+  if (guessed && drawer === 'ai' && Date.now() - s.turnStartedAt < 10_000) s.deeds.fast = true;
+  if (guessed && drawer === 'player' && s.strokes.length === 1) s.deeds.line = true;
   if (s.intro && drawer === s.firstDrawer) markIntroSeen(s);
 
   s.gallery.push({

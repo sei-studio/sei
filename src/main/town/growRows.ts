@@ -12,10 +12,12 @@ const PIECE = 256 * 1024;
 const LF = 10;
 /** The island counts what the player and the app wrote. Quotes inside a text are escaped, so this is never part of one. */
 const HERS = '"role":"companion"';
+/** Except a line that a saved moment belongs to (the quest book). */
+const CLIP = '"clip":{';
 
 function parse(line: string, all: boolean): ChatMessage | null {
   // The first time, half of the file is what the companion said: not worth taking apart.
-  if (!line.trim() || (all && line.slice(0, 160).includes(HERS))) return null;
+  if (!line.trim() || (all && line.slice(0, 160).includes(HERS) && !line.includes(CLIP))) return null;
   try {
     return JSON.parse(line) as ChatMessage;
   } catch {

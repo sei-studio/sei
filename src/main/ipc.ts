@@ -63,6 +63,7 @@ import { TOWN_PLACES, type TownPlace } from '../shared/town';
 import { playerActionSchema } from '../shared/islandAccount';
 import { islandAccountShowing, islandAccountShown } from './islandAccount/current';
 import { growAct, growBeforeWipe, growLook } from './town/grow';
+import { quests, questsShown } from './quests/current';
 import { growActionSchema } from './town/growAction';
 import { townArrived, townAttend, townForget, townIsOn, townOrder, townShown, townView } from './town/town';
 import { listCharacters, getCharacter, expandAndSaveCharacter, saveCharacter, deleteCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation } from './characterStore';
@@ -3419,6 +3420,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       if (typeof arg !== 'boolean') return;
       void townShown(arg).catch(() => {});
       islandAccountShown(arg);
+      questsShown(arg);
     });
     ipcMain.handle(IpcChannel.town.view, (_event, arg: unknown) =>
       townView(z.object({ seen: z.enum(['open', 'covered', 'closed']), playerAt: placeOrNull }).parse(arg)),
@@ -3437,7 +3439,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ipcMain.handle(IpcChannel.town.growLook, async () => ((await townIsOn()) ? growLook() : null));
     ipcMain.handle(IpcChannel.town.growAct, async (_event, arg: unknown) => {
       const a = growActionSchema.parse(arg);
-      return (await townIsOn()) ? growAct(a) : null;
+      if (!(await townIsOn())) return null;
+      const r = await growAct(a);
+      if (r.code === 'ok' && a.do === 'give') void quests()?.gave(a.who).catch(() => {});
+      return r;
     });
   }
 
@@ -3448,7 +3453,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ipcMain.handle(IpcChannel.islandAccount.look, async () => (await account())?.look() ?? null);
     ipcMain.handle(IpcChannel.islandAccount.act, async (_event, arg: unknown) => {
       const a = playerActionSchema.parse(arg);
-      return (await account())?.act(a) ?? null;
+      const mine = await account();
+      if (!mine) return null;
+      // The quest book knows more about these two than the book itself.
+      const q = quests();
+      if (q && (a.do === 'reset' || a.do === 'wear')) {
+        const r = await (a.do === 'reset' ? q.reset(a.quest) : q.wear(a.title)), view = r && (await mine.look());
+        return r && view && { code: r.code, view };
+      }
+      return mine.act(a);
     });
     ipcMain.handle(IpcChannel.islandAccount.letters, async () => (await account())?.letters() ?? null);
     ipcMain.handle(IpcChannel.islandAccount.read, async (_event, arg: unknown) => {
@@ -3462,6 +3475,25 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     ipcMain.handle(IpcChannel.islandAccount.answer, async (_event, arg: unknown, text: unknown) => {
       const id = letterId.parse(arg), body = z.string().max(20_000).parse(text);
       return (await account())?.answer(id, body) ?? null;
+    });
+  }
+
+  // T904: the quest book. The window asks and chooses; what is done only the main process finds out.
+  {
+    const book = async () => ((await townIsOn()) ? quests() : null);
+    const id = z.string().min(1).max(96);
+    ipcMain.handle(IpcChannel.quests.look, async () => (await book())?.look() ?? null);
+    ipcMain.handle(IpcChannel.quests.reset, async (_event, arg: unknown) => {
+      const quest = id.parse(arg);
+      return (await book())?.reset(quest) ?? null;
+    });
+    ipcMain.handle(IpcChannel.quests.wear, async (_event, arg: unknown) => {
+      const title = id.nullable().parse(arg);
+      return (await book())?.wear(title) ?? null;
+    });
+    ipcMain.handle(IpcChannel.quests.iAm, async (_event, arg: unknown) => {
+      const name = z.string().max(32).nullable().parse(arg);
+      return (await book())?.iAm(name) ?? null;
     });
   }
 

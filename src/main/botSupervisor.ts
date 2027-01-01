@@ -437,6 +437,8 @@ export interface BotSupervisorOptions {
    * validates. Optional — undefined no-ops.
    */
   onActionStats?: (characterId: string, stats: unknown) => void;
+  /** T904: something the player did in the game, for the quest book (main/quests). */
+  onDeed?: (characterId: string, deed: unknown) => void;
   /**
    * 261104: the DST bot's lives counters ({type:'dst-lives'} after every
    * death and respawn). Forwarded RAW; main validates. Optional.
@@ -1733,6 +1735,10 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       // 261011: action-outcome telemetry snapshot. Not a BotStatus event.
       if ((data as { type?: string }).type === 'action-stats') {
         try { opts.onActionStats?.(characterId, (data as { stats?: unknown }).stats); } catch { /* telemetry never breaks the session */ }
+        return;
+      }
+      if ((data as { type?: string }).type === 'deed') {
+        try { opts.onDeed?.(characterId, data); } catch { /* never breaks the session */ }
         return;
       }
       // 261106: one player turn's reply latency (shape only), re-validated

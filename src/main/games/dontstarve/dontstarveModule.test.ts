@@ -50,6 +50,10 @@ describe('dontstarve GameModule', () => {
     expect(jt!.survivors.c1.brief).toMatch(/You are playing as Wigfrid/);
     expect(jt!.defaultBrief).toMatch(/You are playing as Wilson/);
     expect(mod.getWorldState()).toMatchObject({ kind: 'open', worldName: 'Sunny' });
+    // T904: the host is in the caves, which have an id of their own. The world keeps the one of the forest.
+    watcher.handleHello({ session: 'FOREST', mastershard: true, caves: false, players: [] });
+    watcher.handleHello({ session: 'CAVES', mastershard: false, caves: true, players: [{ userid: 'KU_1', name: 'Steve' }] });
+    expect(mod.getJoinTarget({ userConfig: cfg, skinServerBaseUrl: null })).toMatchObject({ session: 'CAVES', worldSession: 'FOREST' });
   });
 
   it('turns a dst-listen report into a summon offer on the next heartbeat, using the stored pick', async () => {

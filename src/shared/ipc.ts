@@ -14,6 +14,8 @@
  *   - UI-SPEC §Defaults (channel naming)
  */
 
+import type { DrawDone } from './quests/facts';
+import type { QuestsApi } from './quests/view';
 import type { FaceCue, FacepackDevInfo, FacepackManifest } from './facepack';
 import type { SeilinkDevInfo, SeilinkPack, SeilinkRoomPayload } from './seilinkPack';
 import type { RoomState } from './seilinkRoom';
@@ -673,6 +675,9 @@ export interface ChatMessage {
         chess?: ChessReplayData;
         recap?: string;
         lines?: Array<{ who: 'player' | 'you' | 'other'; text: string }>;
+        /** T904, for the quest book only: how a game of Draw! went (no words, no pictures), and what a shared screen showed (an id of our own list, never a title). */
+        draw?: DrawDone;
+        watched?: { kind: string; game?: string };
       }
     | { kind: 'call'; durationMs: number };
   /**
@@ -2995,6 +3000,7 @@ export interface RendererApi {
   };
   /** T845: what the account remembers of the island, and the inbox. docs/agents/island-account.md. */
   islandAccount: IslandAccountApi;
+  quests: QuestsApi;
   /** Push (T746): a background retry gave the character its portrait (and placeholder skin). */
   onCharacterPortraitRetried(cb: (push: { characterId: string }) => void): Unsubscribe;
 
@@ -4667,6 +4673,15 @@ export const IpcChannel = {
     answer: 'island-account:answer',
     /** Push: IslandAccountChanged, something came from the account. */
     changed: 'island-account:changed',
+  },
+  // T904: the quest book (src/main/quests/, docs/agents/island-quests.md). Null while the island is not the home.
+  quests: {
+    look: 'quests:look',
+    reset: 'quests:reset',
+    wear: 'quests:wear',
+    iAm: 'quests:i-am',
+    /** Push: QuestsDone. */
+    done: 'quests:done',
   },
   // Chess minigame (260710) — request/response pairs are character-scoped;
   // `state` and `download` are pushes (main → renderer). Protocol details in
