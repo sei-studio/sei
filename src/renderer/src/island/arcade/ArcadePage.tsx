@@ -20,6 +20,9 @@ import { MachineView } from './MachineView';
 /** Without a machine by then the page is used without it. */
 const LATE_MS = 1500;
 
+/** Letters of the longest word: a button as wide as that word makes it smaller before it breaks it (Arcade.module.css). */
+const longest = (name: string): number => Math.max(...name.split(/\s+/).map((w) => w.length));
+
 const at = (r: Rect): React.CSSProperties => ({ left: r.x, top: r.y, width: r.w, height: r.h });
 
 export function ArcadePage({ view }: { view: PlaceView }): React.ReactElement {
@@ -69,7 +72,7 @@ export function ArcadePage({ view }: { view: PlaceView }): React.ReactElement {
                 onPointerLeave={() => setOver(-1)}
                 data-arcade-game={def.id}
               >
-                <span>{t(def.name)}</span>
+                <span style={{ '--letters': longest(t(def.name)) } as React.CSSProperties}>{t(def.name)}</span>
               </button>
             );
           })}
