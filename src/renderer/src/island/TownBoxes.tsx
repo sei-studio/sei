@@ -105,7 +105,7 @@ function change(id: string, what: 'look' | 'voice'): void {
 }
 
 /** The companions the player made, and what can be changed about them. */
-function Workshop({ party }: { party: readonly Character[] }): React.ReactElement {
+function Workshop({ party, partyFull }: { party: readonly Character[]; partyFull: boolean }): React.ReactElement {
   const t = useT();
   const userId = useAuthStore((s) => (s.state.kind === 'signed_in' ? s.state.user.id : null));
   const own = party.filter((c) => profileKind(c, userId) === 'custom');
@@ -132,7 +132,7 @@ function Workshop({ party }: { party: readonly Character[] }): React.ReactElemen
         </div>
       ) : (
         <div className={styles.placeRow}>
-          <button type="button" className={styles.main} onClick={() => openTerminal(false)}>
+          <button type="button" className={styles.main} onClick={() => openTerminal(partyFull)}>
             {t('Create your own')}
           </button>
         </div>
@@ -144,6 +144,8 @@ function Workshop({ party }: { party: readonly Character[] }): React.ReactElemen
 export interface PlaceBoxProps {
   box: Extract<IslandBox, { kind: 'guild' | 'workshop' | 'empty-house' | 'your-house' }>;
   party: readonly Character[];
+  /** No free place: there are only companions to meet. */
+  partyFull: boolean;
   quest: HomeNextStep | null;
   anchor: Anchor;
   drawn: Drawn;
@@ -151,7 +153,7 @@ export interface PlaceBoxProps {
   roofs: () => readonly BuildingRect[];
 }
 
-export function PlaceBox({ box, party, quest, anchor, drawn, roofs }: PlaceBoxProps): React.ReactElement {
+export function PlaceBox({ box, party, partyFull, quest, anchor, drawn, roofs }: PlaceBoxProps): React.ReactElement {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   const side = useRef<Side>('over');
@@ -176,12 +178,12 @@ export function PlaceBox({ box, party, quest, anchor, drawn, roofs }: PlaceBoxPr
     <div ref={ref} className={styles.anchored} tabIndex={-1}>
       {box.kind === 'guild' ? <Guild quest={quest} party={party} /> : null}
       {box.kind === 'your-house' ? <YourHouse /> : null}
-      {box.kind === 'workshop' ? <Workshop party={party} /> : null}
+      {box.kind === 'workshop' ? <Workshop party={party} partyFull={partyFull} /> : null}
       {box.kind === 'empty-house' ? (
         <div className={styles.place} role="group" aria-label={t('Nobody lives in this house yet.')} data-island-box="empty-house">
           <p>{t('Nobody lives in this house yet.')}</p>
           <div className={styles.placeRow}>
-            <button type="button" className={styles.main} onClick={() => openTerminal(false)}>
+            <button type="button" className={styles.main} onClick={() => openTerminal(partyFull)}>
               {t('Awaken a companion')}
             </button>
           </div>

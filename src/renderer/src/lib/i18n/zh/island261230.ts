@@ -221,6 +221,7 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "New ones for your own companions": "为你自己的同伴制作新的",
   "Empty": "已用完",
   "Almost out": "快用完了",
+  "Using extra credits": "正在使用额外额度",
   "About a third left": "还剩约三分之一",
   "About half left": "还剩约一半",
   "About two thirds left": "还剩约三分之二",

@@ -214,13 +214,17 @@ export const OWN_KEY_ROW_PREFIX = 'local-err-ownkey-';
 /** A model on their computer that is still loading (T891). */
 const LOADING_ROW_PREFIX = 'local-err-ollamaload-';
 /** Other standing reasons that are shown one at a time, without the button. */
-const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', LOADING_ROW_PREFIX, GREETING_ROW_PREFIX];
+const ALLOWANCE_ROW_PREFIX = 'local-err-allowance-';
+const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', ALLOWANCE_ROW_PREFIX, LOADING_ROW_PREFIX, GREETING_ROW_PREFIX];
 
 /** The reason in an own-key row's id, or null for any other row. */
 export function ownKeyRowReason(id: string): string | null {
   if (!id.startsWith(OWN_KEY_ROW_PREFIX)) return null;
   return id.slice(OWN_KEY_ROW_PREFIX.length).replace(/-[^-]*$/, '');
 }
+
+/** A line that says the playtime on Sei is used up, under a message or instead of her first hello. */
+export const isAllowanceRow = (id: string): boolean => id.startsWith(ALLOWANCE_ROW_PREFIX) || greetingRowReason(id) === 'allowance';
 
 /** Her words arrived (or a newer failure): the greeting's line is over, and so is "still loading". */
 function withoutWaitingRows(list: ChatMessage[] | undefined): ChatMessage[] {

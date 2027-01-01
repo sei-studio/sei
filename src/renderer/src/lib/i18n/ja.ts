@@ -2991,6 +2991,7 @@ export const JA: Record<string, string> = {
   "New ones for your own companions": "自分の仲間にも新しく作れます",
   "Empty": "空っぽ",
   "Almost out": "残りわずか",
+  "Using extra credits": "追加クレジットを使用中",
   "About a third left": "残り約3分の1",
   "About half left": "残り約半分",
   "About two thirds left": "残り約3分の2",

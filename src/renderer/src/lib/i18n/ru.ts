@@ -2991,6 +2991,7 @@ export const RU: Record<string, string> = {
   "New ones for your own companions": "Новые для ваших компаньонов",
   "Empty": "Пусто",
   "Almost out": "Почти закончилось",
+  "Using extra credits": "Расходуются дополнительные кредиты",
   "About a third left": "Осталась примерно треть",
   "About half left": "Осталась примерно половина",
   "About two thirds left": "Осталось примерно две трети",

@@ -10,7 +10,8 @@ import type { Character } from '@shared/characterSchema';
 import { CHAT_TEXT_MAX, chatRowHidden, type ChatMessage } from '@shared/ipc';
 import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
-import { useChatStore } from '../lib/stores/useChatStore';
+import { isAllowanceRow, useChatStore } from '../lib/stores/useChatStore';
+import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { isVoiceCallActive } from '../lib/voice/voiceBridge';
@@ -18,7 +19,7 @@ import { Face } from './Face';
 import { HeartButton } from './hud/Hearts';
 import { fieldSpot, moveTo, saySpot, useFollow, type Anchor, type Drawn } from './follow';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
-import { openCall, openChat, openPage, openPlay } from './townActions';
+import { openCall, openChat, openPage, openPlans, openPlay } from './townActions';
 import styles from './Island.module.css';
 
 /** Her latest line (or why there is none). Null when the player spoke last. */
@@ -62,6 +63,8 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
   const sayRef = useRef<HTMLDivElement | null>(null);
   const inputRef = useRef<HTMLInputElement | null>(null);
   const line = latestLine(messages);
+  // As in the window that says so: Party has no plan above it.
+  const topUp = useCreditsStore((s) => s.plan === 'party');
   const page = t("Open {name}'s profile", { name: who.name });
 
   useEffect(() => {
@@ -114,6 +117,11 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
           ) : (
             <p>{line?.text}</p>
           )}
+          {!awaiting && line && isAllowanceRow(line.id) ? (
+            <button type="button" className={styles.main} onClick={() => openPlans(topUp)} data-quick-upgrade>
+              {topUp ? t('Top up') : t('Upgrade')}
+            </button>
+          ) : null}
         </div>
       ) : null}
       <div ref={boxRef} className={styles.quickBox}>
