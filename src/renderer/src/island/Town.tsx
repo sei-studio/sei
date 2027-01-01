@@ -378,7 +378,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
           <TownPlaces party={party} scene={scene} drawn={drawn} except={at} fresh={newcomers.fresh} onPerson={(id) => setBox({ kind: 'quick-chat', characterId: id })} onBuilding={(id) => onHit({ kind: 'building', id })} />
           {step && free ? <Tour step={step} party={party} partyFull={partyFull} scene={scene} drawn={drawn} /> : null}
           {moment ? <QuestMoment now={moment.now} party={party} onClose={moment.close} /> : null}
-          {levelUp && free ? <LevelUp who={levelUp.who} level={levelUp.level} onClose={levelUp.close} /> : null}
+          {levelUp && free && !moment ? <LevelUp who={levelUp.who} level={levelUp.level} onClose={levelUp.close} /> : null}
           {quick ? (
             <QuickChat
               key={quick.id}

@@ -315,9 +315,25 @@ img.youFace {
 }
 
 /* With a title: a larger face, and the title under the name. The box ends over TITLED_TOP (follow.ts). */
-.you[data-titled] .youFace {
-  width: 92px;
-  height: 92px;
+.town .you[data-titled] {
+  max-width: 540px;
+  padding-block: 6px;
+}
+
+/* What is drawn is cut for 48 pixels, and twice that is whole pixels again. */
+.you[data-titled] i.youFace,
+.you[data-titled] canvas.youFace {
+  zoom: 2;
+}
+
+.you[data-titled] img.youFace {
+  width: 96px;
+  height: 96px;
+}
+
+/* The card lies over it and shines through. */
+.you[data-titled][aria-expanded='true'] {
+  opacity: 0;
 }
 
 .you[data-titled] > span > b {

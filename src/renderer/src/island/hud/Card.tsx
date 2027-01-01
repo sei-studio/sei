@@ -16,7 +16,7 @@ import { Figure } from '../look/Figure';
 import { byJoining } from '../people';
 import { PixelFace } from '../PlayerFace';
 import { TitleMark } from '../quests/mark';
-import { titlesShown } from '../quests/model';
+import { titlesWon } from '../quests/model';
 import { useQuestBook, wearTitle } from '../quests/useQuests';
 import { openLook, openPage, openQuests } from '../townActions';
 import portal from './art/portal.png';
@@ -87,7 +87,8 @@ export function Card({ name, party }: { name: string; party: readonly Character[
   const shown = side ?? view?.book.card.show.is ?? 'picture';
   const worn = view?.book.worn.is;
   const quests = useQuestBook().view;
-  const won = quests ? titlesShown(quests).filter((x) => x.state === 'won') : [];
+  // The one they wear and the newest of the others; all of them are on their own page.
+  const won = quests ? titlesWon(quests).sort((a, b) => Number(b.id === worn) - Number(a.id === worn)).slice(0, 4) : [];
   const since = view?.book.card.since ?? 0;
   const days = view?.days ?? 0;
   useEffect(() => ref.current?.focus({ preventScroll: true }), []);

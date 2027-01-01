@@ -25,6 +25,11 @@
   color: #e86a6f;
 }
 
+.moment > button {
+  flex: none;
+  white-space: nowrap;
+}
+
 .moment > span {
   flex: 0 1 auto;
 }
