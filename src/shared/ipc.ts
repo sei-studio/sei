@@ -257,6 +257,11 @@ type BotStatusBase =
        * can carry a host-typed message. See kickReasonCode in connect.js.
        */
       kickCode?: string;
+      /**
+       * T915: why the bot process died, closed-list values only
+       * (src/main/crashCause.ts). Analytics only.
+       */
+      crash?: { crash_code: string; crash_class: string; crash_stage: string };
     };
 
 /**
@@ -1379,6 +1384,8 @@ export type BotLifecycle =
       /** 260929: set by the Minecraft runtime on a post-spawn terminal drop. */
       endReason?: SessionEndReason;
       kickCode?: string;
+      /** T915: the error behind a BOT_CRASH, unvalidated (src/bot/crashFacts.js). */
+      crash?: { kind?: string; name?: string; code?: string };
       /** 261213: DST, the body never talked after its spawn (a frozen world). */
       linkSilent?: boolean;
       /** 261203: Minecraft Fabric registry sync outcome (summon_failed). */

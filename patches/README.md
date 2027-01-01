@@ -165,3 +165,16 @@ A walk that has to go up without a step jumps and puts a block under itself (the
 Covered by `src/bot/adapter/minecraft/behaviors/climbPlace.t840.test.js`, which runs the real
 plugins. A worktree whose `node_modules` was installed before this patch fails it: run `npm ci`
 or `npx patch-package` there.
+
+## Enchantments on items (added 2027-01-02, T915)
+
+`prismarine-item+1.18.0`, the `enchants` getter. On Minecraft 1.20.5+ it returned the raw component,
+`{ enchantments: [{ id, level }] }`, where every reader expects `[{ name, lvl }]` as on older versions:
+`bot.digTime` and prismarine-block threw with an enchanted tool in hand, and our armor check threw in a
+timer, which ended the bot process half a second after every join while an enchanted armor piece was in
+her bag. The getter now returns the old shape. The names come from minecraft-data's vanilla ids; on a
+world whose mods or data packs add enchantments the server numbers them differently, so a name can be
+wrong there.
+
+Covered by `src/bot/adapter/minecraft/behaviors/enchantedGear.t915.test.js`, which uses the real
+packages: like the climbing test it fails in a worktree whose `node_modules` is older than this patch.
