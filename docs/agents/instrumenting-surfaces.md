@@ -951,6 +951,21 @@ and `device_picked` (the line reaches people whose mic is fine, for example
 one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
 over 0 with a high `mic_muted_pct`.
 
+**A quiet microphone (270102, T916).** Sei turns one up by itself, by the
+player's own confirmed speech and nothing else, and remembers the level per
+device on this computer (`lib/voice/micGain.ts`; the bench is
+`scripts/mic-bench/`). On the same event: `mic_level`
+(`unknown|loud|normal|quiet|very_quiet`: their speech before the gain, unknown
+= no line with words yet), `mic_gain_db` (what it was turned up by as the
+companion left, 0 for an ordinary one) and `mic_no_words` (clips that opened
+speech and came back with no word at all; lines dropped as her echo are not in
+it). `mic_peak` and `mic_quiet` stay the microphone's own levels. Success
+signal: fewer calls with `mic_peak` `very_low` or `below_gate` and
+`mic_lines_sent = 0`, and fewer `mic_settings_changed` to a high sensitivity.
+Alarms: with `mic_gain_db` over 0, `mic_no_words` against `mic_segments` or
+`mic_echo_line` is clearly higher than at 0 (the room or her voice is turned up
+with the player), or `mic_gain_db` at its limit (18) is common.
+
 **A call without a microphone (270101, T912).** None connected, or one another
 app holds, no longer fails the call: the companion talks, the player types
 (`lib/voice/callMic.ts`, `components/call/CallTyping.tsx`), and the model gets

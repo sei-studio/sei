@@ -35,6 +35,9 @@ const AUDIO = process.env.BENCH_AUDIO!;
 const OUT = process.env.BENCH_OUT!;
 const STT = process.env.BENCH_STT ?? 'http://127.0.0.1:8737';
 const SET = process.env.BENCH_SET ?? 'smoke';
+/** A quiet microphone (T916): everything in it is this much lower, dB, and
+ *  calls before this one learned the player's level on it. */
+const MIC_DOWN = Number(process.env.BENCH_MIC_DOWN ?? 0);
 
 interface Clip {
   file: string;
@@ -164,6 +167,13 @@ const SETS: Record<string, { conds: Cond[]; gaps: number[]; kinds: Trial['kind']
     kinds: ['none'],
     perCell: 24,
   },
+  // For BENCH_MIC_DOWN: answers after her and over her, and nobody.
+  mic: {
+    conds: [phones, spk(-34, 100, 0.35), spk(-26, 300, 0.6)],
+    gaps: [-600, 300, 1000],
+    kinds: ['answer', 'none'],
+    perCell: 12,
+  },
   // The player starts before she has finished.
   overlap: {
     conds: [phones, spk(-34, 100, 0.35), spk(-26, 200, 0.35)],
@@ -196,6 +206,7 @@ function pcm(c: Clip): Float32Array {
   return p;
 }
 const amp = (db: number): number => 10 ** (db / 20);
+const MIC_TRACK = { stop: () => {}, label: 'mic', getSettings: () => ({ deviceId: 'mic' }) };
 const CLIP_RMS = 0.1; // make-audio.mjs levels speech to this
 
 function lcg(seed: number): () => number {
@@ -524,7 +535,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   vi.stubGlobal('OfflineAudioContext', FakeDecoder);
   vi.stubGlobal('navigator', {
     language: 'en-US',
-    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }] }) },
+    mediaDevices: { getUserMedia: async () => ({ getTracks: () => [{ stop: () => {} }], getAudioTracks: () => [MIC_TRACK] }) },
   });
   vi.stubGlobal('Blob', FakeBlob);
   URL.createObjectURL = (b: unknown) => {
@@ -534,6 +545,10 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   };
   URL.revokeObjectURL = () => {};
 
+  const { micKeyOf } = await import('../../src/renderer/src/lib/voice/micGain');
+  const known = JSON.stringify([[micKeyOf(MIC_TRACK as never), Math.round(cond.playerDb - MIC_DOWN)]]);
+  const kept = new Map<string, string>([['sei.micLevel', known]]);
+  vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
   const { useVoiceStore } = await import('../../src/renderer/src/lib/stores/useVoiceStore');
   const { useBackseatStore } = await import('../../src/renderer/src/lib/stores/useBackseatStore');
   h.capture = null;
@@ -543,6 +558,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   const leak = cond.leakDb === null ? 0 : amp(cond.leakDb) / CLIP_RMS;
   const say = amp(cond.playerDb) / CLIP_RMS;
   const noise = amp(cond.noiseDb) * Math.sqrt(3);
+  const down = amp(-MIC_DOWN);
   let player: { clip: Clip; at: number } | null = null;
   let nz: { pcm: Float32Array; at: number } | null = null;
   const gameEnv: Array<{ t: number; db: number }> = [];
@@ -598,7 +614,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
         gameLevel = amp(cond.gameDb) * 9 * (hit > 0 ? 3 : 0.7 + 0.6 * rnd());
         gameEnv.push({ t: Date.now(), db: 20 * Math.log10(gameLevel / 9) + 12 });
       }
-      for (let i = 0; i < SUB; i += 1) frame[s * SUB + i] = micAt(sim.now + i);
+      for (let i = 0; i < SUB; i += 1) frame[s * SUB + i] = down * micAt(sim.now + i);
       sim.now += SUB;
       await vi.advanceTimersByTimeAsync(16);
     }

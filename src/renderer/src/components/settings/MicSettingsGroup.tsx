@@ -33,8 +33,8 @@ import {
   micSensitivityOf,
   openMicStream,
 } from '../../lib/voice/micPrefs';
-import { openThresholdOf, voicedMsOf } from '../../lib/voice/dictation';
-import { createMicGain, createQuietVoice, micKeyOf, savedMicLevel } from '../../lib/voice/micGain';
+import { micKeyOf, savedMicLevel } from '../../lib/voice/micGain';
+import { createMicTest, MIC_TEST_RATE } from '../../lib/voice/micTest';
 import { applyMicDeviceToCall } from '../../lib/voice/callMic';
 import { applyMicSensitivityToCall } from '../../lib/stores/useVoiceStore';
 import { MicDeviceSelect, MicMeter, micMissing, useMicDevices } from './MicParts';
@@ -119,38 +119,19 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
       }
       // Labels appear once the mic is open.
       void refresh();
-      // The call's own rate, so a frame means the same here.
-      const ctx = new AudioContext({ sampleRate: 16_000 });
+      const ctx = new AudioContext({ sampleRate: MIC_TEST_RATE });
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       ctx.createMediaStreamSource(stream).connect(analyser);
       const buf = new Float32Array(analyser.fftSize);
-      // The call's noise floor, tracked the same way (dictation.ts): an EMA
-      // over the frames that do not open speech.
-      let floor = 0.008;
-      // What a call learned about this microphone; nothing is saved from here.
-      const micGain = createMicGain({ saved: savedMicLevel(micKeyOf(stream.getAudioTracks?.()[0])) });
-      const quietVoice = createQuietVoice();
-      const frameMs = (buf.length / 16_000) * 1000;
-      let frameAt = 0;
+      const read = createMicTest(savedMicLevel(micKeyOf(stream.getAudioTracks?.()[0])));
       let raf = 0;
       const tick = (): void => {
         analyser.getFloatTimeDomainData(buf);
-        let sum = 0;
-        for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
-        const rms = Math.sqrt(sum / buf.length);
-        const now = performance.now();
-        if (micGain.unknown() && now - frameAt >= frameMs) {
-          frameAt = now;
-          const quiet = quietVoice.note({ rms, ms: frameMs, noiseFloor: floor, voicedMs: (b) => voicedMsOf(buf, b) }, now);
-          if (quiet) micGain.quietVoice(quiet);
-        }
-        const gain = 10 ** (micGain.db() / 20);
-        if (gain > 1) setRaised(true);
-        const open = openThresholdOf(floor * gain, micGateScale(sensRef.current));
-        if (rms * gain < open) floor = floor * 0.98 + rms * 0.02;
-        setLevel(rms * gain);
-        setBar(open);
+        const now = read(buf, micGateScale(sensRef.current), performance.now());
+        setLevel(now.level);
+        setBar(now.bar);
+        setRaised(now.raised);
         raf = requestAnimationFrame(tick);
       };
       raf = requestAnimationFrame(tick);

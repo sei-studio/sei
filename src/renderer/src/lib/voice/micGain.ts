@@ -49,6 +49,15 @@ const BAR_MIN = 0.0015;
 const FRAME_VOICED_MS = 64;
 
 export const dbfs = (rms: number): number => 20 * Math.log10(Math.max(rms, 1e-6));
+
+/** The noise floor a call starts from, before it has heard the room. */
+export const NOISE_FLOOR_START = 0.008;
+/** The floor once the microphone is turned up by another factor. Early in a
+ *  call it is still mostly the value it starts from, which says nothing about
+ *  this room: turned up, it would shut the voice out. */
+export const floorAfterGain = (floor: number, by: number): number =>
+  by > 1 ? Math.min(floor * by, Math.max(floor, NOISE_FLOOR_START)) : floor * by;
+
 const median = (x: readonly number[]): number => [...x].sort((a, b) => a - b)[(x.length - 1) >> 1];
 
 /** The loud half of some frame levels, in dBFS. */

@@ -32,7 +32,7 @@ import { isJunkTranscript } from './pfcSteer';
 import { openMicStream } from './micPrefs';
 import type { SpeechTiming, SttTrace } from './sttTiming';
 import type { MicFrame } from './micHealth';
-import { createMicGain, createQuietVoice, loudHalfDb } from './micGain';
+import { createMicGain, createQuietVoice, floorAfterGain, loudHalfDb, NOISE_FLOOR_START } from './micGain';
 
 export type DictationStatus = 'loading-model' | 'ready' | 'error';
 
@@ -78,7 +78,6 @@ export interface Dictation {
 const SAMPLE_RATE = 16_000;
 const FRAME_SIZE = 2048; // ~128ms at 16kHz
 const START_RMS_FLOOR = 0.012; // absolute minimum to open speech
-const NOISE_FLOOR_START = 0.008; // before the room has been heard
 const NOISE_ADAPT = 0.02; // EMA rate for the noise floor
 const START_FACTOR = 3; // open at noiseFloor * factor (≥ START_RMS_FLOOR)
 // 600ms (was 700 → 550 → 450 → 600): every ms here is dead air on the player's
@@ -1198,9 +1197,7 @@ export async function createDictation(opts: {
     if (next === gain) return;
     const by = next / gain;
     gain = next;
-    // Early in a call the floor is still mostly the value it starts from, which
-    // says nothing about this room: turned up, it would shut the voice out.
-    noiseFloor = by > 1 ? Math.min(noiseFloor * by, Math.max(noiseFloor, NOISE_FLOOR_START)) : noiseFloor * by;
+    noiseFloor = floorAfterGain(noiseFloor, by);
     holdResidue *= by;
     for (const f of preRoll) for (let i = 0; i < f.length; i += 1) f[i] = clip(f[i] * by);
     console.log(`[sei/voice] mic_gain db=${Math.round(micGain.db())}`);
