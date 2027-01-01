@@ -26,7 +26,7 @@ Letters come only from the team. They are plain text: draw them as text, never a
 - What is earned signed out while the file of an imported growth is still held is deleted with that file.
 - Files of a deleted account that are held until Sei is closed stay on this computer.
 - An answer can be shown as not sent although it arrived, when only the reply to it was lost.
-- The export of an account fails as a whole when the island's part cannot be read.
+- The export of an account goes on without a part of the island that cannot be read and names it in `island.missing`; the window does not say so.
 
 ## Tests
 

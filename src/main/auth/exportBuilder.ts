@@ -54,28 +54,38 @@ export interface SeiExportV1 {
 
 /**
  * v2 (T845) is v1 and `island`. Only a build with the island writes it; every other one still writes v1. `null`: the server has no island
- * yet. The picture is in the row as it was saved, letters are those written to this player that they can still read.
+ * yet. The picture is in the row as it was saved, letters are those written to this player that they can still read. A part that could not
+ * be read is an empty list and named in `missing`, so nobody takes it for nothing saved; the rest of the export does not depend on it.
  */
+const ISLAND_PARTS = ['saves', 'letters', 'answers'] as const;
+type IslandPart = (typeof ISLAND_PARTS)[number];
 export interface SeiExportV2 extends Omit<SeiExportV1, 'schemaVersion'> {
   schemaVersion: 2;
-  island: { saves: unknown[]; letters: unknown[]; answers: unknown[] } | null;
+  island: (Record<IslandPart, unknown[]> & { missing?: IslandPart[] }) | null;
 }
 
 const TIMEOUT_MS = 15_000;
 
-async function islandOf(userId: string, signal: AbortSignal): Promise<SeiExportV2['island']> {
-  const from = (table: string, columns: string, whose: string) => getClient().from(table).select(columns).eq(whose, userId).abortSignal(signal);
+/** Never throws. */
+async function islandOf(userId: string): Promise<SeiExportV2['island']> {
+  const signal = AbortSignal.timeout(TIMEOUT_MS);
+  const from = async (table: string, columns: string, whose: string): Promise<{ data: unknown; error: { code?: string; message: string } | null }> => {
+    try {
+      return await getClient().from(table).select(columns).eq(whose, userId).abortSignal(signal);
+    } catch (err) {
+      return { data: null, error: { message: (err as Error).message } };
+    }
+  };
   const all = await Promise.all([
     from('island_saves', 'part,doc,updated_at', 'user_id'),
     from('island_letters', 'id,texts,picture,gift,starts_at,ends_at', 'to_user'),
     from('island_letter_replies', 'letter_id,body,created_at', 'user_id'),
   ]);
-  for (const { error } of all) {
-    if (error?.code === 'PGRST205' || error?.code === '42P01') return null;
-    if (error) throw new Error(`CLOUD_LIST_FAILED: ${error.message}`);
-  }
+  if (all.some(({ error }) => error?.code === 'PGRST205' || error?.code === '42P01')) return null;
+  const missing = ISLAND_PARTS.filter((_, i) => all[i].error);
+  for (const { error } of all) if (error) console.warn(`[sei] export: a part of the island is missing: ${error.code ?? error.message}`);
   const [saves, letters, answers] = all.map((r) => (r.data as unknown[] | null) ?? []);
-  return { saves, letters, answers };
+  return { saves, letters, answers, ...(missing.length ? { missing } : {}) };
 }
 
 /**
@@ -98,7 +108,6 @@ export async function buildExport(session: Session): Promise<SeiExportV1 | SeiEx
   const controller = new AbortController();
   const handle = setTimeout(() => controller.abort(), TIMEOUT_MS);
   let characters: unknown[] = [];
-  let island: SeiExportV2['island'] | undefined;
   try {
     const { data, error } = await supabase
       .from('characters')
@@ -107,10 +116,10 @@ export async function buildExport(session: Session): Promise<SeiExportV1 | SeiEx
       .abortSignal(controller.signal);
     if (error) throw new Error(`CLOUD_LIST_FAILED: ${error.message}`);
     characters = (data as unknown[] | null) ?? [];
-    if (islandAccount()) island = await islandOf(session.user.id, controller.signal);
   } finally {
     clearTimeout(handle);
   }
+  const island = islandAccount() ? await islandOf(session.user.id) : undefined;
 
   const v1: SeiExportV1 = {
     schemaVersion: 1,
