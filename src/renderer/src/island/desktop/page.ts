@@ -102,6 +102,7 @@ export class DesktopIsland {
     console.warn(`[island-desktop] ${why}`);
     this.canvas = null;
     clearTimeout(this.round);
+    this.round = undefined;
     this.scene?.dispose();
     this.scene = null;
     setTimeout(
@@ -147,7 +148,11 @@ export class DesktopIsland {
   private roam(ms: number): void {
     clearTimeout(this.round);
     this.round = setTimeout(() => {
-      if (this.fps > 0) this.scene?.setIdle({ quiet: () => paceFor(this.fps, this.cost.ms).quiet, ended: () => this.ended() });
+      this.round = undefined;
+      if (this.fps === 0 || !this.scene) return;
+      const goes = this.scene.setIdle({ quiet: () => paceFor(this.fps, this.cost.ms).quiet, ended: () => this.ended() });
+      // Refused for now: a new size, a lost picture. With reduced motion it never goes, and that change is heard by itself.
+      if (!goes && !this.still.matches) this.roam(ROUND_MS);
     }, ms);
   }
   /** A new size or a pause ended the round. */

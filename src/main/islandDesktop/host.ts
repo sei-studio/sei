@@ -1,8 +1,8 @@
 /** Connects the island on the desktop (desktop.ts) to the running app. Loaded only by a build that has the island (index.ts, VITE_SEI_ISLAND=1). */
-import { app, powerMonitor, screen } from 'electron';
+import { app, dialog, Notification, powerMonitor, screen } from 'electron';
 import { IpcChannel } from '../../shared/ipc';
 import { restFor, type IslandDesktopTown } from '../../shared/islandDesktop';
-import { normalizeUiLanguage } from '../../shared/uiLanguage';
+import { normalizeUiLanguage, type UiLanguage } from '../../shared/uiLanguage';
 import { anyBackseat } from '../backseat/backseatService';
 import { anyChess } from '../chess/chessService';
 import { loadConfig } from '../configStore';
@@ -15,12 +15,15 @@ import { seilinkHostEvents, seilinkRoomUp } from '../seilink/host/seilinkHost';
 import { onIslandGone } from '../seilink/loginLaunchRuntime';
 import { currentDisplays, roomDisplayForSpawn } from '../seilink/roomDisplay';
 import { townOn, townOnDesk } from '../town/town';
+import { installDownloadedUpdate, isUpdateOffered, onUpdateOffered } from '../updater';
+import { activeCallIds } from '../voice/callState';
 import { setIslandDesktop } from './current';
 import { IslandDesktop } from './desktop';
 import { setIslandKeepsSei } from './keeps';
 import { DesktopSession } from './session';
 import { readDesktopSettings, writeDesktopSettings } from './settings';
 import { hideTray, showTray } from './tray';
+import { NOTICE_TEXT, RESTART_TEXT } from './words';
 
 /** A monitor that is plugged in says so several times. */
 const SETTLE_MS = 1500;
@@ -33,12 +36,31 @@ export interface IslandDesktopDeps {
   openSei(): void;
 }
 
+const language = async (): Promise<UiLanguage> => normalizeUiLanguage((await loadConfig().catch(() => null))?.ui_language);
+
+/** Held so that it is not collected before a click. */
+let notice: Notification | null = null;
+
 /** Brings the island back when it was on. Settles when that is decided. */
 export async function wireIslandDesktop(deps: IslandDesktopDeps): Promise<IslandDesktop> {
   let trayOn = false;
+  /** From the menu, where nothing shows what a restart would end: asks when something runs. */
+  const restart = async (): Promise<void> => {
+    if (deps.inGame() || anyChess() || anyDraw() || anyBackseat() || activeCallIds().length > 0) {
+      const t = RESTART_TEXT[await language()];
+      const { response } = await dialog.showMessageBox({ type: 'question', message: t.title, detail: t.body, buttons: [t.yes, t.no], defaultId: 0, cancelId: 1, noLink: true });
+      if (response !== 0) return;
+    }
+    await installDownloadedUpdate();
+  };
+  const drawTray = async (): Promise<void> => {
+    const l = await language();
+    if (trayOn) showTray(l, isUpdateOffered(), { off: () => void d.set({ on: false, via: 'tray' }), open: deps.openSei, update: () => void restart(), quit: () => app.quit() });
+  };
   const d = new IslandDesktop({
     supported: () => seilinkSupport().supported,
     home: async () => !isScopeSwitchPending() && townOn(await loadConfig()),
+    switching: isScopeSwitchPending,
     watch: townOnDesk,
     town: deps.town,
     rest: () => restFor({ backseat: anyBackseat(), game: deps.inGame() || anyChess() || anyDraw() }),
@@ -57,19 +79,25 @@ export async function wireIslandDesktop(deps: IslandDesktopDeps): Promise<Island
       trayOn = on;
       setIslandKeepsSei(on);
       if (!on) return hideTray();
-      void loadConfig()
-        .catch(() => null)
-        .then((cfg) => {
-          if (trayOn) showTray(normalizeUiLanguage(cfg?.ui_language), { off: () => void d.set({ on: false, via: 'tray' }), open: deps.openSei, quit: () => app.quit() });
-        });
+      void drawTray();
     },
     gone: onIslandGone,
+    notice: () => {
+      if (!Notification.isSupported()) return false;
+      void language().then((l) => {
+        notice = new Notification(NOTICE_TEXT[l]);
+        notice.on('click', deps.openSei);
+        notice.show();
+      });
+      return true;
+    },
     report: (event, props) =>
       void loadAnalytics()
         .then((a) => a.capture(event, props))
         .catch(() => {}),
   });
   setIslandDesktop(d);
+  onUpdateOffered(() => void drawTray());
 
   let later: NodeJS.Timeout | null = null;
   const soon = (ms = SETTLE_MS) => (): void => {

@@ -273,6 +273,47 @@ describe('the tour', () => {
   });
 });
 
+describe('the island on the desktop', () => {
+  const desk = { now: { supported: true, on: false, state: 'off', displays: null, moved: false } as Record<string, unknown>, tell: (_: unknown): void => {} };
+  const push = (o: Record<string, unknown>): Promise<void> => page.act(() => desk.tell((desk.now = { ...desk.now, ...o })));
+  const toast = (): string | undefined => page.find('[role="status"]')?.textContent;
+  async function withDesk() {
+    desk.now = { supported: true, on: false, state: 'off', displays: null, moved: false };
+    const { sei } = await import('../lib/ipcClient');
+    (sei as unknown as Record<string, unknown>).islandDesktop = {
+      status: async () => desk.now,
+      set: async (c: { on?: boolean }) => (desk.now = { ...desk.now, on: c.on, state: c.on ? 'starting' : 'off' }),
+      onChanged: (f: (s: unknown) => void) => { desk.tell = f; return () => {}; },
+    };
+    await open();
+    await page.click(page.find('[data-key="desktop"]'));
+    await settle();
+  }
+  it('says that it is there only once it is', async () => {
+    await withDesk();
+    expect(toast()).toBeUndefined();
+    await push({ state: 'on' });
+    expect(toast()).toContain('The island is on your desktop now');
+  });
+  it('says why it is not', async () => {
+    await withDesk();
+    await push({ state: 'failed', failure: 'spawn_failed' });
+    expect(toast()).toContain('could not be shown');
+  });
+  it('says that a companion has the only screen', async () => {
+    await withDesk();
+    await push({ state: 'waiting' });
+    expect(toast()).toContain('comes back when they leave');
+  });
+  it('does not speak up later by itself', async () => {
+    await withDesk();
+    await page.click(page.find('[data-key="desktop"]'));
+    expect(toast()).toContain('left your desktop');
+    await push({ on: true, state: 'on' });
+    expect(toast()).toContain('left your desktop');
+  });
+});
+
 describe('somebody new', () => {
   it('comes from the Terminal, and is marked until the player was with them', async () => {
     const s = await open();

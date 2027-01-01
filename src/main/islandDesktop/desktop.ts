@@ -45,6 +45,8 @@ export interface DesktopWorld {
   supported(): boolean;
   /** The island is the home of whoever is signed in, and nobody is signing in or out. */
   home(): Promise<boolean>;
+  /** Somebody is signing in or out: who is on the island next is not known yet. */
+  switching(): boolean;
   /** The main process keeps the town going while it is on the desktop. */
   watch(on: boolean): Promise<void>;
   town(): Promise<Omit<IslandDesktopTown, 'season'> | null>;
@@ -61,6 +63,8 @@ export interface DesktopWorld {
   tray(on: boolean): void;
   /** It is gone for good: with no window left, Sei may have nothing to stay for. */
   gone(): void;
+  /** Tells the player that Sei goes on without a window. False where the system has no notices. */
+  notice(): boolean;
   report(event: string, props: Record<string, unknown>): void;
 }
 
@@ -78,6 +82,8 @@ export class IslandDesktop {
   private asking = false;
   private again = false;
   private quitting = false;
+  /** It was there, and nobody was told yet that it is gone. */
+  private there = false;
   /** False once the player changed something: what opens then was not simply brought back. */
   private restored = true;
 
@@ -112,7 +118,6 @@ export class IslandDesktop {
     if (c.on) this.failure = undefined;
     if (c.on !== undefined || pref) this.restored = false;
     await this.sync();
-    if (was.on && !next.on) this.w.gone();
     if (c.season) void this.show();
     return this.status();
   }
@@ -128,6 +133,14 @@ export class IslandDesktop {
   async scopeEnds(): Promise<void> {
     await (this.line = this.line.then(() => this.end('account_switch')));
     this.say();
+  }
+
+  /** The last window was closed while Sei goes on for the island. Told once, ever. */
+  windowClosed(): void {
+    if (!this.there || this.s.told || !this.w.notice()) return;
+    this.s = { ...this.s, told: true };
+    this.w.write(this.s);
+    this.w.report('island_desktop_notice', { state: this.state });
   }
 
   suspend(): void {
@@ -147,6 +160,8 @@ export class IslandDesktop {
     const wanted = this.s.on && this.w.supported(),
       home = wanted && (await this.w.home());
     const place = home ? this.place() : null;
+    // Another settle comes when they are in. Until then Sei stays, with no window too.
+    if (wanted && !home && this.w.switching()) return this.end('account_switch');
     if (!home) {
       await this.end(wanted ? 'classic' : 'user_stop');
       this.moved = false;
@@ -155,18 +170,21 @@ export class IslandDesktop {
       // The player can come back to it without touching the switch.
       if (wanted) this.watchHome();
       else this.still();
-      return this.say();
+      this.say();
+      return this.leave();
     }
     this.watchHome();
     this.moved = place!.moved;
     if (place!.display === null) {
       await this.end('room');
       this.state = 'waiting';
+      this.there = true;
       return this.say();
     }
     if (this.failure && !this.session) {
       this.state = 'failed';
-      return this.say();
+      this.say();
+      return this.leave();
     }
     if (this.session?.display === place!.display) return this.say();
     await this.end('moved');
@@ -182,6 +200,9 @@ export class IslandDesktop {
   private async begin(display: number): Promise<void> {
     const restored = this.restored;
     await this.w.watch(true);
+    // Nothing may start once Sei quits: nobody would end it.
+    if (this.quitting) return;
+    this.there = true;
     const mine: DeskSession = this.w.session(display, {
       attached: (layout, ms) => {
         if (this.session !== mine) return;
@@ -196,7 +217,7 @@ export class IslandDesktop {
         void (this.line = this.line.then(() => this.end('failed')).then(() => {
           this.state = 'failed';
           this.say();
-          this.w.gone();
+          this.leave();
         }));
       },
     });
@@ -213,8 +234,15 @@ export class IslandDesktop {
       await this.end('failed');
       this.state = 'failed';
       this.say();
-      this.w.gone();
+      this.leave();
     }
+  }
+
+  /** After the tray went: with no window left, Sei may have nothing to stay for. Not while somebody signs in: their island may come. */
+  private leave(): void {
+    if (!this.there || this.w.switching()) return;
+    this.there = false;
+    this.w.gone();
   }
 
   private async end(reason: EndReason): Promise<void> {

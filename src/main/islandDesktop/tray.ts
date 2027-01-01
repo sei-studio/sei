@@ -6,28 +6,23 @@
 import { app, Menu, nativeImage, Tray } from 'electron';
 import path from 'node:path';
 import type { UiLanguage } from '../../shared/uiLanguage';
-
-export const TRAY_TEXT: Record<UiLanguage, { island: string; open: string; quit: string }> = {
-  en: { island: 'Show island on desktop', open: 'Open Sei', quit: 'Quit Sei' },
-  zh: { island: '在桌面显示岛屿', open: '打开 Sei', quit: '退出 Sei' },
-  ja: { island: 'デスクトップに島を表示', open: 'Seiを開く', quit: 'Seiを終了' },
-  ru: { island: 'Показывать остров на рабочем столе', open: 'Открыть Sei', quit: 'Выйти из Sei' },
-  'pt-BR': { island: 'Mostrar a ilha na área de trabalho', open: 'Abrir o Sei', quit: 'Sair do Sei' },
-  es: { island: 'Mostrar la isla en el escritorio', open: 'Abrir Sei', quit: 'Salir de Sei' },
-  it: { island: "Mostra l'isola sul desktop", open: 'Apri Sei', quit: 'Esci da Sei' },
-};
+import { TRAY_TEXT } from './words';
 
 export interface TrayActions {
   off(): void;
   open(): void;
+  /** Restarts into the update that is ready. */
+  update(): void;
   quit(): void;
 }
 
 let tray: Tray | null = null;
-let shownIn: UiLanguage | null = null;
+let shownAs = '';
 
-export function showTray(language: UiLanguage, on: TrayActions): void {
-  if (tray && shownIn === language) return;
+/** `update`: one is downloaded and waits for a restart. */
+export function showTray(language: UiLanguage, update: boolean, on: TrayActions): void {
+  const as = `${language} ${update}`;
+  if (tray && shownAs === as) return;
   const t = TRAY_TEXT[language];
   if (!tray) {
     const file = app.isPackaged ? path.join(process.resourcesPath, 'window-icon.png') : path.join(app.getAppPath(), 'build', 'window-icon.png');
@@ -40,12 +35,13 @@ export function showTray(language: UiLanguage, on: TrayActions): void {
     // Windows: a click on the picture opens Sei, the other button the menu. A Mac shows the menu for both.
     if (process.platform === 'win32') tray.on('click', () => on.open());
   }
-  shownIn = language;
+  shownAs = as;
   tray.setContextMenu(
     Menu.buildFromTemplate([
       { label: t.open, click: () => on.open() },
       { label: t.island, type: 'checkbox', checked: true, click: () => on.off() },
       { type: 'separator' },
+      ...(update ? [{ label: t.update, click: () => on.update() }] : []),
       { label: t.quit, click: () => on.quit() },
     ]),
   );
@@ -54,5 +50,5 @@ export function showTray(language: UiLanguage, on: TrayActions): void {
 export function hideTray(): void {
   tray?.destroy();
   tray = null;
-  shownIn = null;
+  shownAs = '';
 }

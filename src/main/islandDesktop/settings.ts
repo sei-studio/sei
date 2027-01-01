@@ -11,6 +11,8 @@ export interface DesktopSettings {
   on: boolean;
   display: RoomDisplayPref;
   season: 'winter' | 'green' | null;
+  /** They were told that Sei goes on without its window. */
+  told: boolean;
 }
 export const DESKTOP_SETTINGS_FILE = 'island-desktop.json';
 
@@ -21,6 +23,7 @@ export function parseDesktopSettings(raw: unknown): DesktopSettings {
     on: o.on === true,
     display: o.display ? parseRoomDisplayPref(o.display) : PRIMARY_PREF,
     season: o.season === 'winter' || o.season === 'green' ? o.season : null,
+    told: o.told === true,
   };
 }
 export function readDesktopSettings(dir: string): DesktopSettings {

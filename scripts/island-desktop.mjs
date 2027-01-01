@@ -4,7 +4,7 @@
  * real ones are checked by .github/workflows/island-desktop-check.yml. No key, no network, analytics off.
  *
  *   VITE_SEI_ISLAND=1 npx electron-vite build
- *   xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/island-desktop.mjs --out <folder> [--hour 12] [--season winter] [--only look | screens]
+ *   xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/island-desktop.mjs --out <folder> [--hour 12] [--season winter] [--only look | screens | close]
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,7 @@ const arg = (name, dflt) => {
 const OUT = path.resolve(arg('out', 'island-desktop'));
 const HOUR = Number(arg('hour', 12));
 const SEASON = arg('season', '');
-const LOOK = arg('only', '') === 'look', SCREENS = arg('only', '') === 'screens';
+const LOOK = arg('only', '') === 'look', SCREENS = arg('only', '') === 'screens', CLOSE = arg('only', '') === 'close';
 if (SCREENS) process.env.SEI_FAKE_DISPLAYS = '2';
 process.env.SEI_SEILINK_FAKE_DESKTOP = '1';
 fs.mkdirSync(OUT, { recursive: true });
@@ -76,6 +76,38 @@ try {
   check('nothing runs before it is switched on', host() === null);
   if (SEASON) await api({ season: SEASON });
 
+  if (CLOSE) {
+    // The button on the town, a game, and then the window is closed.
+    const toast = () => a.page.locator('[role="status"]').filter({ hasText: 'desktop' }).allTextContents();
+    await a.page.locator('[data-key="desktop"]').click();
+    const early = await toast();
+    check('the button says nothing before it is there', (await api()).state === 'on' || early.length === 0, early.join());
+    check('and then that it is', await until(async () => (await toast()).some((x) => x.includes('on your desktop now')), 90_000), JSON.stringify(await api()));
+    check('only once it is', (await api()).state === 'on');
+    await a.page.screenshot({ path: path.join(OUT, 'town-says.png'), timeout: 120_000 });
+    const who = await a.page.evaluate(async () => (await window.sei.charsListMerged()).characters[0]?.id);
+    await a.page.evaluate((id) => window.sei.chessStart(id, {}), who).catch((err) => check('a game starts', false, String(err).slice(0, 300)));
+    const game = (page) => page.evaluate((id) => window.sei.chessGetState(id), who);
+    const before = await game(a.page);
+    check('a game runs', !!before && before.status !== 'ended', JSON.stringify(before)?.slice(0, 120));
+    const sei = a.app.process().pid, alive = () => { try { process.kill(sei, 0); return a.app.process().exitCode === null; } catch { return false; } };
+    await a.window('close');
+    await sleep(8000);
+    check('the closed window leaves Sei and the island', alive() && host() !== null);
+    await a.app.evaluate(({ app }) => void app.emit('activate'));
+    await until(() => { a.page = a.app.windows().find((w) => /renderer\/index\.html$/.test(w.url().split('?')[0])) ?? null; return !!a.page; }, 30_000);
+    await a.page.waitForLoadState();
+    const after = await game(a.page);
+    check('the game ended with the window', !after || after.status === 'ended', JSON.stringify(after)?.slice(0, 120));
+    await a.window('close');
+    await sleep(3000);
+    check('closed again, still there', alive() && host() !== null);
+    // Another home while no window is open: nothing is left to stay for.
+    fs.writeFileSync(a.configFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(a.configFile, 'utf8')), home_view: 'classic' }));
+    check('without the island Sei ends by itself', await until(() => !alive() && host() === null, 60_000));
+    await a.close();
+    process.exit(failed ? 1 : 0);
+  }
   await a.page.locator('[data-key="settings"]').click();
   const row = a.page.locator('[data-island-desktop]');
   await row.scrollIntoViewIfNeeded();

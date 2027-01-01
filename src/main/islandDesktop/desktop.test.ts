@@ -33,14 +33,15 @@ class Fake implements DeskSession {
   up(): void { this.attached = true; this.ev.attached('fake', 300); }
 }
 
-let saved: DesktopSettings, hosts: Fake[], at: { supported: boolean; home: boolean; rest: DesktopRest | null; battery: boolean; displays: DisplaySnapshot[]; room: number | null; breaks: boolean };
-let events: [string, Record<string, unknown>][], watched: boolean[], tray: boolean, gone: number, last: IslandDesktopStatus | null;
+let saved: DesktopSettings, hosts: Fake[], at: { supported: boolean; home: boolean; switching: boolean; notices: boolean; rest: DesktopRest | null; battery: boolean; displays: DisplaySnapshot[]; room: number | null; breaks: boolean };
+let events: [string, Record<string, unknown>][], watched: boolean[], tray: boolean, gone: number, told: number, last: IslandDesktopStatus | null;
 const live = (): Fake[] => hosts.filter((h) => !h.closed);
 
 function make(): IslandDesktop {
   const w: DesktopWorld = {
     supported: () => at.supported,
-    home: async () => at.home,
+    home: async () => at.home && !at.switching,
+    switching: () => at.switching,
     watch: async (on) => void watched.push(on),
     town: async () => ({ party: [], look: null, looks: {}, doing: {}, snapshot: null, playerAt: null, growth: null }),
     rest: () => at.rest,
@@ -58,6 +59,7 @@ function make(): IslandDesktop {
     changed: (s) => void (last = s),
     tray: (on) => void (tray = on),
     gone: () => void gone++,
+    notice: () => at.notices && !!++told,
     report: (e, p) => void events.push([e, p]),
   };
   return new IslandDesktop(w);
@@ -66,9 +68,9 @@ const reported = (e: string): Record<string, unknown>[] => events.filter(([n]) =
 
 beforeEach(() => {
   vi.useFakeTimers();
-  saved = { on: false, display: PRIMARY_PREF, season: null };
-  hosts = []; events = []; watched = []; tray = false; gone = 0; last = null;
-  at = { supported: true, home: true, rest: null, battery: false, displays: [screenAt(1), screenAt(2, 1920)], room: null, breaks: false };
+  saved = { on: false, display: PRIMARY_PREF, season: null, told: false };
+  hosts = []; events = []; watched = []; tray = false; gone = 0; told = 0; last = null;
+  at = { supported: true, home: true, switching: false, notices: true, rest: null, battery: false, displays: [screenAt(1), screenAt(2, 1920)], room: null, breaks: false };
 });
 afterEach(() => void vi.useRealTimers());
 
@@ -134,6 +136,92 @@ describe('the switch', () => {
     const d = make();
     await Promise.all([d.set({ on: true }), d.sync(), d.sync(), d.set({ on: true })]);
     expect(hosts).toHaveLength(1);
+  });
+});
+
+describe('with no window left', () => {
+  const shown = async (): Promise<IslandDesktop> => {
+    const d = make();
+    await d.set({ on: true });
+    hosts[0].up();
+    return d;
+  };
+  it('lets Sei go when the session ended and nobody is signed in any more', async () => {
+    const d = await shown();
+    // As host.ts does it: the switch begins, and settles once they are out.
+    at.switching = true;
+    await d.scopeEnds();
+    await vi.advanceTimersByTimeAsync(TOWN_TICK_MS);
+    expect({ gone, tray, live: live().length }).toEqual({ gone: 0, tray: true, live: 0 });
+    at.switching = false;
+    at.home = false;
+    await d.sync();
+    expect({ gone, tray, state: d.status().state }).toEqual({ gone: 1, tray: false, state: 'off' });
+    await vi.advanceTimersByTimeAsync(2 * TOWN_TICK_MS);
+    expect(gone).toBe(1);
+  });
+  it('lets Sei go when the profile has the classic home', async () => {
+    await shown();
+    at.home = false;
+    await vi.advanceTimersByTimeAsync(TOWN_TICK_MS);
+    expect({ gone, tray, live: live().length }).toEqual({ gone: 1, tray: false, live: 0 });
+  });
+  it('keeps Sei when the next account has the island too', async () => {
+    const d = await shown();
+    at.switching = true;
+    await d.scopeEnds();
+    await d.sync();
+    at.switching = false;
+    await d.sync();
+    expect({ gone, tray, live: live().length }).toEqual({ gone: 0, tray: true, live: 1 });
+  });
+  it('waits for the sign-in when it is switched off meanwhile', async () => {
+    const d = await shown();
+    at.switching = true;
+    await d.scopeEnds();
+    await d.set({ on: false });
+    expect({ gone, tray }).toEqual({ gone: 0, tray: false });
+    at.switching = false;
+    await d.sync();
+    expect(gone).toBe(1);
+  });
+  it('never was there: nothing to let go', async () => {
+    saved = { ...saved, on: true };
+    at.home = false;
+    await make().sync();
+    expect(gone).toBe(0);
+  });
+  it('tells once, ever, that Sei goes on', async () => {
+    const d = await shown();
+    at.notices = false;
+    d.windowClosed();
+    expect([told, saved.told]).toEqual([0, false]);
+    at.notices = true;
+    d.windowClosed();
+    d.windowClosed();
+    expect([told, saved.told]).toEqual([1, true]);
+    expect(reported('island_desktop_notice')).toEqual([{ state: 'on' }]);
+    await d.set({ on: false });
+    expect(saved).toMatchObject({ on: false, told: true });
+    const next = make();
+    await next.set({ on: true });
+    next.windowClosed();
+    expect(told).toBe(1);
+  });
+  it('tells nothing while the island is off', async () => {
+    const d = make();
+    await d.sync();
+    d.windowClosed();
+    expect(told).toBe(0);
+  });
+  it('starts nothing once Sei quits', async () => {
+    saved = { ...saved, on: true };
+    const d = make();
+    const settling = d.sync();
+    await Promise.resolve();
+    d.quit();
+    await settling;
+    expect(hosts).toHaveLength(0);
   });
 });
 

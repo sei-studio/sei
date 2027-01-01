@@ -433,6 +433,19 @@ export function isUpdateReadyToInstall(): boolean {
  */
 let migrationRestart: (() => void) | null = null;
 
+/** Does installDownloadedUpdate() have something to restart into: an update, the Velopack copy or a repair? */
+export function isUpdateOffered(): boolean {
+  return updateReadyToInstall || migrationRestart !== null || repairRestart !== null;
+}
+const offeredListeners = new Set<() => void>();
+/** 270102 (T904): told when that becomes true (the menu of the icon beside the clock). */
+export function onUpdateOffered(fn: () => void): void {
+  offeredListeners.add(fn);
+}
+function noteUpdateOffered(): void {
+  for (const fn of offeredListeners) fn();
+}
+
 export function handOffUpdatesToMigration(restart: () => void, version: string): void {
   migrationRestart = restart;
   if (autoUpdater) autoUpdater.autoInstallOnAppQuit = false;
@@ -440,6 +453,7 @@ export function handOffUpdatesToMigration(restart: () => void, version: string):
   updateReadyToInstall = false;
   logger.info(`updater: Velopack ${version} installed beside this copy; electron-updater stopped`);
   send(IpcChannel.app.updateDownloaded, { forced: false, onRestart: true, version });
+  noteUpdateOffered();
 }
 
 /**
@@ -459,6 +473,7 @@ export function handOffUpdatesToRepair(restart: () => void, version: string, for
   logger.info(`updater: repair Setup ${version} ready; updater stopped`);
   repairOffer = forced ? { forced: true, version } : { forced: false, onRestart: true, version };
   send(IpcChannel.app.updateDownloaded, repairOffer);
+  noteUpdateOffered();
 }
 
 export function sendRepairProgress(percent: number): void {
@@ -893,6 +908,7 @@ async function handleUpdateAvailable(info: unknown): Promise<void> {
  */
 async function handleUpdateDownloaded(version?: string): Promise<void> {
   updateReadyToInstall = true;
+  noteUpdateOffered();
   if (typeof version === 'string') downloadedVersion = version;
   // CI harness (velopack-update.yml): nobody clicks "Update Sei" on a runner.
   // SEI_VELOPACK_CI_TRIGGER names a file the harness creates when it is ready

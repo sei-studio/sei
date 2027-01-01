@@ -105,7 +105,7 @@ import {
   runPendingQuitNextSteps,
 } from './quitNextStep';
 import { buildPlayRow, formatPlayDuration } from './chat/playSummary';
-import { flushUpdatePushes, handOffUpdatesToMigration, isUpdateReadyToInstall } from './updater';
+import { flushUpdatePushes, handOffUpdatesToMigration, installDownloadedUpdate, isUpdateReadyToInstall } from './updater';
 import {
   markProfileScopeReady,
   noteMainWindowClosed,
@@ -158,9 +158,11 @@ import { paths as bootPaths } from './paths';
 import { setInstalledAt } from './creditWall';
 import { setStorageAdapter } from './auth/supabaseClient';
 import { createSessionStorageAdapter } from './auth/sessionStore';
-import { noteQuitReason } from './quitReason';
+import { isQuitNoted, noteQuitReason } from './quitReason';
 import { islandDesktop } from './islandDesktop/current';
-import { setIslandSettled } from './islandDesktop/keeps';
+import { islandKeepsSei, setIslandSettled } from './islandDesktop/keeps';
+import { askQuietStart } from './islandDesktop/quietStart';
+import { lastWindowClosed } from './lastWindowClosed';
 
 // The app name + userData (and the SEI_DEV_USERDATA dev override) are set in
 // boot.ts, before the single-instance lock.
@@ -1214,6 +1216,36 @@ async function endGameSurfacesForQuit(): Promise<void> {
     (async () => (await import('./backseat/backseatService')).endAllBackseat('app_quit'))(),
   ]);
   await Promise.race([ends, new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS))]);
+}
+
+/**
+ * End every chat, call and game so each sends its `_ended` event (reason
+ * 'app_quit'); the bots themselves stop after it. For a quit, and for the last
+ * window closed while the island keeps Sei (lastWindowClosed.ts). Bounded;
+ * never throws.
+ */
+async function endSessionsForQuit(): Promise<void> {
+  // Close any open text-chat session BEFORE the flush below — quitting
+  // mid-conversation is the normal way a chat ends, and an event captured
+  // after shutdownAnalytics() would never be sent.
+  try { await (await import('./chat/chatSession')).endAllChatSessions(); } catch { /* best-effort */ }
+  // 261013 (T120): an out-of-game call keeps its window for the next
+  // launch's "next time" check. Synchronous, local disk, no LLM call.
+  try { persistCallsForQuit(); } catch { /* best-effort */ }
+  // 261023: a call open at quit never got its voice_call_ended (the renderer
+  // dies before it reports), so quitting mid-call was invisible. Close them
+  // from main with reason 'app_quit', bounded like the game surfaces below.
+  try {
+    await Promise.race([
+      endVoiceCallsFromMain('app_quit'),
+      new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS)),
+    ]);
+  } catch { /* best-effort */ }
+  try { endAllPlaySessionsForQuit(); } catch { /* best-effort */ }
+  // 261005: end chess, Draw! and backseat BEFORE the flush too. They used to
+  // be shut down after it (and backseat not at all), so their *_ended events
+  // were lost on every quit. Bounded: their closing rows write to disk.
+  await endGameSurfacesForQuit();
 }
 
 /**
@@ -2477,39 +2509,36 @@ async function bootstrap(): Promise<void> {
     });
   });
 
+  // What ends and what stays is in lastWindowClosed.ts; who keeps Sei running
+  // on Windows in seilink/loginLaunchRuntime.ts (her room, the island).
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      // 261107 Windows: her desktop room keeps Sei running when the user asked
-      // for Sei at login; it quits when she moves out with no window open
-      // (seilink/loginLaunchRuntime.ts). Otherwise closing quits, as before.
-      if (keepRunningOnLastWindowClosed()) return;
-      noteQuitReason('window_closed');
-      app.quit();
-      return;
-    }
-    // 261005: the app stays resident but the onboarding view is gone.
-    reportOnboardingAbandoned('window_closed', capture);
-    // macOS stays resident when the last window closes — which meant a
-    // downloaded update NEVER installed for anyone who "closed and reopened
-    // the app" (260909): Squirrel.Mac applies a staged update on process
-    // TERMINATION, and closing the window terminates nothing, so the staged
-    // update was thrown away and re-downloaded every session while the app
-    // kept running the old version. When an update is ready and no bot
-    // session is live (a call or game dies with the window), the closed last
-    // window is the end of the session in every way that matters: quit for
-    // real, Squirrel installs, and the next open launches the new version.
-    void (async () => {
-      try {
-        const { isUpdateReadyToInstall } = await import('./updater');
-        if (!isUpdateReadyToInstall()) return;
-        if (supervisor && supervisor.getActiveIds().length > 0) return;
-        logger.info('update ready and last window closed: quitting so it installs');
-        noteQuitReason('update_ready_window_closed');
+    // 261005: macOS stays resident but the onboarding view is gone.
+    if (process.platform === 'darwin') reportOnboardingAbandoned('window_closed', capture);
+    void lastWindowClosed({
+      platform: process.platform,
+      keepRunning: keepRunningOnLastWindowClosed,
+      islandOn: islandKeepsSei,
+      leaving: isQuitNoted,
+      endSessions: async () => {
+        await endSessionsForQuit();
+        try { await supervisor?.stop(undefined, 'app_quit'); } catch (err) { logger.warn(`stopping the companions failed: ${(err as Error).message}`); }
+        try { await tagGoodbyesAfterQuit(); } catch { /* best-effort */ }
+      },
+      tellOnce: () => islandDesktop()?.windowClosed(),
+      updateReady: isUpdateReadyToInstall,
+      companionsInGame: () => (supervisor?.getActiveIds().length ?? 0) > 0,
+      quit: (reason) => {
+        logger.info(`last window closed, quitting (${reason})`);
+        noteQuitReason(reason);
         app.quit();
-      } catch {
-        /* stay resident — the pill's restart still installs */
-      }
-    })();
+      },
+      restartForIsland: async (reason) => {
+        logger.info('update ready and last window closed: restarting into it, the island comes back');
+        noteQuitReason(reason);
+        askQuietStart(bootPaths.userData(), app.getVersion());
+        await installDownloadedUpdate();
+      },
+    }).catch((err) => logger.warn(`last window closed: ${(err as Error).message}`));
   });
 
   app.on('before-quit', async (e) => {
@@ -2519,27 +2548,7 @@ async function bootstrap(): Promise<void> {
     // was still on screen. Both before the flush below.
     try { captureAppQuit(); } catch { /* best-effort */ }
     reportOnboardingAbandoned('quit', capture);
-    // Close any open text-chat session BEFORE the flush below — quitting
-    // mid-conversation is the normal way a chat ends, and an event captured
-    // after shutdownAnalytics() would never be sent.
-    try { await (await import('./chat/chatSession')).endAllChatSessions(); } catch { /* best-effort */ }
-    // 261013 (T120): an out-of-game call keeps its window for the next
-    // launch's "next time" check. Synchronous, local disk, no LLM call.
-    try { persistCallsForQuit(); } catch { /* best-effort */ }
-    // 261023: a call open at quit never got its voice_call_ended (the renderer
-    // dies before it reports), so quitting mid-call was invisible. Close them
-    // from main with reason 'app_quit', bounded like the game surfaces below.
-    try {
-      await Promise.race([
-        endVoiceCallsFromMain('app_quit'),
-        new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS)),
-      ]);
-    } catch { /* best-effort */ }
-    try { endAllPlaySessionsForQuit(); } catch { /* best-effort */ }
-    // 261005: end chess, Draw! and backseat BEFORE the flush too. They used to
-    // be shut down after it (and backseat not at all), so their *_ended events
-    // were lost on every quit. Bounded: their closing rows write to disk.
-    await endGameSurfacesForQuit();
+    await endSessionsForQuit();
     // 261123 (review): a play row still waiting for its session's recap is
     // written now, with the session's last lines, and every tracked write
     // (play rows, memory lines) gets a bounded moment to land before the

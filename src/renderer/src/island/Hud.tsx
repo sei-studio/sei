@@ -6,7 +6,7 @@
 import React from 'react';
 import { UpdateRailButton } from '../components/UpdateRailButton';
 import { useT } from '../lib/i18n';
-import { setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
+import { islandDesktopNews, setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { titleName } from './hud/titles';
@@ -89,10 +89,19 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
   const navigate = useUiStore((s) => s.navigate);
   const desk = useIslandDesktop();
   const quick = box === 'quick-chat';
+  // Switched on here: says so when it is there, or why it is not.
+  const asked = React.useRef(false);
+  const news = islandDesktopNews(desk);
+  React.useEffect(() => {
+    if (!asked.current || !news) return;
+    asked.current = false;
+    say(t(news));
+  }, [news, say, t]);
   const onDesktop = (): void => {
     const on = !desk?.on;
+    asked.current = on;
     void setIslandDesktop({ on, via: 'town' });
-    say(on ? t('The island is on your desktop now, behind your windows.') : t('The island left your desktop.'));
+    if (!on) say(t('The island left your desktop.'));
   };
 
   return (

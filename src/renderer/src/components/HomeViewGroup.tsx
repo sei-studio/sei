@@ -5,11 +5,10 @@
  */
 import React from 'react';
 import type { UserConfig } from '@shared/characterSchema';
-import type { IslandDesktopStatus } from '@shared/islandDesktop';
 import { islandOffered, type HomeViewMode } from '../lib/homeView';
 import { useT } from '../lib/i18n';
 import { seasonAt, type Season } from '../lib/islandSeason';
-import { setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
+import { islandDesktopNote, setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from '../screens/SettingsScreen.module.css';
@@ -64,19 +63,13 @@ function DesktopRows(): React.ReactElement | null {
           </select>
         </div>
       ) : null}
-      {note(d) ? (
+      {islandDesktopNote(d) ? (
         <p className={styles.helper} role="status">
-          {t(note(d)!)}
+          {t(islandDesktopNote(d)!)}
         </p>
       ) : null}
     </>
   );
-}
-
-function note(d: IslandDesktopStatus): string | null {
-  if (d.state === 'failed') return 'The island could not be shown on your desktop. Switch it off and on to try again.';
-  if (d.state === 'waiting') return 'A companion is on this screen with WorldLink. The island comes back when they leave it.';
-  return d.moved ? 'A companion is on the chosen screen with WorldLink, so the island is on another one.' : null;
 }
 
 export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactElement | null {
