@@ -393,11 +393,13 @@
 /* ── The way to its titles ── */
 .ladder {
   display: grid;
+  grid-template-columns: var(--cols);
   grid-column: 1 / -1;
 }
 
 .ladder > div {
   display: flex;
+  flex: var(--n) 1 max-content;
   flex-direction: column;
   align-items: flex-end;
   min-width: 0;
@@ -428,6 +430,13 @@
 
 .pieces i[data-full] {
   background: var(--isl-blue);
+}
+
+/* Long names take their place from the short ones. */
+@media (max-width: 1380px) {
+  .ladder {
+    display: flex;
+  }
 }
 
 @media (max-height: 680px) {

@@ -229,9 +229,9 @@ function Ladder({ steps, days }: { steps: readonly Step[]; days: boolean }): Rea
     return s === last ? t('All {n}', { n: s.need }) : t('{n} quests', { n: s.need });
   };
   return (
-    <div className={styles.ladder} style={{ gridTemplateColumns: steps.map((s) => `minmax(0, ${s.quests}fr)`).join(' ') }} data-quest-ladder>
+    <div className={styles.ladder} style={{ '--cols': steps.map((s) => `minmax(max-content, ${s.quests}fr)`).join(' ') } as React.CSSProperties} data-quest-ladder>
       {steps.map((s, i) => (
-        <div key={i}>
+        <div key={i} style={{ '--n': s.quests } as React.CSSProperties}>
           <span className={styles.pieces} aria-hidden="true">
             {Array.from({ length: s.quests }, (_, k) => (
               <i key={k} data-full={k < s.have || undefined} />
