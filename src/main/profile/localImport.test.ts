@@ -208,7 +208,7 @@ describe('importLocalProfileInto', () => {
     const { setIslandAccount } = await import('../islandAccount/current');
     const { setQuests } = await import('../quests/current');
     const order: unknown[] = [];
-    setIslandAccount({ bringLocal: async () => void order.push('island') } as unknown as Parameters<typeof setIslandAccount>[0]);
+    setIslandAccount({ hasLocal: async () => true, bringLocal: async () => void order.push('island') } as unknown as Parameters<typeof setIslandAccount>[0]);
     setQuests({ imported: async (...a: unknown[]) => void order.push(a) } as unknown as Parameters<typeof setQuests>[0]);
     await seedLocalChar(UUID_USER);
     setActiveScope(UUID_ACCOUNT);
