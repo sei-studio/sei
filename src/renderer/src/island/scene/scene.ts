@@ -231,6 +231,7 @@ class Living implements IslandScene {
     this.focused = t !== null && this.spotOf(t) ? { on: t, shift: o.shiftX ?? 0 } : null;
     this.e.selected = this.focused && isBuilding(this.focused.on) ? (this.items.find((i) => i.building === this.focused!.on)?.id ?? 0) : 0;
     this.glide = { from: this.e.pan, to: this.focused ? null : this.e.k > this.e.fit ? this.e.pan : [0, 0], start: this.clock };
+    this.stale ||= this.paused;
     this.wake();
   }
 
@@ -306,7 +307,8 @@ class Living implements IslandScene {
     if (this.gone || b === this.paused) return;
     if (b) this.endIdle(false);
     this.paused = b;
-    if (b) this.sleep(); else this.last = 0;
+    // What was still on its way is at its end in one last picture, however few a slow machine drew.
+    if (b) { this.sleep(); this.stale ||= !!this.glide || !!this.dusk; } else this.last = 0;
     this.wake();
   }
 
