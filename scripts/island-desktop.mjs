@@ -85,11 +85,15 @@ try {
     check('and then that it is', await until(async () => (await toast()).some((x) => x.includes('on your desktop now')), 90_000), JSON.stringify(await api()));
     check('only once it is', (await api()).state === 'on');
     await a.page.screenshot({ path: path.join(OUT, 'town-says.png'), timeout: 120_000 });
-    const who = await a.page.evaluate(async () => (await window.sei.charsListMerged()).characters[0]?.id);
-    await a.page.evaluate((id) => window.sei.chessStart(id, {}), who).catch((err) => check('a game starts', false, String(err).slice(0, 300)));
-    const game = (page) => page.evaluate((id) => window.sei.chessGetState(id), who);
-    const before = await game(a.page);
-    check('a game runs', !!before && before.status !== 'ended', JSON.stringify(before)?.slice(0, 120));
+    // One game of each kind, each with somebody else.
+    const ids = await a.page.evaluate(async () => (await window.sei.charsListMerged()).characters.slice(0, 3).map((c) => c.id));
+    const KINDS = ['chess', 'CONNECT4', 'BATTLESHIP'];
+    const games = (page) => page.evaluate(([k, who]) => Promise.all(k.map(async (x, i) => (await window.sei[`${x}GetState`](who[i]))?.status ?? 'none')), [KINDS, ids]);
+    for (const [i, kind] of KINDS.entries()) {
+      await a.page.evaluate(([k, id]) => window.sei[`${k}Start`](id, {}), [kind, ids[i]]).catch((err) => check(`${kind} starts`, false, String(err).slice(0, 300)));
+    }
+    const before = await games(a.page);
+    check('three games run', before.every((x) => x !== 'none' && x !== 'ended'), before.join());
     const sei = a.app.process().pid, alive = () => { try { process.kill(sei, 0); return a.app.process().exitCode === null; } catch { return false; } };
     await a.window('close');
     await sleep(8000);
@@ -97,8 +101,8 @@ try {
     await a.app.evaluate(({ app }) => void app.emit('activate'));
     await until(() => { a.page = a.app.windows().find((w) => /renderer\/index\.html$/.test(w.url().split('?')[0])) ?? null; return !!a.page; }, 30_000);
     await a.page.waitForLoadState();
-    const after = await game(a.page);
-    check('the game ended with the window', !after || after.status === 'ended', JSON.stringify(after)?.slice(0, 120));
+    const after = await games(a.page);
+    check('the games ended with the window', after.every((x) => x === 'none' || x === 'ended'), after.join());
     await a.window('close');
     await sleep(3000);
     check('closed again, still there', alive() && host() !== null);
