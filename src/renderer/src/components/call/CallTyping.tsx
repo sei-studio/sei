@@ -120,7 +120,7 @@ export function CallTyping({ box = true }: { box?: boolean }): React.ReactElemen
   const typing = useCallMicStore((s) => s.typing);
   if (!missing && !(typing && box)) return null;
   return (
-    <div className={styles.typing}>
+    <div className={styles.typing} data-call-typing>
       <NoMicLine />
       {typing && box ? <TypingBox /> : null}
     </div>

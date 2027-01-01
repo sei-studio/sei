@@ -530,11 +530,16 @@
   padding-bottom: calc(var(--call-bar) + var(--space-md));
 }
 
-/* What is said, and a notice, beside her and not over her feet. */
-:root[data-home-view='island'] .stageBackdrop :is(.captions, .captionNotice, .fallbackPrompt) {
+/* What is said, a notice, and the box to type in, beside her and not over her
+ * feet. The line above that box is as wide as the box. */
+:root[data-home-view='island'] .stageBackdrop > :is(.captions, .captionNotice, .fallbackPrompt, [data-call-typing]) {
   align-self: flex-start;
-  max-width: calc(50% - 170px);
+  max-width: max(280px, calc(50% - 170px));
   text-align: left;
+}
+
+:root[data-home-view='island'] .stageBackdrop > [data-call-typing] {
+  max-width: min(520px, max(280px, calc(50% - 170px)));
 }
 
 :root[data-home-view='island'] .captionsOnArt,
