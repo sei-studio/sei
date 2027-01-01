@@ -66,6 +66,7 @@ import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
 import { callHasNoMic, isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
+import { reportableErrorClass } from './errorFacts';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
 import { consumeGoodbye, consumeGoodbyesHeld, takeGoodbyeAtQuit, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
@@ -1127,7 +1128,7 @@ function broadcastStatus(status: BotStatus): void {
     // error with no live session → character_id + reason) moved to the
     // supervisor's onSummonFailure wiring (see createBotSupervisor below),
     // which ships the same event name enriched with phase, exit code, and
-    // redacted diagnostics. Capturing here too would double-count.
+    // crash codes. Capturing here too would double-count.
   }
 }
 
@@ -1665,11 +1666,11 @@ async function bootstrap(): Promise<void> {
     onPlayerHere: (characterId) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.voice.playerHere, { characterId });
     },
-    // P0 failed-summon diagnostics (260720): ship a REDACTED diagnostic to
-    // PostHog at each terminal summon failure. Replaces the old thin
-    // summon_failed capture in broadcastStatus — same event name for dashboard
+    // P0 failed-summon diagnostics (260720): ship a diagnostic to PostHog at
+    // each terminal summon failure, codes only (270102: no log text).
+    // Replaces the old thin summon_failed capture in broadcastStatus — same event name for dashboard
     // continuity (`reason` kept as a legacy alias of error_class), now with
-    // phase, exit code, redacted stderr/stdout tails, and MC/world context.
+    // phase, exit code, crash codes and frames, and MC version context.
     // Note summon_phase == 'mid_session' rows are post-summon crashes; filter
     // them out of summon-failure-rate insights.
     // 260926: stash the boot breakdown for the character_summoned capture in
@@ -1703,7 +1704,7 @@ async function bootstrap(): Promise<void> {
         world_opened: ev.worldOpened,
         wait_ms: ev.waitMs,
         wait_bucket: worldWaitBucket(ev.waitMs),
-        ...(ev.errorClass ? { error_class: ev.errorClass } : {}),
+        ...(ev.errorClass ? { error_class: reportableErrorClass(ev.errorClass) } : {}),
         ...restartProps,
         ...worldWaitCauseProps(ev),
       });
@@ -1736,8 +1737,8 @@ async function bootstrap(): Promise<void> {
             `${info.characterId}:${info.errorClass}:${info.phase}`,
             {
               character_id: info.characterId,
-              reason: info.errorClass,
               ...diag,
+              reason: diag.error_class,
             },
           );
         } catch (err) {

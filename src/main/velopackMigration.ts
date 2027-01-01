@@ -31,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { ciMark, ensureVelopackLoaded, pidAlive, userDataInstallId, velopackInstalled, velopackLog } from './velopackBoot';
 import { noteNeutralExit } from './bootContext';
+import { systemErrorCode } from './errorFacts';
 import { bundleRequire } from './bundleRequire';
 import { markStartup } from './startupMarks';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
@@ -628,7 +629,11 @@ async function installVelopack(nsis: NsisInstall, deps: MigrationDeps): Promise<
     void capture('velopack_migration', {
       phase: 'failed',
       attempt: decision.attempt,
-      error: error.slice(0, 80),
+      // Codes only: the message of a failed start can hold a path with the
+      // account name. The text itself is in the log and the state file.
+      error: migrationErrorClass(error),
+      error_code: systemErrorCode(error) ?? undefined,
+      exit_code: Number(/^setup exit (-?\d+)$/.exec(error)?.[1] ?? NaN) || undefined,
       stage,
       download_ms: downloadMs,
       total_ms: Date.now() - t0,

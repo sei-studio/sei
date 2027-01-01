@@ -8,8 +8,10 @@
  *
  * Privacy invariant: NEVER send PII. Only counts, enums, durations, versions,
  * and platform facts leave the machine — never chat/persona text, world names,
- * Minecraft usernames, or emails. `sanitize()` is a backstop that drops
- * free-form objects and truncates strings on every renderer-supplied payload.
+ * Minecraft usernames, or emails. Every event passes `sanitize()` last: objects
+ * are dropped, and a string that does not look like one of our codes leaves as
+ * 'text_removed' (analyticsText.ts). A name that is one plain word looks like a
+ * code, so callers must still send values from closed lists.
  *
  * Identity (261031, T278, reworked after review): `distinctId` is the
  * Supabase user id when signed in, else the anonymous id: the profile's
@@ -40,7 +42,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { PostHog } from 'posthog-node';
 import { loadConfig, updateConfig } from './configStore';
-import { redact } from './diagnostics';
+import { analyticsString } from './analyticsText';
 import { getAiBackendKind, onAiBackendKindChanged } from './apiKeyStore';
 import {
   analyticsDeviceId,
@@ -487,10 +489,11 @@ function commonProps(): Record<string, unknown> {
 const KEY_RE = /^[a-z0-9_]+$/;
 
 /**
- * Backstop against content leakage in renderer-supplied payloads: keep only
- * snake_case keys with scalar (string/number/boolean/null) values, truncating
- * strings. Objects, arrays, and functions are dropped so no free-form text
- * (chat, persona, world names) can ever ride along.
+ * Every caller's props pass here last: keep only snake_case keys with scalar
+ * (string/number/boolean/null) values. Objects, arrays, and functions are
+ * dropped, and a string leaves only when it looks like a code
+ * (analyticsText.ts), so no free-form text (chat, persona, world names) can
+ * ride along.
  */
 function sanitize(props?: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -502,7 +505,8 @@ function sanitize(props?: Record<string, unknown>): Record<string, unknown> {
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       out[k] = v;
     } else if (typeof v === 'string') {
-      out[k] = v.slice(0, 200);
+      const s = analyticsString(k, v);
+      if (s !== undefined) out[k] = s;
     }
     // everything else (object/array/function/undefined) is intentionally dropped
   }
@@ -682,39 +686,10 @@ export function captureAppQuit(now: number = Date.now()): void {
 }
 
 /**
- * Diagnostic long-text allowlist (260720): the ONLY keys allowed past
- * sanitize()'s 200-char truncation, and only via captureDiagnostic(). Callers
- * should pre-redact these fields with diagnostics.redact (it knows the bot's
- * name); 261031: this layer runs redact() again as a backstop, so no free text
- * reaches PostHog unscrubbed, then caps the length (2KB since 261031, was 8KB).
- */
-const DIAG_LONG_TEXT_KEYS: readonly string[] = ['stderr_tail', 'stdout_tail', 'error_message'];
-const DIAG_LONG_TEXT_CAP = 2048;
-
-/**
- * sanitize() plus the diagnostic long-text allowlist. Exported for tests.
- * `*_tail` keys keep the END of the string (the crash is at the bottom);
- * everything else keeps the head. All other keys get standard sanitize()
- * treatment (snake_case scalars only, 200-char strings, objects dropped).
- */
-export function sanitizeDiagnostic(props?: Record<string, unknown>): Record<string, unknown> {
-  const out = sanitize(props);
-  if (!props) return out;
-  for (const k of DIAG_LONG_TEXT_KEYS) {
-    const v = props[k];
-    if (typeof v === 'string') {
-      const clean = redact(v);
-      out[k] = k.endsWith('_tail') ? clean.slice(-DIAG_LONG_TEXT_CAP) : clean.slice(0, DIAG_LONG_TEXT_CAP);
-    }
-  }
-  return out;
-}
-
-/**
- * Capture a diagnostic event carrying pre-redacted long text (failed-summon
- * stderr/stdout tails + error message, 260720). Identical opt-out and
- * missing-key gating to capture(); the only difference is the allowlisted,
- * redacted, per-field 2KB long text above. Never throws.
+ * Capture a failure event (summon_failed, voice_tts_failed, ...). Same gating
+ * and the same check on every value as capture(); it is not queued before init
+ * and does not count as the last used surface. Until 0.7.6 it let redacted
+ * error text and log tails through; no event carries text now. Never throws.
  */
 export function captureDiagnostic(event: string, props?: Record<string, unknown>): void {
   if (!client || optedOut) return;
@@ -724,7 +699,7 @@ export function captureDiagnostic(event: string, props?: Record<string, unknown>
     client.capture({
       distinctId: id,
       event,
-      properties: { ...commonProps(), ...sanitizeDiagnostic(props) },
+      properties: { ...commonProps(), ...sanitize(props) },
     });
   } catch (err) {
     logger.warn(`analytics: captureDiagnostic(${event}) failed: ${(err as Error).message}`);
