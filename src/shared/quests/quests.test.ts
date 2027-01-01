@@ -313,7 +313,7 @@ describe('two computers', () => {
     const pc = new Pc();
     pc.look({ sits: ['a', 'b', 'c', 'd'].flatMap((w) => [sit(w, 'world', T, 30), sit(w, 'watch', T + HOUR, 30, { game: 'hades' })]) }, T + 3 * HOUR);
     pc.local = waitForName(noteAlone(pc.local, 'Kai'), ['Kai', 'Tom'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T });
-    pc.local = winterCame(pc.local, 'w1', 21, T);
+    pc.local = wildDay(pc.local, 'w1', { day: 21, season: 'winter', left: 15, dead: false }, T).local;
     expect(stable(readBook(JSON.parse(JSON.stringify(pc.book))))).toBe(stable(pc.book));
     expect(readLocal(JSON.parse(JSON.stringify(pc.local)))).toEqual(pc.local);
     for (const broken of [null, 1, 'x', [], { zones: 'x', ask: { names: [1] }, names: 3, winters: { a: 1 }, draw: [] }]) expect(readLocal(broken)).toEqual(emptyLocal());
