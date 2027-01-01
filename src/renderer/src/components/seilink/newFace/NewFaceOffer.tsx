@@ -41,6 +41,7 @@ const AFTER: Record<Exclude<NewFaceAnswer, 'price_changed'>, NewFaceState> = {
   limit_person: 'limit',
   limit_service: 'used_up',
   off: 'off',
+  try_later: 'later',
   network: 'retry',
   error: 'retry',
 };
@@ -51,7 +52,9 @@ export function stateFromStatus(s: AnimaStatus): NewFaceState | null {
     case 'ready':
       return 'ready';
     case 'unavailable':
-      return 'refused';
+      // Only the cloud's word that there is no face in the picture. Anything else (signed out, a read error) may
+      // pass while the face is being made, and it is paid for.
+      return s.noFace ? 'refused' : 'late';
     case 'failed':
       // Only a bake that failed gave the usage back. Anything else went wrong on the way here, and she gets it later.
       return s.failure === 'bake_failed' ? 'failed' : 'late';
@@ -93,13 +96,14 @@ export function NewFaceView({ name, state, usesPct, resetsAt, nextAt, busy, orde
       : t("This picture can't get a moving face. One that faces the front works best."),
     failed: t('The moving face did not work out. It took none of your usage.'),
     retry: t('Could not ask for the moving face. Check your connection and try again.'),
+    later: t('The moving face cannot be made right now. It took none of your usage. Try again in a few minutes.'),
     late: t('The moving face is taking longer than usual. It comes by itself when it is done.'),
     limit: nextAt ? t('You have had a lot of new moving faces this week. The next one can be made on {day}.', { day: day(nextAt) }) : t('You have had a lot of new moving faces this week.'),
     used_up: t('{name} moves in with a still picture. New moving faces are back next month.', { name }),
     off: t('{name} moves in with a still picture.', { name }),
   };
   const fills = state === 'empty' ? fillsUpWords(resetsAt, Date.now()) : null;
-  const again = state === 'failed' || state === 'retry';
+  const again = state === 'failed' || state === 'retry' || state === 'later';
   if (!title && !again) {
     return (
       <p className={styles.plain} role="status" data-new-face={state}>

@@ -7,14 +7,17 @@ const ON = { on: true, subscribed: true, price_units: 500, uses_pct: 7, period_d
 describe('the offer as sei-proxy answers it (270102)', () => {
   it('reads what the sheet needs', () => {
     expect(parseOffer(200, ON)).toEqual({
-      on: true, monthUsedUp: false, subscribed: true, priceUnits: 500, usesPct: 7, enough: true, resetsAt: '2027-01-04T00:00:00Z', mayOrder: true, nextAt: null,
+      answered: true, on: true, monthUsedUp: false, subscribed: true, priceUnits: 500, usesPct: 7, enough: true, resetsAt: '2027-01-04T00:00:00Z', mayOrder: true, nextAt: null,
     });
     expect(parseOffer(200, { ...ON, person_left: 0, person_next_at: '2027-01-05T00:00:00Z' })).toMatchObject({ mayOrder: false, nextAt: '2027-01-05T00:00:00Z' });
   });
   it('is off for an older proxy, a switched-off one and a broken answer', () => {
-    expect(parseOffer(404, { error: 'not_found' })).toEqual(NEW_FACE_OFF);
-    expect(parseOffer(200, { on: false, off_reason: 'off' })).toEqual(NEW_FACE_OFF);
-    expect(parseOffer(200, null)).toEqual(NEW_FACE_OFF);
+    expect(parseOffer(404, { error: 'not_found' })).toEqual({ ...NEW_FACE_OFF, answered: true });
+    expect(parseOffer(200, { on: false, off_reason: 'off' })).toEqual({ ...NEW_FACE_OFF, answered: true });
+    expect(parseOffer(200, null).on).toBe(false);
+    // Could not be asked: looks like off, and is asked again.
+    for (const s of [401, 429, 500, 503]) expect(parseOffer(s, null)).toEqual(NEW_FACE_OFF);
+    expect(NEW_FACE_OFF.answered).toBe(false);
     // No price, no offer: nothing is sold without saying what it takes.
     expect(parseOffer(200, { ...ON, price_units: undefined }).on).toBe(false);
     expect(parseOffer(200, { ...ON, uses_pct: 'much' }).on).toBe(false);
@@ -23,6 +26,7 @@ describe('the offer as sei-proxy answers it (270102)', () => {
   it('an unknown refusal is an error, not a limit', () => {
     expect(orderRefusal(429, { error: 'rate_limited' })).toBe('error');
     expect(orderRefusal(500, 'oops')).toBe('error');
+    expect(orderRefusal(503, { error: 'try_later' })).toBe('try_later');
   });
 });
 

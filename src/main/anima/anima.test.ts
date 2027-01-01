@@ -9,7 +9,7 @@ import { NEW_FACE_STATES } from '../../shared/seilinkTelemetry';
 import { ANIMA_TRIGGERS, animaPackId, isAnimaPackId } from '../../shared/anima';
 import { lookPending } from '../../shared/seilinkEntrance';
 import { AnimaPackError, AnimaPackStore, sha256Hex, type SparePolicy } from './animaPacks';
-import { AnimaClient, AnimaNoSession, CHECK_TTL_MS, FAST_POLL_FROM_MS, FAST_POLL_MS, type AnimaClientDeps, type ProxyReply } from './animaClient';
+import { AnimaClient, AnimaNoSession, CHECK_TTL_MS, FAST_POLL_FROM_MS, FAST_POLL_MS, ORDER_POLL_MAX_MS, POLL_MAX_MS, type AnimaClientDeps, type ProxyReply } from './animaClient';
 
 const CHAR = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586';
 const NO_SPARE: SparePolicy = { count: 0, maxAgeMs: 0, maxBytes: 0 };
@@ -551,32 +551,154 @@ describe('AnimaClient new faces (270102)', () => {
       [refused(429, { error: 'rate_limited' }), 'error'],
       [refused(409, { error: 'price_changed', price_units: 9 }), 'price_changed'],
       [refused(503, { error: 'off' }), 'off'],
+      [refused(503, { error: 'try_later' }), 'try_later'],
       [refused(404, null), 'error'],
     ];
     for (const [reply, answer] of cases) {
       h.replies.push(reply);
       expect(await h.client.order(CHAR, 5)).toBe(answer);
     }
-    h.replies.push(new Error('ECONNRESET'));
+    h.replies.push(new Error('ECONNRESET'), { state: 'none', own: true });
     expect(await h.client.order(CHAR, 5)).toBe('network');
-    h.replies.push({ state: 'no_pack', portrait_hash: 'p1', own: true });
-    expect(await h.client.order(CHAR, 5)).toBe('refused');
+    const never: ProxyReply[] = [{ state: 'no_pack', portrait_hash: 'p1', own: true }, { state: 'unavailable', reason: 'moderation' }, { state: 'failed', own: true, given_up: true }];
+    for (const r of never) {
+      h.replies.push(r);
+      expect(await h.client.order(CHAR, 5)).toBe('refused');
+    }
+    h.replies.push({ state: 'unavailable', reason: 'portrait_unreadable' });
+    expect(await h.client.order(CHAR, 5)).toBe('error');
     expect(await h.client.order('sui', 5)).toBe('error');
     expect(h.timers).toEqual([]);
     expect(h.stages).toEqual([]);
-    expect(faceEvents(h)).toHaveLength(cases.length + 3);
+    expect(faceEvents(h)).toHaveLength(cases.length + 6);
   });
 
   it('says how an ordered face failed', async () => {
     const h = await harness();
     const queued: ProxyReply = { state: 'queued', portrait_hash: 'p1', own: true };
-    for (const end of [{ state: 'failed', portrait_hash: 'p1' }, { state: 'no_pack', portrait_hash: 'p1' }, refused(500, null)] as Array<ProxyReply | { status: number; body: unknown }>) {
+    for (const end of [{ state: 'failed', portrait_hash: 'p1' }, { state: 'no_pack', portrait_hash: 'p1' }] as ProxyReply[]) {
       h.replies.push(queued);
       await h.client.order(CHAR, 5);
       h.replies.push(end);
       await h.tick();
     }
-    expect(h.events.filter((e) => e.action === 'failed').map((e) => e.error_class)).toEqual(['bake_failed', 'refused', 'http']);
+    expect(h.events.filter((e) => e.action === 'failed').map((e) => e.error_class)).toEqual(['bake_failed', 'refused']);
+    expect(h.timers).toEqual([]);
+  });
+
+  it('trouble on the way never ends an ordered face: it is followed until it is there', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip });
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    expect(await h.client.order(CHAR, 5)).toBe('making');
+    // A bad moment says nothing to the views.
+    for (const bad of [new Error('ECONNRESET'), refused(500, null), refused(429, { error: 'rate_limited' })]) {
+      h.replies.push(bad);
+      await h.tick();
+      expect(h.client.status(CHAR)).toMatchObject({ stage: 'queued' });
+    }
+    // An odd answer does, and never as "this picture has no face".
+    for (const odd of [refused(404, null), refused(403, null), new AnimaNoSession(), { state: 'none', own: true }, { state: 'unavailable', reason: 'portrait_unreadable' }, { state: 'deferred' }] as Array<ProxyReply | { status: number; body: unknown } | Error>) {
+      h.replies.push({ state: 'running', portrait_hash: 'p1' }, odd);
+      await h.tick();
+      await h.tick();
+      expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed', failure: 'error' });
+      expect(h.client.status(CHAR).noFace).toBeUndefined();
+      expect(h.timers).toHaveLength(1);
+    }
+    expect(faceEvents(h)).toHaveLength(1); // asked
+    h.replies.push(readyReply(zip));
+    await h.tick();
+    expect(h.client.status(CHAR)).toMatchObject({ state: 'ready', stage: 'ready' });
+    expect(faceEvents(h)).toHaveLength(2);
+    expect(faceEvents(h)[1]).toMatchObject({ action: 'ready' });
+    expect(h.timers).toEqual([]);
+  });
+
+  it('a long queue: late after 25 minutes, followed past the two hours after which the cloud gives up', async () => {
+    const h = await harness();
+    const running: ProxyReply = { state: 'queued', portrait_hash: 'p1', own: true };
+    h.replies.push(running);
+    await h.client.order(CHAR, 5);
+    const t0 = h.clock.t;
+    while (h.clock.t - t0 < 125 * 60_000) {
+      h.replies.push(running);
+      await h.tick();
+      if (h.clock.t - t0 < POLL_MAX_MS) expect(h.client.status(CHAR).stage).toBe('queued');
+      else expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed', failure: 'timeout' });
+    }
+    expect(h.calls.length).toBeLessThan(250);
+    h.replies.push({ state: 'failed', portrait_hash: 'p1', own: true });
+    await h.tick();
+    expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed', failure: 'bake_failed' });
+    expect(faceEvents(h).at(-1)).toMatchObject({ action: 'failed', error_class: 'bake_failed' });
+    expect(h.timers).toEqual([]);
+  });
+
+  it('but not for ever', async () => {
+    const h = await harness();
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    await h.client.order(CHAR, 5);
+    for (let i = 0; h.timers.length > 0; i++) {
+      expect(i).toBeLessThan(400);
+      h.replies.push({ state: 'none', own: true });
+      await h.tick();
+    }
+    expect(h.clock.t - 1_000_000).toBeGreaterThanOrEqual(ORDER_POLL_MAX_MS);
+    expect(faceEvents(h).at(-1)).toMatchObject({ action: 'failed', error_class: 'error' });
+    expect(h.client.status(CHAR).noFace).toBeUndefined();
+  });
+
+  it('a download that fails is tried again', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    await h.client.order(CHAR, 5);
+    h.set({ zip: new Uint8Array([1, 2, 3]) });
+    h.replies.push(readyReply(zip));
+    await h.tick();
+    expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed', failure: 'install' });
+    h.set({ zip });
+    h.replies.push(readyReply(zip));
+    await h.tick();
+    expect(h.client.status(CHAR).stage).toBe('ready');
+    // A few times, not for ever: every try is a download.
+    const other = await harness();
+    other.set({ zip: new Uint8Array([1, 2, 3]) });
+    other.replies.push({ state: 'queued', portrait_hash: 'p1', own: true }, ...Array<ProxyReply>(9).fill(readyReply(new Uint8Array([9]))));
+    await other.client.order(CHAR, 5);
+    while (other.timers.length) await other.tick();
+    expect(other.downloads).toBe(4);
+  });
+
+  it('an order whose answer was lost is found and followed', async () => {
+    const h = await harness();
+    const queued: ProxyReply = { state: 'queued', portrait_hash: 'p1', own: true };
+    h.replies.push(new Error('timeout'), queued, queued);
+    expect(await h.client.order(CHAR, 5)).toBe('making');
+    await vi.waitFor(() => expect(h.timers).toHaveLength(1));
+    h.replies.push(refused(404, null));
+    await h.tick();
+    expect(h.timers).toHaveLength(1);
+  });
+
+  it('only no_pack says that the picture has no face', async () => {
+    for (const cutout of [false, true]) {
+      const h = await harness();
+      h.replies.push({ state: 'no_pack', portrait_hash: 'p1', ...(cutout ? { cutout: { url: 'https://x/c.png', sha256: 'c'.repeat(64), bytes: 3, expires_in: 9 } } : {}) });
+      await h.client.prepare(CHAR, 'host_start');
+      expect(h.client.status(CHAR)).toMatchObject({ stage: 'unavailable', noFace: true });
+    }
+    // and a run nobody paid for still ends on the first odd answer
+    for (const odd of [refused(404, null), { state: 'deferred' }, new AnimaNoSession()] as Array<ProxyReply | { status: number; body: unknown } | Error>) {
+      const h = await harness();
+      h.replies.push(odd);
+      await h.client.prepare(CHAR, 'host_start');
+      expect(h.client.status(CHAR).stage).toBe('unavailable');
+      expect(h.client.status(CHAR).noFace).toBeUndefined();
+      expect(h.timers).toEqual([]);
+    }
   });
 
   it('looks without asking for anything', async () => {
@@ -584,6 +706,7 @@ describe('AnimaClient new faces (270102)', () => {
     const cases: Array<[ProxyReply | { status: number; body: unknown } | Error, string]> = [
       [{ state: 'none', own: true }, 'none'],
       [{ state: 'failed', own: true }, 'none'],
+      [{ state: 'failed', own: true, given_up: true }, 'refused'],
       [{ state: 'no_pack', own: true }, 'refused'],
       [readyReply(await packZip()), 'has'],
       // Someone else's companion, an older proxy, no answer.
@@ -624,6 +747,9 @@ describe('AnimaClient new faces (270102)', () => {
     expect(await h.client.look(CHAR)).toBe('making');
     await vi.waitFor(() => expect(h.client.status(CHAR).stage).toBe('running'));
     expect(h.timers).toHaveLength(1);
+    h.replies.push(refused(403, null));
+    await h.tick();
+    expect(h.timers).toHaveLength(1); // followed like one ordered now
   });
 });
 

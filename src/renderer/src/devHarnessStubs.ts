@@ -859,7 +859,7 @@ function devNewFace(face: string | null, now: number): unknown {
   const on = face !== null && face !== 'off' && face !== 'used_up';
   return {
     offer: {
-      on, monthUsedUp: face === 'used_up', subscribed: face !== 'plans', priceUnits: on ? 1 : 0, usesPct: 7, enough: face !== 'empty',
+      answered: true, on, monthUsedUp: face === 'used_up', subscribed: face !== 'plans', priceUnits: on ? 1 : 0, usesPct: 7, enough: face !== 'empty',
       resetsAt: day(2), mayOrder: face !== 'limit', nextAt: face === 'limit' ? day(3) : null,
     },
     look: face === 'making' || face === 'refused' ? face : face === null || face === 'plan' ? 'other' : 'none',

@@ -49,7 +49,7 @@ export const WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT = 'worldlink_custom_image_notic
 /** 270102: the new-moving-face offer, and what came of an order. */
 export const SEILINK_NEW_FACE_EVENT = 'seilink_new_face';
 /** What the sheet said about a new face (the renderer's `state` on `shown`). */
-export const NEW_FACE_STATES = ['offer', 'plans', 'making', 'ready', 'failed', 'refused', 'empty', 'limit', 'used_up', 'off', 'retry', 'late'] as const;
+export const NEW_FACE_STATES = ['offer', 'plans', 'making', 'ready', 'failed', 'refused', 'empty', 'limit', 'used_up', 'off', 'retry', 'later', 'late'] as const;
 export type NewFaceState = (typeof NEW_FACE_STATES)[number];
 /** 261119: a save added, removed or edited a wallpaper widget (one event per widget changed). */
 export const SEILINK_WIDGET_EVENT = 'seilink_widget';

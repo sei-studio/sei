@@ -78,6 +78,12 @@ import { ANIMA_CUTOUT_MAX_BYTES, AnimaPackError, type AnimaCutoutEntry, type Ani
 
 export const CHECK_TTL_MS = 12 * 60 * 60 * 1000;
 export const POLL_MAX_MS = 25 * 60 * 1000;
+/**
+ * 270102: an ordered face is followed longer, and through any trouble on the
+ * way (see follow()): it was paid for. The proxy gives up on a job nobody
+ * takes after two hours; a bit more, to hear that too.
+ */
+export const ORDER_POLL_MAX_MS = 150 * 60 * 1000;
 export const DOWNLOAD_MAX_BYTES = 60 * 1024 * 1024;
 /** How long an old pack stays after a new one replaced it (a view may still be reading it). */
 export const PRUNE_DELAY_MS = 120_000;
@@ -107,6 +113,8 @@ export interface ProxyReply {
   created?: boolean;
   /** 270102: she is theirs (only the owner can have a new face made). */
   own?: boolean;
+  /** 270102, `failed` only: the cloud does not take another order for this picture. */
+  given_up?: boolean;
 }
 
 export class AnimaNoSession extends Error {
@@ -154,6 +162,8 @@ interface Run {
   waited: boolean;
   /** 270102: the last answer was that her picture has no face to animate. */
   noFace?: boolean;
+  /** 270102: an own face is being made (ordered now or before this start). Only its real end ends the run. */
+  ordered?: boolean;
   busy: boolean;
   /** portrait_changed: the hash the old pack was baked from, to spot a cloud row that has not caught up. */
   oldPortraitHash: string | null;
@@ -196,7 +206,7 @@ export class AnimaClient {
   private gen = 0;
   private readonly runs = new Map<string, Run>();
   private readonly ui = new Map<string, AnimaUiState>();
-  private readonly stages = new Map<string, { stage: AnimaStage; failure?: AnimaFailure }>();
+  private readonly stages = new Map<string, Pick<AnimaStatus, 'failure' | 'noFace'> & { stage: AnimaStage }>();
   /** Once per app run: (phase|character|...) keys already sent. */
   private readonly sent = new Set<string>();
   /** 261124: archive downloads in flight, by sha256 (a second run for the same pack waits for the first). */
@@ -207,7 +217,7 @@ export class AnimaClient {
 
   status(characterId: string): AnimaStatus {
     const st = this.stages.get(characterId);
-    return { characterId, state: this.ui.get(characterId) ?? 'idle', ...(st ? { stage: st.stage, ...(st.failure ? { failure: st.failure } : {}) } : {}) };
+    return { characterId, state: this.ui.get(characterId) ?? 'idle', ...st };
   }
 
   /** A run for her is still going (a bake, a download, or her cut-out landing after `unavailable`). */
@@ -221,9 +231,13 @@ export class AnimaClient {
   }
 
   /** Her look is needed. Never throws; resolves once the first answer is handled. */
-  async prepare(characterId: string, trigger: AnimaTrigger): Promise<AnimaStatus> {
+  async prepare(characterId: string, trigger: AnimaTrigger, ordered = false): Promise<AnimaStatus> {
     if (!UUID_RE.test(characterId)) return this.status(characterId);
-    if (this.runs.has(characterId)) return this.status(characterId);
+    const going = this.runs.get(characterId);
+    if (going) {
+      if (ordered) going.ordered = true;
+      return this.status(characterId);
+    }
     // Synchronously, before the first await: a caller that reads status() right after sees this run, not the last one's end.
     this.setStage(characterId, 'checking');
     try {
@@ -264,6 +278,7 @@ export class AnimaClient {
         polls: 0,
         waited: false,
         busy: false,
+        ordered,
         oldPortraitHash: trigger === 'portrait_changed' ? (entry?.portrait_hash ?? cut?.portrait_hash ?? null) : null,
         recheck: 0,
         avatarId,
@@ -384,10 +399,10 @@ export class AnimaClient {
     }
   }
 
-  private setStage(characterId: string, stage: AnimaStage, failure?: AnimaFailure): void {
+  private setStage(characterId: string, stage: AnimaStage, failure?: AnimaFailure, noFace = false): void {
     const was = this.stages.get(characterId);
-    if (was && was.stage === stage && was.failure === failure) return;
-    this.stages.set(characterId, failure ? { stage, failure } : { stage });
+    if (was && was.stage === stage && was.failure === failure && (was.noFace ?? false) === noFace) return;
+    this.stages.set(characterId, { stage, ...(failure ? { failure } : {}), ...(noFace ? { noFace } : {}) });
     try {
       this.d.onProgress?.(this.status(characterId));
     } catch {
@@ -421,6 +436,25 @@ export class AnimaClient {
   private schedulePoll(characterId: string, run: Run, ref: string | null): void {
     run.polls++;
     this.schedule(characterId, run, pollDelay(this.d.now() - run.startedAt), ref);
+  }
+
+  /**
+   * 270102: an ordered face goes on being made whatever this side hears: a
+   * read error, `none`, 403 / 404, being signed out. So the run asks again
+   * until the face is there, or the cloud says it failed or found no face.
+   * `odd` (not just a bad moment) and a long wait are told to the views as
+   * `failed` (they say it takes longer; `unavailable` would hold her back on
+   * the desktop). False: not such a run, or it has been followed long enough.
+   */
+  private follow(characterId: string, run: Run, ref: string | null, odd: boolean): boolean {
+    const waited = this.d.now() - run.startedAt;
+    if (!run.ordered || waited >= ORDER_POLL_MAX_MS) return false;
+    if (odd || waited >= POLL_MAX_MS) {
+      this.setStage(characterId, 'failed', odd ? 'error' : 'timeout');
+      this.settleUi(characterId, run);
+    }
+    this.schedulePoll(characterId, run, ref);
+    return true;
   }
 
   /** 261129: where a run's wait went (request_ms, bake_ms, polls), for `ready` and `cutout`. */
@@ -471,13 +505,14 @@ export class AnimaClient {
       case 'queued':
       case 'running':
         // Ordered before this app run: follow it, so the views hear how it goes.
-        void this.prepare(characterId, 'editor');
+        void this.prepare(characterId, 'editor', reply.own === true);
         return 'making';
       case 'no_pack':
         return reply.own ? 'refused' : 'other';
       case 'none':
-      case 'failed':
         return reply.own ? 'none' : 'other';
+      case 'failed':
+        return !reply.own ? 'other' : reply.given_up ? 'refused' : 'none';
       default:
         return 'other';
     }
@@ -485,9 +520,11 @@ export class AnimaClient {
 
   /** 270102: have a new face made for her at the price on screen. Never throws. */
   async order(characterId: string, priceUnits: number): Promise<NewFaceAnswer> {
-    const answer = await this.place(characterId, priceUnits).catch((err): NewFaceAnswer => {
+    const answer = await this.place(characterId, priceUnits).catch(async (err): Promise<NewFaceAnswer> => {
       this.d.log?.(`[anima] order failed (${(err as Error).message})`);
-      return err instanceof AnimaNoSession ? 'error' : 'network';
+      if (err instanceof AnimaNoSession) return 'error';
+      // Only the answer may have been lost: then it is being made, and followed from here.
+      return (await this.look(characterId)) === 'making' ? 'making' : 'network';
     });
     this.noteNewFace(characterId, { action: 'asked', answer });
     return answer;
@@ -508,14 +545,15 @@ export class AnimaClient {
     const reply = res.status === 200 ? asReply(res.body) : null;
     if (!reply) return orderRefusal(res.status, res.body);
     if (reply.state !== 'queued' && reply.state !== 'running' && reply.state !== 'ready') {
-      // `failed` here: this picture was tried as often as it may be.
-      return reply.state === 'no_pack' || reply.state === 'failed' ? 'refused' : 'error';
+      // `failed` here: this picture was tried as often as it may be. `moderation`: it may not be used.
+      const never = reply.state === 'no_pack' || reply.state === 'failed' || (reply.state === 'unavailable' && reply.reason === 'moderation');
+      return never ? 'refused' : 'error';
     }
     if (gen !== this.gen) return 'error'; // another account since
     // From here on it is a bake like any other. A run that was just looking gives way to it.
     this.stop(characterId);
     const run: Run = {
-      gen, trigger: 'new_face', startedAt, ui: 'idle', timer: null, polls: 0, waited: false, busy: false,
+      gen, trigger: 'new_face', startedAt, ui: 'idle', timer: null, polls: 0, waited: false, busy: false, ordered: true,
       oldPortraitHash: null, recheck: 0, avatarId: found.avatarId, answeredAt: this.d.now(), landedAt: null,
     };
     this.runs.set(characterId, run);
@@ -546,7 +584,10 @@ export class AnimaClient {
           : await this.d.api('GET', this.statusPath(characterId, run.avatarId));
     } catch (err) {
       run.busy = false;
-      if (err instanceof AnimaNoSession) {
+      if (run.gen !== this.gen || this.runs.get(characterId) !== run) return;
+      const signedOut = err instanceof AnimaNoSession;
+      if (this.follow(characterId, run, ref, signedOut)) return;
+      if (signedOut) {
         this.once(`skipped|signed_out|${characterId}`, { phase: 'skipped', reason: 'signed_out', trigger: run.trigger });
         this.setStage(characterId, 'unavailable');
         this.finish(characterId, run);
@@ -573,6 +614,7 @@ export class AnimaClient {
     }
     const reply = res.status === 200 ? asReply(res.body) : null;
     if (!reply) {
+      if (this.follow(characterId, run, ref, res.status === 404 || res.status === 403)) return;
       const reason = res.status === 404 ? 'not_found' : res.status === 403 ? 'forbidden' : res.status === 401 ? 'auth' : `http_${res.status}`;
       const phase = res.status === 404 || res.status === 403 ? 'unavailable' : 'failed';
       this.once(`${phase}|${reason}|${characterId}`, { phase, reason, trigger: run.trigger });
@@ -604,6 +646,7 @@ export class AnimaClient {
       case 'running': {
         // A portrait edit the cloud has not seen yet still answers for the old portrait.
         run.waited = true;
+        if (this.d.now() - run.startedAt >= POLL_MAX_MS && this.follow(characterId, run, ref, false)) return;
         if (this.ui.get(characterId) !== 'ready') this.setUi(characterId, 'preparing');
         if (this.d.now() - run.startedAt >= POLL_MAX_MS) {
           this.once(`failed|timeout|${characterId}`, { phase: 'failed', reason: 'poll_timeout', trigger: run.trigger });
@@ -642,6 +685,7 @@ export class AnimaClient {
           await this.installCutout(characterId, run, reply, ref);
           return;
         }
+        if (!run.noFace && reply.state !== 'failed' && this.follow(characterId, run, ref, true)) return;
         const phase = reply.state === 'none' ? 'failed' : reply.state;
         this.once(`${phase}|${characterId}|${reply.portrait_hash ?? ''}`, {
           phase,
@@ -650,7 +694,7 @@ export class AnimaClient {
           wait_ms: this.d.now() - run.startedAt,
         });
         if (reply.state === 'failed') this.setStage(characterId, 'failed', 'bake_failed');
-        else this.setStage(characterId, 'unavailable');
+        else this.setStage(characterId, 'unavailable', undefined, run.noFace);
         // Her old pack (or cut-out) was for another portrait: it no longer shows her.
         const entry = await this.d.store.entry(characterId).catch(() => null);
         const cut = await this.d.store.cutoutEntry(characterId).catch(() => null);
@@ -747,6 +791,11 @@ export class AnimaClient {
         this.d.log?.(`[anima] install failed (${reason})`);
         this.setStage(characterId, 'failed', 'install');
         this.settleUi(characterId, run);
+        // An ordered face is there and paid for: get it again a little later, a few times.
+        if (run.ordered && run.gen === this.gen && run.recheck < PORTRAIT_RECHECK_MS.length) {
+          this.schedule(characterId, run, PORTRAIT_RECHECK_MS[run.recheck++], ref);
+          return;
+        }
         this.finish(characterId, run);
         return;
       }
@@ -794,7 +843,7 @@ export class AnimaClient {
    */
   private async installCutout(characterId: string, run: Run, reply: ProxyReply, ref: string | null): Promise<void> {
     const cut = reply.cutout!;
-    this.setStage(characterId, 'unavailable');
+    this.setStage(characterId, 'unavailable', undefined, true);
     const fail = (reason: string): void => {
       this.once(`failed|cutout_${reason}|${characterId}`, { phase: 'failed', reason: `cutout_${reason}`, trigger: run.trigger });
       this.d.log?.(`[anima] cutout failed (${reason})`);

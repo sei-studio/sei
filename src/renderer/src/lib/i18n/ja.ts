@@ -3121,6 +3121,7 @@ export const JA: Record<string, string> = {
   "This picture can't get a moving face, so it took none of your usage. One that faces the front works best.": "この画像では動く顔を作れないため、使用量は減っていません。正面を向いた画像が向いています。",
   "The moving face did not work out. It took none of your usage.": "動く顔をうまく作れませんでした。使用量は減っていません。",
   "Could not ask for the moving face. Check your connection and try again.": "動く顔を頼めませんでした。接続を確認して、もう一度お試しください。",
+  "The moving face cannot be made right now. It took none of your usage. Try again in a few minutes.": "いまは動く顔を作れません。使用量は減っていません。数分後にもう一度お試しください。",
   "The moving face is taking longer than usual. It comes by itself when it is done.": "動く顔にいつもより時間がかかっています。できたら自動で届きます。",
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "今週は新しい動く顔をたくさん作りました。次は{day}に作れます。",
   "You have had a lot of new moving faces this week.": "今週は新しい動く顔をたくさん作りました。",

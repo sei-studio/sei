@@ -3121,6 +3121,7 @@ export const PT_BR: Record<string, string> = {
   "This picture can't get a moving face, so it took none of your usage. One that faces the front works best.": "Esta imagem não pode ter um rosto animado, então não gastou nada do seu uso. Uma de frente funciona melhor.",
   "The moving face did not work out. It took none of your usage.": "O rosto animado não deu certo. Não gastou nada do seu uso.",
   "Could not ask for the moving face. Check your connection and try again.": "Não deu para pedir o rosto animado. Confira sua conexão e tente de novo.",
+  "The moving face cannot be made right now. It took none of your usage. Try again in a few minutes.": "Não dá para criar o rosto animado agora. Não gastou nada do seu uso. Tente de novo em alguns minutos.",
   "The moving face is taking longer than usual. It comes by itself when it is done.": "O rosto animado está demorando mais que o normal. Ele chega sozinho quando ficar pronto.",
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "Você já criou muitos rostos animados novos esta semana. O próximo pode ser criado em: {day}.",
   "You have had a lot of new moving faces this week.": "Você já criou muitos rostos animados novos esta semana.",

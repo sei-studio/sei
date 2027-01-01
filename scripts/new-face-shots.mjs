@@ -32,7 +32,7 @@ const SHOTS = {};
 for (const home of ['classic', 'island']) {
   const h = home === 'island' ? '&home=island' : '';
   for (const face of ['offer', 'plans', 'empty', 'limit', 'used_up', 'off', 'making', 'refused']) SHOTS[`${home}-sheet-${face}`] = [`${SHEET}&face=${face}${h}`];
-  for (const order of ['ready', 'failed', 'late', 'network', 'refused']) SHOTS[`${home}-sheet-after-${order}`] = [`${SHEET}&face=offer&order=${order}${h}`, true];
+  for (const order of ['ready', 'failed', 'late', 'network', 'try_later', 'refused']) SHOTS[`${home}-sheet-after-${order}`] = [`${SHEET}&face=offer&order=${order}${h}`, true];
   SHOTS[`${home}-sheet-light-offer`] = [`${SHEET}&face=offer&theme=light${h}`];
   for (const plan of ['free', 'quest']) {
     SHOTS[`${home}-plans-${plan}-on`] = [`dashshot=playtime&setup=cloud&plan=${plan}&face=plan${h}`];
@@ -64,7 +64,7 @@ try {
   for (const [name, [query, press]] of Object.entries(SHOTS)) {
     if (!name.includes(ONLY)) continue;
     await page.mouse.move(0, 0);
-    await page.goto(`${url}/?${query}`, { waitUntil: 'load' });
+    await page.goto(`${url}/?${query}`, { waitUntil: 'load', timeout: 120_000 });
     const sheet = name.includes('-sheet-');
     await page.waitForSelector(sheet ? '[data-new-face]' : 'main h1, main h2, [role="tabpanel"]', { timeout: 60_000 }).catch(() => console.log(`${name}: nothing there`));
     await page.waitForTimeout(1200);

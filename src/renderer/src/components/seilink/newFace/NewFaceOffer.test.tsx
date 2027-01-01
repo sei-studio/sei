@@ -9,10 +9,9 @@ const sei = vi.hoisted(() => ({ seilinkNewFace: vi.fn() }));
 vi.mock('../../../lib/ipcClient', () => ({ sei }));
 
 const { firstState, NewFaceView, stateFromStatus } = await import('./NewFaceOffer');
-const { newFaceToOffer } = await import('../../../lib/seilink/newFaces');
 
 const offer = (o: Partial<Offer> = {}): Offer => ({
-  on: true, monthUsedUp: false, subscribed: true, priceUnits: 500, usesPct: 7, enough: true, resetsAt: null, mayOrder: true, nextAt: null, ...o,
+  answered: true, on: true, monthUsedUp: false, subscribed: true, priceUnits: 500, usesPct: 7, enough: true, resetsAt: null, mayOrder: true, nextAt: null, ...o,
 });
 const info = (look: NewFaceInfo['look'], o: Partial<Offer> = {}): NewFaceInfo => ({ look, offer: offer(o) });
 
@@ -39,7 +38,9 @@ describe('what the move-in page says about a new face (270102)', () => {
     const s = (stage: AnimaStatus['stage'], failure?: AnimaStatus['failure']): AnimaStatus => ({ characterId: 'a', state: 'idle', stage, failure }) as AnimaStatus;
     expect(stateFromStatus(s('failed', 'bake_failed'))).toBe('failed');
     for (const f of ['network', 'timeout', 'install', 'http', 'auth', 'error'] as const) expect(stateFromStatus(s('failed', f))).toBe('late');
-    expect(stateFromStatus(s('unavailable'))).toBe('refused');
+    // Only the cloud's word about the picture is a refusal; signed out, a read error and the like are not.
+    expect(stateFromStatus(s('unavailable'))).toBe('late');
+    expect(stateFromStatus({ ...s('unavailable'), noFace: true })).toBe('refused');
     expect(stateFromStatus(s('ready'))).toBe('ready');
     for (const on of ['queued', 'running', 'downloading'] as const) expect(stateFromStatus(s(on))).toBeNull();
   });
@@ -51,7 +52,7 @@ describe('NewFaceView', () => {
       <NewFaceView name="Aria" state={state} usesPct={7} resetsAt={null} nextAt={null} busy={false} ordered onMake={() => {}} onPlans={() => {}} {...extra} />,
     );
   it('has the price next to the button that orders', () => {
-    for (const s of ['offer', 'failed', 'retry'] as const) {
+    for (const s of ['offer', 'failed', 'retry', 'later'] as const) {
       expect(view(s)).toMatch(/<button/);
       expect(view(s)).toContain('Uses about 7% of your 3 days');
     }
@@ -62,7 +63,7 @@ describe('NewFaceView', () => {
   it('has no button anywhere else, and never a second primary one', () => {
     for (const s of NEW_FACE_STATES) {
       const html = view(s);
-      if (!['offer', 'failed', 'retry', 'plans'].includes(s)) expect(html, s).not.toContain('<button');
+      if (!['offer', 'failed', 'retry', 'later', 'plans'].includes(s)) expect(html, s).not.toContain('<button');
       expect(html, s).not.toMatch(/primary/);
       expect(html, s).not.toMatch(/—|\{|undefined/);
     }
@@ -80,7 +81,11 @@ describe('NewFaceView', () => {
 
 describe('newFaceToOffer: her room is saved already', () => {
   const store = new Map<string, string>();
-  beforeEach(() => {
+  let newFaceToOffer: typeof import('../../../lib/seilink/newFaces').newFaceToOffer;
+  beforeEach(async () => {
+    // A new start of the app: what it remembers for the session is gone.
+    vi.resetModules();
+    ({ newFaceToOffer } = await import('../../../lib/seilink/newFaces'));
     store.clear();
     sei.seilinkNewFace.mockReset();
     vi.stubGlobal('localStorage', { getItem: (k: string) => store.get(k) ?? null, setItem: (k: string, v: string) => void store.set(k, v) });
@@ -93,7 +98,7 @@ describe('newFaceToOffer: her room is saved already', () => {
     expect(sei.seilinkNewFace).toHaveBeenCalledTimes(2);
   });
   it('never stands in the way of anyone else, and asks again later', async () => {
-    for (const i of [info('none', { subscribed: false }), info('none', { on: false }), info('none', { enough: false }), info('none', { mayOrder: false }), info('has'), info('other')]) {
+    for (const i of [info('none', { subscribed: false }), info('none', { on: false, answered: false }), info('none', { enough: false }), info('none', { mayOrder: false }), info('has'), info('other')]) {
       sei.seilinkNewFace.mockResolvedValue(i);
       expect(await newFaceToOffer('a')).toBe(false);
     }
@@ -102,5 +107,29 @@ describe('newFaceToOffer: her room is saved already', () => {
     sei.seilinkNewFace.mockReturnValue(new Promise(() => {}));
     expect(await newFaceToOffer('a')).toBe(false);
     expect(store.size).toBe(0);
+  });
+  it('off is remembered for the session: the next one does not wait or ask', async () => {
+    sei.seilinkNewFace.mockResolvedValue(info('none', { on: false }));
+    expect(await newFaceToOffer('a')).toBe(false);
+    sei.seilinkNewFace.mockReturnValue(new Promise(() => {}));
+    const t = Date.now();
+    for (const id of ['a', 'b', 'c']) expect(await newFaceToOffer(id)).toBe(false);
+    expect(Date.now() - t).toBeLessThan(500);
+    expect(sei.seilinkNewFace).toHaveBeenCalledTimes(1);
+  });
+  it('also when the answer came too late for the first one', async () => {
+    let answer: (i: NewFaceInfo) => void = () => {};
+    sei.seilinkNewFace.mockReturnValue(new Promise((r) => (answer = r)));
+    expect(await newFaceToOffer('a')).toBe(false);
+    answer(info('none', { on: false }));
+    await Promise.resolve();
+    expect(await newFaceToOffer('a')).toBe(false);
+    expect(sei.seilinkNewFace).toHaveBeenCalledTimes(1);
+  });
+  it('not being able to ask is not off', async () => {
+    sei.seilinkNewFace.mockResolvedValueOnce(info('none', { on: false, answered: false }));
+    expect(await newFaceToOffer('a')).toBe(false);
+    sei.seilinkNewFace.mockResolvedValueOnce(info('none'));
+    expect(await newFaceToOffer('a')).toBe(true);
   });
 });

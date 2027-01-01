@@ -229,6 +229,7 @@ export const ZH_SEILINK: Record<string, string> = {
   "This picture can't get a moving face, so it took none of your usage. One that faces the front works best.": "这张图片没法做成会动的表情，所以没有消耗用量。正面的图片效果最好。",
   "The moving face did not work out. It took none of your usage.": "会动的表情没有做成，没有消耗用量。",
   "Could not ask for the moving face. Check your connection and try again.": "没能提交制作。请检查网络后再试一次。",
+  "The moving face cannot be made right now. It took none of your usage. Try again in a few minutes.": "现在没法制作会动的表情，没有消耗用量。请过几分钟再试。",
   "The moving face is taking longer than usual. It comes by itself when it is done.": "会动的表情比平时慢一些，做好后会自动换上。",
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "这周你已经做了很多会动的表情，{day}可以再做下一个。",
   "You have had a lot of new moving faces this week.": "这周你已经做了很多会动的表情。",

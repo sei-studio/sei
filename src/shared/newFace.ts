@@ -9,6 +9,8 @@
 import type { AnimaFailure } from './anima';
 
 export interface NewFaceOffer {
+  /** The cloud said so; false: it could not be asked (offline, signed out, an error), which looks like off. */
+  answered: boolean;
   /** New faces can be ordered at all. False: nothing about them is offered anywhere. */
   on: boolean;
   /** on = false because this month's are used up for everyone, not because they are switched off. */
@@ -28,13 +30,13 @@ export interface NewFaceOffer {
 }
 
 export const NEW_FACE_OFF: NewFaceOffer = {
-  on: false, monthUsedUp: false, subscribed: false, priceUnits: 0, usesPct: 0, enough: false, resetsAt: null, mayOrder: false, nextAt: null,
+  answered: false, on: false, monthUsedUp: false, subscribed: false, priceUnits: 0, usesPct: 0, enough: false, resetsAt: null, mayOrder: false, nextAt: null,
 };
 
 /**
  * Her face now:
  *  - none: an own companion without one (an earlier try that failed counts);
- *  - making / has / refused (this picture cannot get one);
+ *  - making / has / refused (this picture cannot get one, or the cloud gave up on it);
  *  - other: nothing to say (not theirs, her own model, signed out, offline).
  */
 export type NewFaceLook = 'none' | 'making' | 'has' | 'refused' | 'other';
@@ -45,7 +47,7 @@ export interface NewFaceInfo {
 }
 
 /** How an order was answered. Everything but making / has took no usage; `network` is not known. */
-export const NEW_FACE_ANSWERS = ['making', 'has', 'refused', 'not_subscribed', 'usage_empty', 'limit_person', 'limit_service', 'off', 'price_changed', 'network', 'error'] as const;
+export const NEW_FACE_ANSWERS = ['making', 'has', 'refused', 'not_subscribed', 'usage_empty', 'limit_person', 'limit_service', 'off', 'try_later', 'price_changed', 'network', 'error'] as const;
 export type NewFaceAnswer = (typeof NEW_FACE_ANSWERS)[number];
 
 /** Why an ordered face did not arrive: no face in the picture, or AnimaFailure. */
@@ -58,9 +60,10 @@ const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
 /** GET /anima/v1/offer. Anything unexpected (an older proxy's 404 too) is off. */
 export function parseOffer(status: number, body: unknown): NewFaceOffer {
   const b = obj(body);
-  if (status !== 200) return NEW_FACE_OFF;
+  if (status !== 200) return { ...NEW_FACE_OFF, answered: status === 404 };
   const priceUnits = num(b.price_units), usesPct = num(b.uses_pct);
   return {
+    answered: true,
     on: b.on === true && priceUnits > 0 && usesPct > 0,
     monthUsedUp: b.on === false && b.off_reason === 'limit',
     subscribed: b.subscribed === true,
@@ -81,6 +84,7 @@ export function orderRefusal(status: number, body: unknown): NewFaceAnswer {
     case 'usage_empty':
     case 'price_changed':
     case 'off':
+    case 'try_later':
       return b.error;
     case 'limit':
       return b.scope === 'person' ? 'limit_person' : 'limit_service';

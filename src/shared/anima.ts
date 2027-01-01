@@ -57,6 +57,8 @@ export interface AnimaStatus {
   /** Absent before SeiLink ever opened for her in this app run. */
   stage?: AnimaStage;
   failure?: AnimaFailure;
+  /** 270102, `unavailable` only: because her picture has no face to animate, not for a reason that may pass. */
+  noFace?: boolean;
 }
 
 /**

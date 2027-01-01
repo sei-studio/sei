@@ -179,11 +179,11 @@ purpose `editor` (by opened_from); closed = exited; saved = the session's
 
 | action | From | When | Props |
 |---|---|---|---|
-| `shown` | sheet | once per state and sheet | state `offer` (can order) / `plans` (no plan) / `empty` (not enough usage) / `limit` (their weekly limit) / `used_up` (this month's are gone for everyone) / `off` / `making` / `ready` / `refused` (no face in the picture) / `failed` / `retry` (the order did not go through) / `late`; subscribed, uses_pct |
+| `shown` | sheet | once per state and sheet | state `offer` (can order) / `plans` (no plan) / `empty` (not enough usage) / `limit` (their weekly limit) / `used_up` (this month's are gone for everyone) / `off` / `making` / `ready` / `refused` (no face in the picture, or the cloud gave up on it) / `failed` / `retry` (the order did not go through) / `later` (the picture could not be checked now) / `late`; subscribed, uses_pct |
 | `upgrade` | sheet | "See the plans" pressed | the same; a checkout after it has source `new_face` |
 | `asked` | main | an order was answered | answer (`NEW_FACE_ANSWERS`, shared/newFace.ts) |
 | `ready` | main | the ordered face is on disk | wait_ms |
-| `failed` | main | it will not come in this run | error_class `refused` / `bake_failed` (both took no usage) / `network` / `timeout` / `install` / `http` / `auth` / `error`, wait_ms |
+| `failed` | main | it will not come in this run | error_class `refused` / `bake_failed` (both took no usage), or after 2.5 hours without an end `network` / `timeout` / `http` / `auth` / `error`, or `install` after four failed downloads; wait_ms |
 
 `ready` and `failed` are sent by the app run that ordered: an app closed in
 between sends neither (the face then counts as `ready` in `seilink_anima`).

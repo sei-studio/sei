@@ -22,8 +22,11 @@ function log(line: string): void {
   console.log(line);
 }
 
+/** The proxy looks at the picture before it takes an order (up to 12 s, after reading it). */
+const ORDER_TIMEOUT_MS = 45_000;
+
 const api = (method: 'GET' | 'POST', route: string, body?: unknown) =>
-  proxyJson(method, route, body, () => new AnimaNoSession());
+  proxyJson(method, route, body, () => new AnimaNoSession(), route === '/anima/v1/faces' ? ORDER_TIMEOUT_MS : undefined);
 
 function broadcast(channel: string, payload: unknown): void {
   for (const w of BrowserWindow.getAllWindows()) {

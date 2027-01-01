@@ -591,9 +591,16 @@ sei-proxy decides and charges; the app shows what it says.
 - `POST /anima/v1/request` (the host, the editor) hands out what exists and
   makes no new face for an own companion. `AnimaClient.order()` asks for one
   (`POST /anima/v1/faces` with the price that was on screen; another price is
-  answered `price_changed` and shown first), then follows it like any bake.
+  answered `price_changed` and shown first), then follows it. An ordered face
+  is paid for and goes on being made whatever the app hears, so its run
+  (`Run.ordered`) ends only when the face is there, the cloud says `failed` or
+  `no_pack`, or after 2.5 hours; read errors, `none`, 403 / 404 and being
+  signed out are asked again, and the page says it takes longer (`late`). Only
+  a real `no_pack` (`AnimaStatus.noFace`) is shown as refused.
+  `try_later`: the picture could not be checked right now, nothing was taken.
   `AnimaClient.look()` only reads (`GET /anima/v1/status`). Types and answers:
-  `src/shared/newFace.ts`. IPC `seilink:new-face`, `seilink:new-face-order`.
+  `src/shared/newFace.ts`. A picture the cloud gave up on (`given_up`) is
+  shown as refused, not offered again. IPC `seilink:new-face`, `seilink:new-face-order`.
 - The offer: `components/seilink/newFace/NewFaceOffer.tsx` on the move-in
   page, for an own companion without a face and without a model of her own.
   The sample is Lyra's real face set (`lyra-faces.webp`). Move in never waits
@@ -601,7 +608,8 @@ sei-proxy decides and charges; the app shows what it says.
   still picture; new faces are not mentioned.
 - The page is skipped for a companion whose room is saved. Someone who can
   have a face made right now gets it once per companion
-  (`newFaceToOffer`, reason `new_face`).
+  (`newFaceToOffer`, reason `new_face`). It waits up to 1.5 s for the answer;
+  "off" is remembered until the next start, so nobody waits for it twice.
 - Plan cards of both homes mention new faces only while the proxy says they
   can be had (`useNewFacesOn`), so a switched-off feature is never sold.
 - Pictures of every state: `scripts/new-face-shots.mjs`.

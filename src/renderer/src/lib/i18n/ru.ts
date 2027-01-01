@@ -3121,6 +3121,7 @@ export const RU: Record<string, string> = {
   "This picture can't get a moving face, so it took none of your usage. One that faces the front works best.": "Из этой картинки живое лицо не получится, поэтому ничего не потрачено. Лучше всего подходит картинка анфас.",
   "The moving face did not work out. It took none of your usage.": "Живое лицо не получилось. Ничего не потрачено.",
   "Could not ask for the moving face. Check your connection and try again.": "Не удалось запросить живое лицо. Проверь соединение и попробуй ещё раз.",
+  "The moving face cannot be made right now. It took none of your usage. Try again in a few minutes.": "Сейчас живое лицо сделать не получится. Ничего не потрачено. Попробуй ещё раз через несколько минут.",
   "The moving face is taking longer than usual. It comes by itself when it is done.": "Живое лицо делается дольше обычного. Оно появится само, когда будет готово.",
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "На этой неделе уже сделано много новых лиц. Следующее можно сделать с этого дня: {day}.",
   "You have had a lot of new moving faces this week.": "На этой неделе уже сделано много новых лиц.",
