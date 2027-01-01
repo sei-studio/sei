@@ -405,6 +405,7 @@ i.sideFace {
 
 /* The pencil stands behind the name, however long that is. */
 .head .mine {
+  -webkit-line-clamp: 4;
   flex: 0 1 auto;
 }
 
@@ -542,18 +543,14 @@ i.sideFace {
   min-width: 0;
 }
 
-.mail b,
 .mail small {
   display: block;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /* A long title takes two lines. */
 .mail b {
   display: -webkit-box;
-  white-space: normal;
+  overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
 }

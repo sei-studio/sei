@@ -27,10 +27,12 @@ const GIFTS: Readonly<Record<string, string>> = {};
 const PATIENCE_MS = 6000;
 /** Copied is said for this long. */
 const COPIED_MS = 2500;
+/** A date older than this says its year: eleven months, so that no day and month is meant twice. */
+const A_YEAR = 335 * 86_400_000;
 
 function dateOf(at: number): string {
   const d = new Date(at);
-  return new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', ...(d.getFullYear() === new Date().getFullYear() ? {} : { year: 'numeric' }) }).format(d);
+  return new Intl.DateTimeFormat(uiLocale(), { day: 'numeric', month: 'short', ...(Math.abs(Date.now() - d.getTime()) < A_YEAR ? {} : { year: 'numeric' }) }).format(d);
 }
 
 type T = ReturnType<typeof useT>;
