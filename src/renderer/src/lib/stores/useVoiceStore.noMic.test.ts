@@ -250,7 +250,7 @@ describe('a microphone appears during the call', () => {
     voice.getState().endCall();
     await vi.advanceTimersByTimeAsync(500);
     expect(openTracks).toBe(0);
-    expect(report()).toMatchObject({ missing: true, found_later: true, typed: false });
+    expect(report()).toMatchObject({ missing: true, found_later: true, opened: true, typed: false });
   });
 
   it('that will not open leaves the call in typing mode, and a flapping one is not asked for ever', async () => {

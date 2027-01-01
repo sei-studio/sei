@@ -3691,6 +3691,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           late.stop();
           return { fellBack: false };
         }
+        // From here on the hang-up stops it with the dictation, after the report
+        // has read whether a mic was open.
+        setup.signal.removeEventListener('abort', over);
         dictation = late;
         late.setMuted(useUiStore.getState().callMuted);
         // Her line may be playing right now: the bar for cutting in is up.
