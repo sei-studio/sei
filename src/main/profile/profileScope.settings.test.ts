@@ -2,7 +2,8 @@
  * 261226 (T816): what a profile switch carries over. A new player onboards in
  * the 'local' profile and signs in part way through, which moves to an empty
  * account profile: the language the app was in (and a privacy opt-out) must
- * come along, before the renderer is told to reload. Runs the real switch.
+ * come along, before the renderer is told to reload, and so must the island
+ * home (T845). Runs the real switch.
  */
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
@@ -284,6 +285,41 @@ describe('the app language across a profile switch', { timeout: 20_000 }, () => 
     expect(failConfigWrites.hang).toBe(false); // it was reached
     expect(getActiveScope()).toBe(ANN);
     expect(seenAtPush).toHaveLength(1);
+  });
+});
+
+describe('the island home across a profile switch', { timeout: 20_000 }, () => {
+  const ISLAND = { home_view: 'island', island_rail: true, island_seen: { tour: 'done', hints: ['card'], homes: ['x'], levels: { x: 2 } } };
+  const home = (c: Record<string, unknown>): unknown[] => [c.home_view, c.island_rail, c.island_seen];
+
+  it('signing in from the island stays on the island, with its rail, and the tour does not start again', async () => {
+    await seed('local', ISLAND);
+    await switchScopeForAuth(ANN);
+    expect(home(seenAtPush[0])).toEqual(['island', true, { tour: 'done', hints: ['card'] }]);
+    expect(home(await saved(ANN))).toEqual(home(seenAtPush[0]));
+  });
+
+  it('a home view the account already has stands, and so do its rail and its tour', async () => {
+    await seed('local', ISLAND);
+    await seed(ANN, { home_view: 'classic' });
+    await switchScopeForAuth(ANN);
+    expect(home(seenAtPush[0])).toEqual(['classic', undefined, undefined]);
+    await switchScopeForAuth(null);
+    await seed(BOB, { island_rail: false, island_seen: { tour: 'talk' } });
+    await switchScopeForAuth(BOB);
+    expect(home(seenAtPush[2])).toEqual(['island', false, { tour: 'talk' }]);
+  });
+
+  it('nothing is carried on sign-out, from account to account, or from a profile without a home view', async () => {
+    await seed(ANN, ISLAND);
+    setActiveScope(ANN);
+    await switchScopeForAuth(BOB);
+    await switchScopeForAuth(ANN);
+    await switchScopeForAuth(null);
+    expect([seenAtPush[0], seenAtPush[2]].map(home)).toEqual([[undefined, undefined, undefined], [undefined, undefined, undefined]]);
+    await seed('local', { island_rail: true });
+    await switchScopeForAuth(BOB);
+    expect(home(seenAtPush[3])).toEqual([undefined, undefined, undefined]);
   });
 });
 
