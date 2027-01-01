@@ -133,6 +133,7 @@ interface Harness {
     }>,
   ): void;
   /** 261227: called on every stage push. */
+  onApi?: () => void;
   onStage?: () => void;
   /** Run the next timer. */
   tick(): Promise<void>;
@@ -153,6 +154,7 @@ async function harness(): Promise<Harness> {
     api: async (method, p, body) => {
       h.calls!.push({ method, path: p });
       h.bodies!.push(body);
+      h.onApi?.();
       const r = h.replies!.shift();
       if (!r) throw new Error('no reply queued');
       if (r instanceof Error) throw r;
@@ -648,6 +650,60 @@ describe('AnimaClient new faces (270102)', () => {
     expect(h.clock.t - 1_000_000).toBeGreaterThanOrEqual(ORDER_POLL_MAX_MS);
     expect(faceEvents(h).at(-1)).toMatchObject({ action: 'failed', error_class: 'error' });
     expect(h.client.status(CHAR).noFace).toBeUndefined();
+  });
+
+  it('a night with the laptop closed does not end it: the time asleep is not counted', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip });
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    await h.client.order(CHAR, 5);
+    for (const hours of [8, 8, 8]) {
+      h.clock.t += hours * 3_600_000;
+      h.replies.push(new Error('ENETDOWN')); // the first polls after waking find no network
+      await h.tick();
+      expect(h.timers).toHaveLength(1);
+      expect(h.client.status(CHAR).stage).toBe('queued');
+    }
+    h.replies.push(readyReply(zip));
+    await h.tick();
+    expect(h.client.status(CHAR).stage).toBe('ready');
+    expect(faceEvents(h).at(-1)).toMatchObject({ action: 'ready' });
+  });
+
+  it('another account while it was getting ready: nothing is asked or said for it', async () => {
+    const h = await harness();
+    // At every step before the first request.
+    for (const step of ['refFor', 'entry', 'packIdFor'] as const) {
+      const where = step === 'refFor' ? (h.client as unknown as Record<string, unknown>) : (h.store as unknown as Record<string, unknown>);
+      const real = (where[step] as (...a: unknown[]) => Promise<unknown>).bind(where);
+      if (step === 'packIdFor') vi.spyOn(h.store, 'entry').mockResolvedValue({ pack_sha256: 'a'.repeat(64), portrait_hash: 'p0', portrait_ref: 'sui.png|t1|1', checked_at: h.clock.t });
+      where[step] = async (...a: unknown[]) => {
+        const v = await real(...a);
+        h.client.reset();
+        return v;
+      };
+      await h.client.prepare(CHAR, 'host_start');
+      where[step] = real;
+      expect(h.client.inFlight(CHAR)).toBe(false);
+      expect(h.client.status(CHAR)).toMatchObject({ state: 'idle' });
+      expect(h.client.status(CHAR).stage).toBeUndefined();
+    }
+    expect(h.calls).toEqual([]);
+    expect(h.timers).toEqual([]);
+    expect(h.events).toEqual([]);
+  });
+
+  it('nor for a look that was being read', async () => {
+    const h = await harness();
+    h.onApi = () => h.client.reset();
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    expect(await h.client.look(CHAR)).toBe('other');
+    expect(h.calls).toHaveLength(1);
+    h.replies.push(new Error('timeout'));
+    expect(await h.client.order(CHAR, 5)).toBe('error');
+    expect(h.calls).toHaveLength(2);
+    expect(h.client.inFlight(CHAR)).toBe(false);
   });
 
   it('a download that fails is tried again', async () => {

@@ -84,6 +84,8 @@ export const POLL_MAX_MS = 25 * 60 * 1000;
  * takes after two hours; a bit more, to hear that too.
  */
 export const ORDER_POLL_MAX_MS = 150 * 60 * 1000;
+/** The longest a poll and its answer take while the computer is awake; what is over it was sleep. */
+export const AWAKE_GAP_MAX_MS = 3 * 60 * 1000;
 export const DOWNLOAD_MAX_BYTES = 60 * 1024 * 1024;
 /** How long an old pack stays after a new one replaced it (a view may still be reading it). */
 export const PRUNE_DELAY_MS = 120_000;
@@ -155,6 +157,9 @@ interface Run {
   gen: number;
   trigger: AnimaTrigger;
   startedAt: number;
+  /** How long it has gone on with the computer awake (see awake()), and when that was last counted. */
+  awakeMs?: number;
+  countedAt?: number;
   ui: AnimaUiState;
   timer: unknown;
   polls: number;
@@ -242,11 +247,15 @@ export class AnimaClient {
     }
     // Synchronously, before the first await: a caller that reads status() right after sees this run, not the last one's end.
     this.setStage(characterId, 'checking');
+    // Another account since (reset()): nothing of this one is written or asked any more.
+    const { gen } = this;
+    const gone = (): boolean => gen !== this.gen;
     try {
       // Once per run, before any install (every prepare waits on the same pass).
       this.pruned ??= this.d.store.prune(true).catch(() => 0);
       await this.pruned;
       const found = await this.refFor(characterId);
+      if (gone()) return this.status(characterId);
       if (!found) {
         this.setStage(characterId, 'unavailable');
         return this.status(characterId);
@@ -255,6 +264,9 @@ export class AnimaClient {
       const entry = await this.d.store.entry(characterId);
       const packId = entry ? await this.d.store.packIdFor(characterId) : null;
       const cut = entry ? null : await this.d.store.cutoutEntry(characterId).catch(() => null);
+      if (gone()) return this.status(characterId);
+      // A face was ordered meanwhile: its run is the one that counts.
+      if (this.runs.get(characterId)?.ordered) return this.status(characterId);
       const fresh = entry && packId && entry.portrait_ref === ref && this.d.now() - entry.checked_at < CHECK_TTL_MS;
       if (fresh && trigger !== 'portrait_changed') {
         this.setUi(characterId, 'ready');
@@ -272,7 +284,7 @@ export class AnimaClient {
         return this.status(characterId);
       }
       const run: Run = {
-        gen: this.gen,
+        gen,
         trigger,
         startedAt: this.d.now(),
         ui: packId ? 'ready' : 'idle',
@@ -292,6 +304,7 @@ export class AnimaClient {
       await this.ask(characterId, run, 'request', ref);
     } catch (err) {
       this.d.log?.(`[anima] prepare failed (${(err as Error).message})`);
+      if (gone()) return this.status(characterId);
       this.runs.delete(characterId);
       this.setStage(characterId, 'failed', 'error');
     }
@@ -304,12 +317,12 @@ export class AnimaClient {
    * the local save). Only for characters that already went through SeiLink.
    */
   async portraitMaybeChanged(characterId: string): Promise<void> {
+    const { gen } = this;
     const entry = await this.lookEntry(characterId);
     if (!entry && !this.ui.has(characterId)) return;
     const found = await this.refFor(characterId).catch(() => null);
-    if (!found || (entry && entry.portrait_ref === found.ref)) return;
+    if (gen !== this.gen || !found || (entry && entry.portrait_ref === found.ref)) return;
     this.stop(characterId);
-    const gen = this.gen;
     this.d.setTimeout(async () => {
       if (gen === this.gen) await this.prepare(characterId, 'portrait_changed');
     }, PORTRAIT_RECHECK_MS[0]);
@@ -320,10 +333,11 @@ export class AnimaClient {
    * card image): ask again now. Only for characters that went through SeiLink.
    */
   async avatarChanged(characterId: string): Promise<void> {
+    const { gen } = this;
     const entry = await this.lookEntry(characterId);
     if (!entry && !this.ui.has(characterId)) return;
     const found = await this.refFor(characterId).catch(() => null);
-    if (!found || (entry && entry.portrait_ref === found.ref)) return;
+    if (gen !== this.gen || !found || (entry && entry.portrait_ref === found.ref)) return;
     this.stop(characterId);
     await this.prepare(characterId, 'portrait_changed');
   }
@@ -435,6 +449,17 @@ export class AnimaClient {
     }, ms);
   }
 
+  /**
+   * How long a run has gone on, a closed laptop not counted: after a night the
+   * limit would end it at the first poll, before the network is back.
+   */
+  private awake(run: Run): number {
+    const now = this.d.now();
+    run.awakeMs = (run.awakeMs ?? 0) + Math.min(Math.max(0, now - (run.countedAt ?? run.startedAt)), AWAKE_GAP_MAX_MS);
+    run.countedAt = now;
+    return run.awakeMs;
+  }
+
   private schedulePoll(characterId: string, run: Run, ref: string | null): void {
     run.polls++;
     this.schedule(characterId, run, pollDelay(this.d.now() - run.startedAt), ref);
@@ -449,7 +474,7 @@ export class AnimaClient {
    * the desktop). False: not such a run, or it has been followed long enough.
    */
   private follow(characterId: string, run: Run, ref: string | null, odd: boolean): boolean {
-    const waited = this.d.now() - run.startedAt;
+    const waited = this.awake(run);
     if (!run.ordered || waited >= ORDER_POLL_MAX_MS) return false;
     if (odd || waited >= POLL_MAX_MS) {
       this.setStage(characterId, 'failed', odd ? 'error' : 'timeout');
@@ -495,11 +520,13 @@ export class AnimaClient {
   async look(characterId: string): Promise<NewFaceLook> {
     if (!UUID_RE.test(characterId)) return 'other';
     if (this.runs.get(characterId)?.waited) return 'making';
+    const { gen } = this;
     const found = await this.refFor(characterId).catch(() => null);
     if (!found) return 'other';
     const entry = await this.d.store.entry(characterId).catch(() => null);
     if (entry && entry.portrait_ref === found.ref && (await this.d.store.packIdFor(characterId).catch(() => null))) return 'has';
     const res = await this.d.api('GET', this.statusPath(characterId, found.avatarId)).catch(() => null);
+    if (gen !== this.gen) return 'other'; // another account since
     const reply = res?.status === 200 ? asReply(res.body) : null;
     switch (reply?.state) {
       case 'ready':
@@ -522,9 +549,10 @@ export class AnimaClient {
 
   /** 270102: have a new face made for her at the price on screen. Never throws. */
   async order(characterId: string, priceUnits: number): Promise<NewFaceAnswer> {
+    const { gen } = this;
     const answer = await this.place(characterId, priceUnits).catch(async (err): Promise<NewFaceAnswer> => {
       this.d.log?.(`[anima] order failed (${(err as Error).message})`);
-      if (err instanceof AnimaNoSession) return 'error';
+      if (err instanceof AnimaNoSession || gen !== this.gen) return 'error';
       // Only the answer may have been lost: then it is being made, and followed from here.
       return (await this.look(characterId)) === 'making' ? 'making' : 'network';
     });
@@ -574,6 +602,7 @@ export class AnimaClient {
   private async ask(characterId: string, run: Run, kind: 'request' | 'status', ref: string | null): Promise<void> {
     if (run.busy) return;
     run.busy = true;
+    this.awake(run);
     let res: { status: number; body: unknown };
     try {
       res =
@@ -596,7 +625,7 @@ export class AnimaClient {
         return;
       }
       // Network: keep polling a bake we know about; give up on a first request.
-      if (kind === 'status' && this.d.now() - run.startedAt < POLL_MAX_MS) {
+      if (kind === 'status' && this.awake(run) < POLL_MAX_MS) {
         this.schedulePoll(characterId, run, ref);
         return;
       }
@@ -610,7 +639,7 @@ export class AnimaClient {
     if (run.gen !== this.gen || this.runs.get(characterId) !== run) return;
     run.answeredAt ??= this.d.now();
 
-    if (res.status === 429 && this.d.now() - run.startedAt < POLL_MAX_MS) {
+    if (res.status === 429 && this.awake(run) < POLL_MAX_MS) {
       this.schedule(characterId, run, 60_000, ref);
       return;
     }
@@ -651,9 +680,9 @@ export class AnimaClient {
         // An own face is only made when it was ordered: also by a run that began as a plain look (a restart, a save).
         if (reply.own) run.ordered = true;
         run.makingHash = reply.portrait_hash ?? run.makingHash;
-        if (this.d.now() - run.startedAt >= POLL_MAX_MS && this.follow(characterId, run, ref, false)) return;
+        if (this.awake(run) >= POLL_MAX_MS && this.follow(characterId, run, ref, false)) return;
         if (this.ui.get(characterId) !== 'ready') this.setUi(characterId, 'preparing');
-        if (this.d.now() - run.startedAt >= POLL_MAX_MS) {
+        if (this.awake(run) >= POLL_MAX_MS) {
           this.once(`failed|timeout|${characterId}`, { phase: 'failed', reason: 'poll_timeout', trigger: run.trigger });
           this.setStage(characterId, 'failed', 'timeout');
           this.settleUi(characterId, run);
@@ -793,6 +822,7 @@ export class AnimaClient {
           return zip.byteLength;
         });
       } catch (err) {
+        if (run.gen !== this.gen) return;
         const reason = err instanceof AnimaPackError ? err.code : 'download';
         // Bytes that came over the network and were then refused still cost egress.
         this.once(`failed|${reason}|${characterId}`, { phase: 'failed', reason, trigger: run.trigger, ...(got ? { bytes: got } : {}) });

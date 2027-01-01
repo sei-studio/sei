@@ -529,9 +529,8 @@ Shots: `scripts/seilink-host-shots.mjs --shots host-expression --facepacks ...`.
   (Chromium decodes it). 0.7.0 and older never send pack_format and keep
   getting pack.zip.
 
-- **Who starts a bake (261227).** A bake is paid GPU time (about $0.07 a face
-  set in December 2026, and 35 to 41% of that month's 505 bakes were never
-  shown). The move-in sheet used to start one when it opened, a median 5 s
+- **Who starts a bake (261227).** A bake is paid GPU time, and many faces
+  baked in December 2026 were never shown. The move-in sheet used to start one when it opened, a median 5 s
   before her host started; it now asks for nothing
   (`MoveInSheet.request.test.tsx`), so do not put a request back into a page
   she may never move in from. What still starts one:
@@ -594,7 +593,7 @@ sei-proxy decides and charges; the app shows what it says.
   answered `price_changed` and shown first), then follows it. An ordered face
   is paid for and goes on being made whatever the app hears, so its run
   (`Run.ordered`) ends only when the face is there, the cloud says `failed` or
-  `no_pack`, or after 2.5 hours; read errors, `none`, 403 / 404 and being
+  `no_pack`, or after 2.5 hours with the computer awake (`awake()`); read errors, `none`, 403 / 404 and being
   signed out are asked again, and the page says it takes longer (`late`). Only
   a real `no_pack` (`AnimaStatus.noFace`) is shown as refused.
   `try_later`: the picture could not be checked right now, nothing was taken.
