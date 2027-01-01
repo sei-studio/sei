@@ -83,6 +83,15 @@ describe('useChatStore.load — loading flag lifecycle', () => {
     expect(store.getState().messages['c1']).toHaveLength(2);
   });
 
+  it('shows a line typed before the chat was ever opened once, and the same words said again twice', async () => {
+    const store = await loadStore();
+    const line = (id: string, ts: number, text = 'hi'): ChatMessage => ({ id, role: 'user', text, ts, voice: true, typed: true });
+    store.setState({ messages: { c1: [line('local-1', 10_000), line('local-2', 20_000), line('local-3', 30_000, 'not saved yet')] } });
+    chatHistoryMock.mockResolvedValue([line('old', 1_000), line('d1', 10_020), line('d2', 20_020)]);
+    await store.getState().load('c1');
+    expect(store.getState().messages['c1'].map((m) => m.id)).toEqual(['old', 'd1', 'd2', 'local-3']);
+  });
+
   it('clears loading before the greeting turn — greeting drives awaiting', async () => {
     chatHistoryMock.mockResolvedValue([]); // empty transcript → greeting path
     const g = deferred<ChatMessage[]>();
