@@ -9,6 +9,9 @@
  * [--seilink-test]`; the pipe token travels in the SEI_SEILINK_TOKEN
  * environment variable, not argv. 261206: `--seilink-display` is the Electron
  * display id of the monitor her room lives on (none = the primary display).
+ *
+ * 270102 (T904): `--seilink-page=island` makes the same host show the island
+ * instead of a room (src/main/islandDesktop): another page, nothing to press.
  */
 export const SEILINK_HOST_FLAG = '--seilink-host';
 
@@ -23,6 +26,7 @@ export interface SeilinkHostArgs {
   test: boolean;
   /** 261206: the room's display (Electron display id); null = the primary display. */
   display: number | null;
+  page: 'room' | 'island';
 }
 
 function value(argv: readonly string[], name: string): string | null {
@@ -39,15 +43,22 @@ export function parseSeilinkHostArgs(argv: readonly string[]): SeilinkHostArgs |
   if (!ipc || !userData) return null;
   const display = value(argv, 'seilink-display');
   const id = display !== null && /^-?\d+$/.test(display) ? Number(display) : null;
-  return { ipc, userData, test: argv.includes('--seilink-test'), display: id !== null && Number.isSafeInteger(id) ? id : null };
+  return {
+    ipc,
+    userData,
+    test: argv.includes('--seilink-test'),
+    display: id !== null && Number.isSafeInteger(id) ? id : null,
+    page: value(argv, 'seilink-page') === 'island' ? 'island' : 'room',
+  };
 }
 
-export function seilinkHostArgv(opts: { ipc: string; userData: string; test: boolean; display?: number | null }): string[] {
+export function seilinkHostArgv(opts: { ipc: string; userData: string; test: boolean; display?: number | null; page?: 'room' | 'island' }): string[] {
   return [
     SEILINK_HOST_FLAG,
     `--seilink-ipc=${opts.ipc}`,
     `--seilink-userdata=${opts.userData}`,
     ...(typeof opts.display === 'number' && Number.isSafeInteger(opts.display) ? [`--seilink-display=${opts.display}`] : []),
+    ...(opts.page === 'island' ? ['--seilink-page=island'] : []),
     ...(opts.test ? ['--seilink-test'] : []),
   ];
 }
