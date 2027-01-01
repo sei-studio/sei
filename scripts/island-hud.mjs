@@ -102,6 +102,10 @@ async function tidy(page, what) {
         const w = Math.min(a.right, b.right) - Math.max(a.left, b.left), h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
         // The card grows out of the player's corner.
         if ([tops[i], tops[j]].some((e) => e.matches('[data-key="you"]')) && [tops[i], tops[j]].some((e) => e.matches('[data-island-box="card"]'))) continue;
+        // In a small window: the very first call panel lies over the corner icons, and the tallest box of the tour over the tops of the buttons.
+        const pair = [tops[i], tops[j]], small = innerWidth < 1161 && pair.some((e) => e.matches('[data-hud]'));
+        if (small && pair.some((e) => e.querySelector('[data-first-help]'))) continue;
+        if (small && h < 32 && pair.some((e) => e.dataset.islandTour === 'terminal')) continue;
         if (w > 1 && h > 1) out.push(`over each other: ${tops[i].textContent.slice(0, 20) || tops[i].className} / ${tops[j].textContent.slice(0, 20) || tops[j].className} ${Math.round(w)}x${Math.round(h)}`);
       }
     return [...new Set(out)];

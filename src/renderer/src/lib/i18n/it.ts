@@ -2801,7 +2801,7 @@ export const IT: Record<string, string> = {
   "Tour of the island": "Giro dell'isola",
   "Meet other people's companions": "Incontra i compagni di altre persone",
   "Step {n} of {all}": "Passo {n} di {all}",
-  "Skip tour": "Salta il giro",
+  "Skip tour": "Salta",
   "Show me": "Fammi vedere",
   "Level {n} with {name}: {level}": "Livello {n} con {name}: {level}",
   "Change your name": "Cambia il tuo nome",

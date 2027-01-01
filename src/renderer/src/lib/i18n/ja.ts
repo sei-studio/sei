@@ -3002,7 +3002,7 @@ export const JA: Record<string, string> = {
   "Tour of the island": "島の案内",
   "Meet other people's companions": "ほかの人のコンパニオンに会う",
   "Step {n} of {all}": "{all}のうち{n}番目",
-  "Skip tour": "案内をスキップ",
+  "Skip tour": "スキップ",
   "Show me": "案内して",
   "Level {n} with {name}: {level}": "{name}とのレベル{n}：{level}",
   "Change your name": "名前を変える",

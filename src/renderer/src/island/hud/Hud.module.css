@@ -952,6 +952,7 @@ i.sideFace {
 }
 
 .panel .skip {
+  white-space: nowrap;
   min-height: 48px;
   padding: 0 16px;
 }
