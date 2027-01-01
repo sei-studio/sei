@@ -143,11 +143,12 @@ export async function runIslandSelfTest(o: { getMainWindow(): BrowserWindow | nu
 
     t = Date.now();
     const s = session!;
+    // desktop.ts says every two seconds what it should be: it hears nothing else for a while.
+    const hold = s.setHeld.bind(s);
+    s.setHeld = () => hold(true);
     s.setHeld(true);
-    // desktop.ts says every two seconds what it should be, so this is held again.
-    const again = setInterval(() => s.setHeld(true), 100);
     const rested = await draws(t, false);
-    clearInterval(again);
+    s.setHeld = hold;
     s.setHeld(false);
     checks.rest = { ok: !!rested && !!(await draws(Date.now(), true)) };
 

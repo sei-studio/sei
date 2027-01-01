@@ -28,6 +28,9 @@ describe('what this computer can carry', () => {
     for (const ms of [46, 60, 100, 250, 399, 2000, 5000]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(200.001);
     expect(paceFor(30, 60_000).perSecond).toBe(1 / 60);
   });
+  it('and no more than half of it on one that is only a little slow', () => {
+    for (const ms of [5, 16, 17, 25, 30, 44]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(500.001);
+  });
   it('rests the camera on battery, however quick the computer is', () => {
     expect(paceFor(DESKTOP_CALM_FPS, 1)).toEqual({ perSecond: DESKTOP_CALM_FPS, quiet: 2 });
   });

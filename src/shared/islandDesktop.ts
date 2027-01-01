@@ -51,8 +51,8 @@ export function paceFor(fps: number, cost: number | null): { perSecond: number; 
   // A card this slow, or none at all, would work all the time for it: a fifth of the time is the most it gets.
   // Where everything is drawn in software one picture can take seconds, and the town is then nearly a still one.
   if (fps <= DESKTOP_CALM_FPS || slow > 45) return { perSecond: Math.max(1 / 60, Math.min(fps, DESKTOP_CALM_FPS, 200 / Math.max(slow, 1))), quiet: 2 };
-  // Turning draws the whole town again for each picture.
-  if (slow > 16) return { perSecond: Math.min(fps, 20), quiet: 1 };
+  // Turning draws the whole town again for each picture. Half of the time at most, as a quick one.
+  if (slow > 16) return { perSecond: Math.min(fps, 20, 500 / slow), quiet: 1 };
   return { perSecond: fps, quiet: 0 };
 }
 
