@@ -20,6 +20,7 @@ import {
   GAME_SURFACE_BASELINE,
   VOICE_CALL_PRIMER,
   VOICE_CALL_PRIMER_BASE,
+  NO_MIC_NOTE,
   renderPersona,
   renderChatProactivenessDirective,
   renderPunctuationDirective,
@@ -119,6 +120,9 @@ export interface BuildSystemArgs {
    * cached block once per call open/close, which is the honest cache price.
    */
   voiceCall?: boolean;
+  /** 270101 (T912): the player's call has no microphone (voice/callState). Adds
+   *  one sentence after the primer; costs one cache miss when it changes. */
+  noMic?: boolean;
   /**
    * 261028 facepack pilot: add the # FACE block (leading [expression] tags)
    * to the persona block. Only ever true while the dev flag is on
@@ -422,7 +426,7 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
     type: 'text',
     text:
       (args.voiceCall
-        ? `[voice call] ${voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ` +
+        ? `[voice call] ${voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ${args.noMic ? `${NO_MIC_NOTE} ` : ''}` +
           (args.allowSilence === false
             ? '\n\n'
             : // Chat-surface only (the game brain stays quiet by not calling say()).

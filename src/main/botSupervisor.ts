@@ -506,6 +506,8 @@ export interface BotSupervisorOptions {
    * Wired to voice/callState.isCallActive; optional so tests can omit it.
    */
   isVoiceCallActive?: (characterId: string) => boolean;
+  /** 270101 (T912): that call has no microphone (voice/callState.callHasNoMic). */
+  callHasNoMic?: (characterId: string) => boolean;
   /**
    * Voice calls (260705): the in-game bot called end_call() — it wants the
    * player's voice call hung up (it stays in the game). Main clears the call
@@ -513,6 +515,8 @@ export interface BotSupervisorOptions {
    * queue (the farewell) before tearing the call down. Optional — no-ops.
    */
   onCallEndRequested?: (characterId: string) => void;
+  /** 270101 (T912): the player wrote in the game's own chat. */
+  onPlayerHere?: (characterId: string) => void;
   /**
    * P0 failed-summon diagnostics (260720): invoked at most ONCE per summon
    * attempt, at its terminal failure site — pre-gate refusal ('pre_gate'),
@@ -1683,6 +1687,11 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         opts.onBotChat?.(characterId, line.text ?? '', line.causedAt);
         return;
       }
+      // 270101 (T912): they wrote in the game's chat. Not a BotStatus event.
+      if (data.type === 'player-here') {
+        opts.onPlayerHere?.(characterId);
+        return;
+      }
       // 261028 facepack pilot: say()'s `expression` (dev flag only). Not a
       // BotStatus event.
       if ((data as { type?: string }).type === 'face') {
@@ -1812,7 +1821,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         // now — the bot only learns it over the port.
         try {
           if (opts.isVoiceCallActive?.(characterId)) {
-            port1.postMessage({ type: 'voice-call', active: true });
+            port1.postMessage({ type: 'voice-call', active: true, noMic: opts.callHasNoMic?.(characterId) === true });
           }
         } catch { /* port raced closed — the call toggle will re-send */ }
         // Stamp last_launched on successful connect — never-launched personas
@@ -2968,7 +2977,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       const session = sessions.get(characterId);
       if (!session) return false;
       try {
-        session.port1.postMessage({ type: 'voice-call', active });
+        session.port1.postMessage({ type: 'voice-call', active, noMic: active && opts.callHasNoMic?.(characterId) === true });
         return true;
       } catch {
         return false;

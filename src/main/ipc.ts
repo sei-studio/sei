@@ -2699,6 +2699,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   });
 
+  // 270101 (T912): the player of this call has no microphone, or has one again.
+  ipcMain.handle(IpcChannel.voice.callMic, async (_event, argsRaw: unknown): Promise<void> => {
+    const args = z.object({ characterId: IdSchema, noMic: z.boolean() }).parse(argsRaw);
+    const { isCallActive, setCallNoMic } = await import('./voice/callState');
+    setCallNoMic(args.characterId, args.noMic);
+    // A game's bot holds its own copy, sent along with the call's state.
+    if (isCallActive(args.characterId)) deps.supervisor.setVoiceCall(args.characterId, true);
+  });
+
   // Idle conversation starter (260707): the renderer's call-idle timer asks one
   // companion to break a long quiet stretch (or stay silent via "(silence)").
   // Passes { messages, endCall } through as-is: endCall means the model hung up

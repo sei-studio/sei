@@ -22,7 +22,8 @@ import styles from './MicNoSignal.module.css';
 /** How often the meter reads the call's level (a frame is 128 ms). */
 const METER_MS = 100;
 
-function MicCheck({ focus }: { focus: boolean }): React.ReactElement {
+/** `meter={false}`: nothing is open to measure (CallTyping). */
+export function MicCheck({ focus, meter = true }: { focus: boolean; meter?: boolean }): React.ReactElement {
   const t = useT();
   const failed = useCallMicStore((s) => s.failed);
   const { devices, listed } = useMicDevices();
@@ -53,7 +54,7 @@ function MicCheck({ focus }: { focus: boolean }): React.ReactElement {
           void pickCallMic(id);
         }}
       />
-      <MicMeter level={level.rms} bar={level.openLevel} active />
+      {meter ? <MicMeter level={level.rms} bar={level.openLevel} active /> : null}
       <Button kind="quiet" size="sm" onClick={() => checkCallMic(false)}>
         {t('Done')}
       </Button>
@@ -72,10 +73,11 @@ export function MicNoSignal(): React.ReactElement | null {
   const checking = useCallMicStore((s) => s.checking);
   const moveFocus = useCallMicStore((s) => s.moveFocus);
   const muted = useUiStore((s) => s.callMuted);
+  const missing = useCallMicStore((s) => s.missing !== null);
   useEffect(() => {
     if (moveFocus) useCallMicStore.setState({ moveFocus: false });
   }, [moveFocus]);
-  if (muted || !(noSignal || checking)) return null;
+  if (muted || missing || !(noSignal || checking)) return null;
   return (
     <div className={`${call.fallbackPrompt} ${styles.prompt}`} data-testid="mic-no-signal">
       {noSignal ? <p className={call.fallbackText} role="status">{t('No sound is coming from your microphone.')}</p> : null}

@@ -20,7 +20,7 @@
  * shared with the mini bar.
  */
 
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useT } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
@@ -48,6 +48,8 @@ import { UserIcon, PlusIcon } from '../components/icons';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { CallControls } from '../components/call/CallControls';
 import { MicNoSignal } from '../components/call/MicNoSignal';
+import { CallTyping } from '../components/call/CallTyping';
+import { useCallMicStore } from '../lib/voice/callMic';
 import { CallSceneHost } from '../components/call/CallSceneHost';
 import { CallBackdrop } from '../components/call/CallBackdrop';
 import { hasCallScene, resolveCallScene } from '../lib/callScenes';
@@ -99,6 +101,15 @@ type InstallGate = 'checking' | 'consent' | 'installing' | 'failed' | 'ready';
 export interface VoiceCallScreenProps {
   characterId: string;
 }
+
+/** A window too short for the full-size call screen with the typing box on it. */
+const SHORT_WINDOW_PX = 700;
+const onResize = (cb: () => void): (() => void) => {
+  window.addEventListener('resize', cb);
+  return () => window.removeEventListener('resize', cb);
+};
+const useShortWindow = (): boolean =>
+  useSyncExternalStore(onResize, () => window.innerHeight < SHORT_WINDOW_PX, () => false);
 
 export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.ReactElement {
   const t = useT();
@@ -346,8 +357,15 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
   // Avatar size shrinks as the roster grows so every companion + the user + the
   // "＋" tile stay on ONE row (the "＋ pushed to its own ugly second row" fix).
   const companionCount = participants.length;
-  const avatarPx =
-    companionCount <= 1 ? 176 : companionCount === 2 ? 140 : companionCount === 3 ? 118 : companionCount === 4 ? 104 : 92;
+  // 270101 (T912): in a short window the line and the box to type in need the
+  // room, or the buttons below them fall off the screen.
+  const short = useShortWindow();
+  const typing = useCallMicStore((s) => s.typing);
+  const compact = short && typing;
+  const avatarPx = Math.min(
+    compact ? 96 : 176,
+    companionCount <= 1 ? 176 : companionCount === 2 ? 140 : companionCount === 3 ? 118 : companionCount === 4 ? 104 : 92,
+  );
   const userName = userProfile?.preferredName?.trim() || t('You');
   const userAvatarSrc = portraitSrc(userProfile?.profilePicture);
 
@@ -517,7 +535,9 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
             ? `${styles.stage} ${styles.stageSharing}`
             : backdropShown
               ? `${styles.stage} ${styles.stageBackdrop}`
-              : styles.stage
+              : compact
+                ? `${styles.stage} ${styles.stageCompact}`
+                : styles.stage
         }
         onPointerMove={onStagePointerMove}
         onPointerLeave={() => setNearBottom(false)}
@@ -583,6 +603,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
             ) : null}
 
             <MicNoSignal />
+            <CallTyping />
 
             {/* The demoted call cluster: small round tiles, no names, the same
                 compact pills the in-game chrome row uses. */}
@@ -725,7 +746,8 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
 
       {backdropShown ? null : (
         <>
-          <h1 className={styles.name}>{title}</h1>
+          {/* Compact: the header and the tile name her already. */}
+          {compact && !isGroup ? null : <h1 className={styles.name}>{title}</h1>}
           <span
             className={
               status === 'error' ? `${styles.subtitle} ${styles.subtitleError}` : styles.subtitle
@@ -794,6 +816,7 @@ export function VoiceCallScreen({ characterId }: VoiceCallScreenProps): React.Re
       ) : null}
 
       <MicNoSignal />
+      <CallTyping />
 
       {/* Shared mute / deafen / backdrop / hang-up pills (also used, smaller and
           without the backdrop toggle, by GameSurface's in-game call cluster). */}

@@ -94,6 +94,7 @@ import { readKnowledgeForPrompt } from '../knowledge/knowledgeStore';
 import { companionLanguageFor } from '../companionLanguage';
 import { characterLife } from '../../shared/characterLife';
 import { MIC_SILENT_NOTE } from '../../bot/brain/promptLibrary.js';
+import { callHasNoMic } from '../voice/callState';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import * as chatStore from '../chat/chatStore';
 import { classifyUsageLimit, raiseUsageLimitPopup } from '../chat/usageLimit';
@@ -1573,6 +1574,7 @@ async function runTurn(
     openWorldDetected: false,
     inGame: false,
     voiceCall,
+    noMic: callHasNoMic(s.characterId),
     // 261010: a look always gets a line, so the call's (silence) option is
     // not offered here (runTurn still logs one if it comes back anyway).
     allowSilence: false,

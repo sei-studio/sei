@@ -63,7 +63,7 @@ import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
-import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
+import { callHasNoMic, isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
@@ -1658,9 +1658,13 @@ async function bootstrap(): Promise<void> {
     // Voice calls (260705): lets summon-ready re-apply an open call to a bot
     // that spawned mid-call (launch()-from-a-call handoff).
     isVoiceCallActive: isCallActive,
+    callHasNoMic,
     // Voice calls (260705): the in-game bot called end_call() — hang up the
     // player's call (the renderer finishes speaking the goodbye first).
     onCallEndRequested: endVoiceCallFromCompanion,
+    onPlayerHere: (characterId) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.voice.playerHere, { characterId });
+    },
     // P0 failed-summon diagnostics (260720): ship a REDACTED diagnostic to
     // PostHog at each terminal summon failure. Replaces the old thin
     // summon_failed capture in broadcastStatus — same event name for dashboard
