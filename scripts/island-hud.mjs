@@ -57,7 +57,10 @@ const signIn = async (a) => {
   });
   await a.push('auth:state', { kind: 'signed_in', user: { id: '11111111-1111-4111-8111-111111111111', email: 'player@example.com', emailVerified: true, createdAt: '2026-01-01T00:00:00Z' } });
   const note = a.page.getByRole('alert').getByRole('button').first(); // no key store on this machine
-  if (await note.waitFor({ timeout: 5000 }).then(() => true, () => false)) await note.click();
+  if (await note.waitFor({ timeout: 5000 }).then(() => true, () => false)) {
+    await note.click();
+    await a.page.mouse.move(4, 500); // it lies over the corner buttons
+  }
 };
 
 const model = await startModel();
