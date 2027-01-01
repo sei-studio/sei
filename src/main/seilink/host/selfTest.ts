@@ -44,7 +44,7 @@ const FAKE = fakeDesktopEnabled(app.isPackaged);
 const IS_WIN = !FAKE && process.platform === 'win32';
 const IS_MAC = !FAKE && process.platform === 'darwin';
 
-interface TestAddon {
+export interface TestAddon {
   testClick(x: number, y: number, count?: number): unknown;
   /** 261116: move the cursor, no button (Windows physical px, mac global top-left points). */
   testMove?(x: number, y: number): unknown;
@@ -58,9 +58,9 @@ interface Check {
   detail?: string;
 }
 
-const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+export const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
-function waitFor<T>(pred: () => T | null | undefined | false, timeoutMs: number, everyMs = 100): Promise<T | null> {
+export function waitFor<T>(pred: () => T | null | undefined | false, timeoutMs: number, everyMs = 100): Promise<T | null> {
   return new Promise((resolve) => {
     const t0 = Date.now();
     const tick = (): void => {
@@ -78,7 +78,7 @@ function waitFor<T>(pred: () => T | null | undefined | false, timeoutMs: number,
   });
 }
 
-function run(cmd: string, args: string[], timeoutMs = 20_000): Promise<string> {
+export function run(cmd: string, args: string[], timeoutMs = 20_000): Promise<string> {
   return new Promise((resolve) => {
     execFile(cmd, args, { timeout: timeoutMs, windowsHide: true }, (err, stdout, stderr) =>
       resolve(err ? `ERR ${err.message} ${stderr}` : String(stdout)),
@@ -91,7 +91,7 @@ function run(cmd: string, args: string[], timeoutMs = 20_000): Promise<string> {
  * test addon; the runner grants it), else AppleScript (needs an Automation grant). True when
  * TextEdit opened; an unsized window may still cover her, the cover check says.
  */
-async function coverWithTextEdit(
+export async function coverWithTextEdit(
   out: string,
   wa: Electron.Rectangle,
   addon: TestAddon | null,

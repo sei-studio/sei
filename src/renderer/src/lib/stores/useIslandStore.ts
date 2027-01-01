@@ -9,6 +9,7 @@ import { useEffect } from 'react';
 import { create } from 'zustand';
 import type { UserConfig } from '@shared/characterSchema';
 import { keepSeason, readSeason, type Season } from '../islandSeason';
+import { setIslandDesktop } from './useIslandDesktop';
 import { homeViewOf, islandOffered, type HomeViewMode } from '../homeView';
 import { sei } from '../ipcClient';
 import { useTutorialStore } from './useTutorialStore';
@@ -133,6 +134,7 @@ export const useIslandStore = create<IslandState>((set, get) => ({
   setSeason: (v) => {
     keepSeason(v);
     set({ season: v });
+    void setIslandDesktop({ season: v });
     track('island_season_changed', { to: v });
   },
   setLook: async (v, name) => {

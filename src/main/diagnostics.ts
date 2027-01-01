@@ -3,20 +3,23 @@
  *
  * ~50% of production summon attempts fail, and the thin `summon_failed`
  * analytics event (character_id + reason enum) gives nothing to diagnose
- * BOT_CRASH / BOT_START_TIMEOUT from. This module assembles a REDACTED
+ * BOT_CRASH / BOT_START_TIMEOUT from. This module assembles a closed-list
  * diagnostic payload from the supervisor's failure callback so a failure on a
  * user machine reaches PostHog with enough context to debug:
  *
  *   botSupervisor.onSummonFailure(info)   raw tails, phase, exit code
- *     → buildSummonDiagnostic(info, ctx)  redaction + MC/world context (here)
- *     → captureDiagnostic('summon_failed', diag)  allowlisted long-text capture
+ *     → buildSummonDiagnostic(info, ctx)  codes + MC context (here)
+ *     → captureDiagnostic('summon_failed', diag)
  *
- * Privacy: `redact()` is the load-bearing gate. Everything that leaves the
- * machine through this path is scrubbed of home-directory paths, API keys,
- * tokens, emails, IP addresses, Minecraft player names and chat/prompt log
- * content BEFORE capture. The analytics side (`captureDiagnostic`) runs it
- * again as a backstop and enforces length caps; unit-tested in
- * diagnostics.test.ts.
+ * Privacy (270102): no text leaves through this path. Until 0.7.6 the error
+ * message and the end of the bot's log went along after redact(), and the log
+ * prints the LAN title ("<player> - <world>") on every join, which no cleaning
+ * can recognize. What they were read for is sent as codes instead: crash_code,
+ * crash_class, crash_stage, crash_frames and error_code (errorFacts.ts). The
+ * text stays in the player's own log and in the crash popup.
+ *
+ * `redact()` still cleans the local crash log (crashLog.ts), which a player may
+ * send us by hand.
  *
  * Also owns `pruneLogsDir` — startup pruning of the previously-unbounded
  * `<userData>/logs` directory (log-hygiene quick win, same 260720 work).
@@ -28,6 +31,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { readdir, stat, unlink } from 'node:fs/promises';
 import type { FabricSyncOutcome, LanState } from '../shared/ipc';
+import { crashFrames, reportableErrorClass, systemErrorCode } from './errorFacts';
 
 // ── Types ───────────────────────────────────────────────────────────────────
 
@@ -51,7 +55,8 @@ export type SummonPhase = 'pre_gate' | 'fork' | 'connect' | 'boot_timeout' | 're
 
 /**
  * Raw failure info handed up by botSupervisor's onSummonFailure callback.
- * Tails and message are UNREDACTED here — buildSummonDiagnostic scrubs them.
+ * Tails and message are raw text and never sent: buildSummonDiagnostic only
+ * reads codes out of them.
  */
 export interface SummonFailureInfo {
   characterId: string;
@@ -75,20 +80,12 @@ export interface SummonFailureInfo {
    * as MODDED_HOST_REJECTED. Becomes `reclassified_from`.
    */
   reclassifiedFrom?: string;
-  /**
-   * 261031: the bot's in-game name for this attempt, when known. redact()
-   * turns it into `[bot]` so the tails still say which lines were ours.
-   */
-  botName?: string;
-  /**
-   * 261031 (T278): the player's own names (mc_username, preferred_name) for
-   * this attempt; redact() turns them into `[player]` wherever they appear.
-   */
-  playerNames?: string[];
   /** 261031 (T278): which game the summon was for. Stardew and DST failures used to read as Minecraft. */
   game?: string;
   /** 261203 (T615): the bot's Fabric registry sync outcome, when it reported one. */
   fabricSync?: unknown;
+  /** T915: why the bot process died (closed lists, see crashCause.ts). */
+  crash?: { crash_code: string; crash_class: string; crash_stage: string };
 }
 
 const FABRIC_SYNC_STATUSES = new Set<FabricSyncOutcome['status']>(['joined', 'accepted', 'refused', 'n/a']);
@@ -182,14 +179,6 @@ export interface SummonDiagnosticContext {
 }
 
 // ── Redaction ───────────────────────────────────────────────────────────────
-
-/** Post-redaction cap for error_message (PostHog prop budget). */
-const ERROR_MESSAGE_CAP = 2048;
-/** Post-redaction cap per tail — keeps the END (most recent output, where the
- *  crash is). 261031: 8KB → 2KB per the PostHog audit; the crash trace fits,
- *  the older log lines that mostly carried names and addresses do not. Must
- *  not exceed the analytics-side DIAG_LONG_TEXT_CAP. */
-const TAIL_CAP = 2048;
 
 /**
  * Log tags whose lines/blocks carry conversation or prompt content
@@ -430,51 +419,10 @@ export function redact(text: string, opts: RedactOptions = {}): string {
 // ── Assembly ────────────────────────────────────────────────────────────────
 
 /**
- * User-environment failure classes (founder decision, 260720): these are the
- * user's world setup, not Sei crashes — LAN_NOT_OPEN means no world was open
- * to LAN, UNSUPPORTED_MC_VERSION means the world runs a version outside our
- * networking stack. The summon_failed event still fires for funnel counting,
- * but WITHOUT the heavy text payload (error_message + stderr/stdout tails):
- * the tails carry nothing diagnosable for these classes, and the cheap enum
- * context (class, phase, MC version/protocol, backend, duration) is all a
- * dashboard needs.
- *
- * Phase refinement (260720): the slim treatment for LAN_NOT_OPEN applies ONLY
- * at phase 'pre_gate' — the supervisor refused before forking because no world
- * was detected, which really is just the user's environment. When a summon got
- * PAST the gate (a world WAS detected) and then died with LAN_NOT_OPEN at
- * 'fork' / 'connect' / 'ready_timeout' / 'mid_session', the world was
- * announced but unjoinable — the suspected-Windows-firewall pattern we most
- * need tails for — so the full payload ships. UNSUPPORTED_MC_VERSION stays
- * slim at every phase: the version mismatch is fully described by the cheap
- * enum context regardless of where it surfaced.
- */
-export const USER_ENV_ERROR_CLASSES: ReadonlySet<string> = new Set([
-  'LAN_NOT_OPEN',
-  'UNSUPPORTED_MC_VERSION',
-]);
-
-/**
- * Should the heavy text payload (error_message + tails) be omitted for this
- * failure? See USER_ENV_ERROR_CLASSES for the rationale table.
- */
-export function omitsHeavyText(errorClass: string, phase: SummonPhase): boolean {
-  if (errorClass === 'UNSUPPORTED_MC_VERSION') return true;
-  if (errorClass === 'LAN_NOT_OPEN') return phase === 'pre_gate';
-  return false;
-}
-
-/**
- * Assemble the redacted PostHog property payload for a failed summon. Pure
- * given its inputs; the caller (index.ts onSummonFailure wiring) supplies the
- * live LAN state, signed-in flag, and app.isPackaged.
- *
- * When omitsHeavyText(errorClass, phase) holds, the heavy text fields
- * (error_message, stderr_tail, stdout_tail) are omitted entirely — cheap enum
- * context only.
- *
- * Ship with `captureDiagnostic('summon_failed', ...)` — plain capture() would
- * truncate the tails to 200 chars.
+ * Assemble the PostHog property payload for a failed summon: codes, counts and
+ * versions, no text. Pure given its inputs; the caller (index.ts
+ * onSummonFailure wiring) supplies the live LAN state, signed-in flag, and
+ * app.isPackaged.
  */
 export function buildSummonDiagnostic(
   info: SummonFailureInfo,
@@ -482,7 +430,7 @@ export function buildSummonDiagnostic(
 ): Record<string, unknown> {
   const lanOpen = ctx.lan?.kind === 'open' ? ctx.lan : null;
   const diag: Record<string, unknown> = {
-    error_class: info.errorClass,
+    error_class: reportableErrorClass(info.errorClass),
     summon_phase: info.phase,
     exit_code: info.exitCode ?? null,
     duration_ms: info.durationMs,
@@ -490,7 +438,9 @@ export function buildSummonDiagnostic(
     signed_in: ctx.signedIn,
     // MC/world context from the LAN watcher's status ping (null when no world
     // was detected at failure time — itself a diagnostic signal).
-    mc_version: lanOpen?.versionName ?? null,
+    // The server writes its own version name ("Paper 1.21.4", or anything), so
+    // only the number is taken from it; mc_protocol says which one it speaks.
+    mc_version: lanOpen?.versionName?.match(/(?<![\d.])\d{1,2}\.\d{1,2}(?:\.\d{1,2})?(?![\d.])/)?.[0] ?? null,
     mc_protocol: lanOpen?.protocol ?? null,
     host_client: lanOpen?.host?.client ?? null,
     forge_mod_count: lanOpen?.host?.forgeModCount ?? null,
@@ -499,17 +449,15 @@ export function buildSummonDiagnostic(
     electron_version: process.versions.electron ?? null,
     node_version: process.versions.node ?? null,
   };
-  if (info.reclassifiedFrom) diag.reclassified_from = info.reclassifiedFrom;
+  if (info.reclassifiedFrom) diag.reclassified_from = reportableErrorClass(info.reclassifiedFrom);
   if (info.boot) Object.assign(diag, bootPhaseProps(info.boot));
+  if (info.crash) Object.assign(diag, info.crash);
   if (info.game === 'minecraft') Object.assign(diag, fabricSyncProps(info.fabricSync));
-  if (!omitsHeavyText(info.errorClass, info.phase)) {
-    const r = { botName: info.botName, playerNames: info.playerNames };
-    diag.error_message = redact(info.errorMessage ?? '', r).slice(0, ERROR_MESSAGE_CAP);
-    // Keep the END of each tail — the crash is at the bottom. Redact first so
-    // the cut can never split a secret into an unrecognizable fragment.
-    diag.stderr_tail = redact(info.stderrTail ?? '', r).slice(-TAIL_CAP);
-    diag.stdout_tail = redact(info.stdoutTail ?? '', r).slice(-TAIL_CAP);
-  }
+  // Codes read out of the text; the text itself is never sent.
+  const code = systemErrorCode(info.errorMessage ?? '');
+  if (code) diag.error_code = code;
+  const frames = info.crash ? (crashFrames(info.stderrTail ?? '') ?? crashFrames(info.stdoutTail ?? '')) : null;
+  if (frames) diag.crash_frames = frames;
   return diag;
 }
 

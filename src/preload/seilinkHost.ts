@@ -42,6 +42,7 @@ export const SEILINK_HOST_PRELOAD_CHANNELS = {
   hover: 'seilink-host:hover',
   press: 'seilink-host:press',
   cursor: 'seilink-host:cursor',
+  town: 'seilink-host:town',
   arrival: 'seilink-host:arrival',
   arrived: 'seilink-host:arrived',
 } as const;
@@ -63,6 +64,7 @@ function num(v: unknown): number {
 if (process.contextIsolated) {
   contextBridge.exposeInMainWorld('seiRoomHost', {
     onRoom: (cb: (room: unknown) => void) => listen(C.room, cb),
+    onTown: (cb: (town: unknown) => void) => listen(C.town, cb),
     onFps: (cb: (fps: number) => void) => listen<number>(C.fps, (v) => cb(num(v))),
     onPoke: (cb: (kind: string) => void) => listen<string>(C.poke, (v) => cb(String(v))),
     setBox: (box: { x: number; y: number; w: number; h: number } | null) =>

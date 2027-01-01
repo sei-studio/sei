@@ -20,6 +20,7 @@ import {
   type TownGestureEvent,
   type TownMember,
   type TownOrder,
+  type TownPlace,
   type TownSnapshot,
   type TownViewReport,
 } from '../../shared/town';
@@ -53,6 +54,8 @@ export function townOn(cfg: Partial<Pick<UserConfig, 'home_view'>> | null | unde
 let world: TownWorld | null = null;
 /** The window has the island as its home right now. The setting alone does not say that. */
 let shown = false;
+/** The island is on the desktop (islandDesktop/): it only looks, but what they do goes on without the window. */
+let desk = false;
 /** Counts what the island reported, so an older report that waited for the disk never comes last. */
 let reports = 0;
 let town: Town | null = null;
@@ -203,7 +206,7 @@ async function open(w: TownWorld): Promise<Town> {
 
 /** The town as it is now, or null when it is off. */
 async function current(cfgIn?: TownConfig): Promise<TownState | null> {
-  if (!world || !shown || import.meta.env.VITE_SEI_ISLAND !== '1') return null;
+  if (!world || !(shown || desk) || import.meta.env.VITE_SEI_ISLAND !== '1') return null;
   const w = world;
   const cfg = cfgIn ?? (await w.config());
   if (!townOn(cfg)) return null;
@@ -232,7 +235,7 @@ async function current(cfgIn?: TownConfig): Promise<TownState | null> {
 function tick(state: TownState): void {
   if (timer) clearTimeout(timer);
   timer = null;
-  if (!state.isOpen) return;
+  if (!state.isOpen && !desk) return;
   timer = setTimeout(() => {
     timer = null;
     if (town?.state !== state) return;
@@ -254,9 +257,27 @@ export async function townShown(on: boolean): Promise<void> {
   shown = on;
   if (on || !world) return;
   await townView({ seen: 'closed', playerAt: null });
+  if (desk) return;
   // What they do from now on is not followed here.
   (await open(world)).state.lost();
   await save();
+}
+
+/** The island came to the desktop, or left it. */
+export async function townOnDesk(on: boolean): Promise<void> {
+  if (on === desk || import.meta.env.VITE_SEI_ISLAND !== '1') return;
+  desk = on;
+  if (on || shown || !world || !town) return;
+  if (timer) clearTimeout(timer);
+  timer = null;
+  town.state.lost();
+  await save();
+}
+/** For the desktop: the town as it is, and where the player's figure stands. Null while the island is not their home. */
+export async function townForDesk(): Promise<{ snapshot: TownSnapshot; playerAt: TownPlace | null; growth: Growth | null } | null> {
+  const state = await current();
+  if (!state) return null;
+  return { snapshot: state.snapshot(), playerAt: state.playerPlace, growth: growth && growth.file === town?.file ? growth.g : null };
 }
 
 /** The island says what the player sees of it. Also asked again when an activity changed. */
@@ -265,8 +286,10 @@ export async function townView(v: TownViewReport): Promise<TownSnapshot | null> 
   // Closing must reach a town that was just switched off.
   if (v.seen === 'closed') {
     town?.state.view('closed', null, Date.now());
-    if (timer) clearTimeout(timer);
-    timer = null;
+    if (!desk) {
+      if (timer) clearTimeout(timer);
+      timer = null;
+    }
     saveSoon();
     return null;
   }

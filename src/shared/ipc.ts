@@ -111,6 +111,7 @@ import type { GameId, WorldState, WorldStates, GameDashboardSnapshot } from './g
 import type { HomeNextStep } from './homeNextStep';
 import type { Action as GrowAction, Code as GrowCode, Growth, News as GrowNews, Reaction as GrowReaction } from './grow';
 import type { IslandAccountApi } from './islandAccount';
+import type { IslandDesktopChange, IslandDesktopStatus } from './islandDesktop';
 import type { TownArrival, TownGestureEvent, TownOrder, TownSnapshot, TownViewReport } from './town';
 import type { ChatAttachmentRef, ChatAttachmentUpload } from './chatAttachments';
 import { StardewIpcChannel, type StardewChooseFolderResult, type StardewGameRunning, type StardewInstallState, type StardewInstallProgressEvent, type StardewLaunchResult } from './stardewIpc';
@@ -256,6 +257,11 @@ type BotStatusBase =
        * can carry a host-typed message. See kickReasonCode in connect.js.
        */
       kickCode?: string;
+      /**
+       * T915: why the bot process died, closed-list values only
+       * (src/main/crashCause.ts). Analytics only.
+       */
+      crash?: { crash_code: string; crash_class: string; crash_stage: string };
     };
 
 /**
@@ -1378,6 +1384,8 @@ export type BotLifecycle =
       /** 260929: set by the Minecraft runtime on a post-spawn terminal drop. */
       endReason?: SessionEndReason;
       kickCode?: string;
+      /** T915: the error behind a BOT_CRASH, unvalidated (src/bot/crashFacts.js). */
+      crash?: { kind?: string; name?: string; code?: string };
       /** 261213: DST, the body never talked after its spawn (a frozen world). */
       linkSilent?: boolean;
       /** 261203: Minecraft Fabric registry sync outcome (summon_failed). */
@@ -3012,6 +3020,12 @@ export interface RendererApi {
     growLook(): Promise<GrowLook | null>;
     /** Growth: one thing the player does. */
     growAct(a: GrowAction): Promise<GrowDone | null>;
+  };
+  /** T904: the island on the desktop. See IpcChannel.islandDesktop. */
+  islandDesktop: {
+    status(): Promise<IslandDesktopStatus | null>;
+    set(c: IslandDesktopChange): Promise<IslandDesktopStatus | null>;
+    onChanged(cb: (s: IslandDesktopStatus) => void): Unsubscribe;
   };
   /** T845: what the account remembers of the island, and the inbox. docs/agents/island-account.md. */
   islandAccount: IslandAccountApi;
@@ -4712,6 +4726,15 @@ export const IpcChannel = {
     growLook: 'town:grow-look',
     /** Invoke: Action of shared/grow -> GrowDone, or null likewise. */
     growAct: 'town:grow-act',
+  },
+  // T904: the island on the desktop (src/shared/islandDesktop.ts, src/main/islandDesktop/).
+  islandDesktop: {
+    /** Invoke: -> IslandDesktopStatus, or null in a build without the island. */
+    status: 'island-desktop:status',
+    /** Invoke: IslandDesktopChange -> IslandDesktopStatus or null. */
+    set: 'island-desktop:set',
+    /** Push: IslandDesktopStatus. */
+    changed: 'island-desktop:changed',
   },
   // T845: the island and the account (src/main/islandAccount/). All null while the island is not the home.
   islandAccount: {

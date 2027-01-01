@@ -255,6 +255,7 @@ LRESULT CALLBACK RoomGuardProc(HWND h, UINT m, WPARAM wp, LPARAM lp) {
           InSendMessageEx(nullptr));
   if (m == WM_DESTROY) g_guard.sawDestroy = true;
   if (m == WM_NCDESTROY) {
+    RemovePropW(h, L"SeiDesktopWindow");
     // Put the original procedure back first: nothing of ours runs on a freed window.
     SetWindowLongPtrW(h, GWLP_WNDPROC, (LONG_PTR)old);
     bool shell = !g_guard.sawDestroy;
@@ -284,6 +285,18 @@ void GuardRoom(HWND h) {
 
 Napi::Value RoomLost(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), g_roomLost.exchange(false));
+}
+
+// 270102 (T904): more than one Sei window can be on the desktop (her room on one monitor, the island
+// on another), each from a host process of its own. Every one is marked, so validate() counts "directly
+// below DefView" past the others; without that each host would put itself on top again every 2 s.
+constexpr wchar_t kSeiDesktopProp[] = L"SeiDesktopWindow";
+
+// The first window below DefView that is no other Sei desktop window.
+HWND BelowDefView(HWND defView, HWND own) {
+  HWND c = GetWindow(defView, GW_HWNDNEXT);
+  while (c && c != own && GetPropW(c, kSeiDesktopProp)) c = GetWindow(c, GW_HWNDNEXT);
+  return c;
 }
 
 Napi::Value Attach(const Napi::CallbackInfo& info) {
@@ -318,6 +331,7 @@ Napi::Value Attach(const Napi::CallbackInfo& info) {
   out.Set("osBuild", (double)OsBuild());
   if (!h || !IsWindow(h)) return fail("no_window", "room window handle is not a window");
   GuardRoom(h);
+  SetPropW(h, kSeiDesktopProp, (HANDLE)1);
 
   Desk d = FindDesk(true);
   out.Set("layout", d.raised ? "raised" : "classic");
@@ -413,7 +427,7 @@ Napi::Value Validate(const Napi::CallbackInfo& info) {
     HWND parent = GetAncestor(h, GA_PARENT);
     if (d.raised) {
       if (parent != d.progman) bad("parent-not-progman");
-      if (d.defView && GetWindow(d.defView, GW_HWNDNEXT) != h) bad("not-directly-below-defview");
+      if (d.defView && BelowDefView(d.defView, h) != h) bad("not-directly-below-defview");
       if (!d.workerW) {
         bad("no-workerw");
       } else {
@@ -452,6 +466,12 @@ Napi::Value RedrawDesktop(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(env, ok != FALSE);
 }
 
+// Windows' battery saver (energy saver) is on.
+Napi::Value PowerSaver(const Napi::CallbackInfo& info) {
+  SYSTEM_POWER_STATUS s{};
+  return Napi::Boolean::New(info.Env(), GetSystemPowerStatus(&s) && s.SystemStatusFlag == 1);
+}
+
 Napi::Value DoubleClickMs(const Napi::CallbackInfo& info) {
   return Napi::Number::New(info.Env(), (double)GetDoubleClickTime());
 }
@@ -460,6 +480,7 @@ Napi::Value DoubleClickMs(const Napi::CallbackInfo& info) {
 
 Napi::ThreadSafeFunction g_tsfn;
 std::atomic<bool> g_watchStarted{false};
+bool g_watchMouse = true;  // watchStart(cb, false): no mouse input at all
 UINT g_msgTaskbarCreated = 0;
 HWND g_watchHwnd = nullptr;
 HWINEVENTHOOK g_locHook = nullptr;
@@ -753,7 +774,8 @@ void WatchThread() {
   rid.usUsage = 0x02;  // mouse
   rid.dwFlags = RIDEV_INPUTSINK;
   rid.hwndTarget = g_watchHwnd;
-  BOOL raw = RegisterRawInputDevices(&rid, 1, sizeof(rid));
+  // The island has nothing to press: it does not wake up for every move of the mouse.
+  BOOL raw = g_watchMouse ? RegisterRawInputDevices(&rid, 1, sizeof(rid)) : TRUE;
   // Seed the scoped location hook for the current foreground window, and the first coverage state.
   HookProc(nullptr, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow(), OBJID_WINDOW, CHILDID_SELF, 0, 0);
   Emit(std::string("{\"type\":\"watchStarted\",\"wts\":") + (wts ? "true" : "false") +
@@ -774,6 +796,7 @@ Napi::Value WatchStart(const Napi::CallbackInfo& info) {
   if (g_watchStarted) return Napi::Boolean::New(env, false);
   g_tsfn = Napi::ThreadSafeFunction::New(env, info[0].As<Napi::Function>(), "seilink-watch", 0, 1);
   g_tsfn.Unref(env);
+  g_watchMouse = !(info.Length() > 1 && info[1].IsBoolean() && !info[1].As<Napi::Boolean>().Value());
   g_watchStarted = true;
   std::thread(WatchThread).detach();
   return Napi::Boolean::New(env, true);
@@ -811,6 +834,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("coverageNow", Napi::Function::New(env, CoverageNow));
   exports.Set("redrawDesktop", Napi::Function::New(env, RedrawDesktop));
   exports.Set("doubleClickMs", Napi::Function::New(env, DoubleClickMs));
+  exports.Set("powerSaver", Napi::Function::New(env, PowerSaver));
   exports.Set("roomLost", Napi::Function::New(env, RoomLost));
   return exports;
 }

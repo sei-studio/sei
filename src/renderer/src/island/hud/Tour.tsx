@@ -1,7 +1,7 @@
 /**
  * The tour of the island (T904). Sui walks from place to place, her portrait and her small figure are next to her words in every step, and
  * the rest of the town is darker. Nothing is locked: the town and every button work as always, and whatever is opened puts the tour away
- * until the town is back. So a step can always be left, whatever fails behind it. Steps: tour.ts.
+ * until the town is back. So a step can always be left, whatever fails behind it. Steps: tourSteps.ts.
  */
 import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
@@ -16,7 +16,7 @@ import { focusLost } from '../keys';
 import { assetUrl } from '../scene/assets';
 import type { IslandScene } from '../sceneFactory';
 import { openTerminal, openWorld } from '../townActions';
-import { boxLight, light, stepAfter, STEPS, tourSpot, tourStep, type TourStep } from './tour';
+import { boxLight, light, stepAfter, STEPS, tourSpot, tourStep, type TourStep } from './tourSteps';
 import { trackPart } from './track';
 import island from '../Island.module.css';
 import styles from './Hud.module.css';

@@ -45,6 +45,8 @@ export type ToHost =
   | { type: 'set-paused'; paused: boolean }
   /** 261119: her arrival on the desktop (wait for her look / hold / come in / just there), main/seilink/host/arrival.ts. */
   | { type: 'arrival'; arrival: SeilinkArrival }
+  /** 270102: the island host only: the town as it is now (IslandDesktopTown, src/shared/islandDesktop.ts). */
+  | { type: 'town'; town: unknown }
   | { type: 'quit' }
   /**
    * Liveness probe, every second. The host answers `pong` from its main process as soon as the

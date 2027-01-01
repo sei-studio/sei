@@ -323,6 +323,9 @@ function captureError(characterId: string, cls: string): void {
 
 // ── public api (wired to IPC handlers) ───────────────────────────────────────
 
+/** A game is open with any companion. */
+export const anyBATTLESHIP = (): boolean => [...sessions.values()].some((s) => s.status !== 'ended');
+
 export function isBATTLESHIPActive(characterId: string): boolean {
   const s = sessions.get(characterId);
   return !!s && s.status !== 'ended';

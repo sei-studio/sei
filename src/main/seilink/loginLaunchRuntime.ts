@@ -36,6 +36,8 @@ import {
 } from './openAtLogin';
 import { isLoginLaunch, isLoginLaunchArgv, keepRunningWithoutWindows, LoginLaunch } from './loginLaunch';
 import { noteQuitReason } from '../quitReason';
+import { islandKeepsSei, islandSettled } from '../islandDesktop/keeps';
+import { takeQuietStart } from '../islandDesktop/quietStart';
 
 type RevealVia = 'room' | 'dock' | 'second_launch' | 'other';
 
@@ -65,6 +67,8 @@ function realDeps(): OpenAtLoginDeps {
 }
 
 let launch = new LoginLaunch(false, { quit: () => {}, capture: () => {}, log: () => {} });
+/** 270102 (T904): hidden like a login launch, but after an update that the closed window started (quietStart.ts). */
+let quietStart = false;
 let revealVia: RevealVia | null = null;
 /** Windows: Sei stayed running after its last window closed, for her room. */
 let stayedForRoom = false;
@@ -91,12 +95,15 @@ export function startOpenAtLoginAtReady(): LoginLaunch {
       wanted: openAtLoginWanted(deps),
       macWasOpenedAtLogin: () => app.getLoginItemSettings().wasOpenedAtLogin === true,
     });
-    launch = new LoginLaunch(login, {
+    quietStart = takeQuietStart(paths.userData(), app.getVersion()) && !login;
+    launch = new LoginLaunch(login || quietStart, {
       quit: () => app.quit(),
-      capture,
+      capture: quietStart ? () => {} : capture,
       log,
+      stay: islandKeepsSei,
     });
     if (login) log('login launch: her room only, the window stays hidden');
+    if (quietStart) log('back after an update for the island, the window stays hidden');
   } catch (err) {
     log(`start failed, normal launch: ${(err as Error).message}`);
   }
@@ -109,7 +116,7 @@ export function loginLaunch(): LoginLaunch {
 
 /** For app_opened: was this run started by the login item? */
 export function launchedAtLogin(): boolean {
-  return launch.login;
+  return launch.login && !quietStart;
 }
 
 /** The next show of the main window came from here (analytics only). */
@@ -152,13 +159,26 @@ export function keepRunningOnLastWindowClosed(): boolean {
     platform: process.platform,
     roomUp: seilinkRoomUp(seilinkHostStatus()),
     wanted: openAtLoginWanted(),
-    loginLaunch: launch.login,
+    loginLaunch: launchedAtLogin(),
   });
   if (keep) {
     stayedForRoom = true;
     log('last window closed, staying for her desktop room');
   }
-  return keep;
+  return keep || islandKeepsSei();
+}
+
+/** 270102 (T904): the island left the desktop. With no window and no room there is nothing to keep running for. */
+export function onIslandGone(): void {
+  if (islandKeepsSei()) return;
+  if (launch.isHidden()) {
+    if (!roomUp()) launch.roomEnded();
+    return;
+  }
+  if (process.platform === 'darwin' || BrowserWindow.getAllWindows().length > 0 || keepRunningOnLastWindowClosed()) return;
+  log('the island left the desktop with no window open, quitting');
+  noteQuitReason('desktop_island_closed');
+  app.quit();
 }
 
 /** Longest a login launch waits before it is judged: an account profile coming in ends its sessions and has bounded network steps (profileScope.ts). */
@@ -231,7 +251,7 @@ function onRoomStatus(s: SeilinkHostStatus): void {
 function onRoomGone(): void {
   launch.roomEnded();
   // Windows: Sei stayed for her room and she is gone now, with no window to come back to.
-  if (process.platform === 'win32' && stayedForRoom && BrowserWindow.getAllWindows().length === 0) {
+  if (process.platform === 'win32' && stayedForRoom && !islandKeepsSei() && BrowserWindow.getAllWindows().length === 0) {
     log('her room ended with no window open, quitting');
     noteQuitReason('desktop_room_closed');
     app.quit();
@@ -316,7 +336,6 @@ export async function settleLoginLaunch(): Promise<void> {
       inTime = await roomSettled(limit.passed);
     }
   }
-  limit.stop();
   const empty = roomUp()
     ? null
     : await emptyStartReason({
@@ -328,11 +347,14 @@ export async function settleLoginLaunch(): Promise<void> {
         signedOut: () => getActiveScope() === SCOPE_LOCAL,
         otherProfileHasRoom,
       });
-  if (quitting) return;
+  if (quitting) return limit.stop();
   const setBy = openAtLoginSetBy();
   // T884: she moved out and Sei was gone before it could switch this off (a
   // hidden login launch quits with her room), or the settings were reset.
   if (!roomUp() && empty && isMoveOut(empty.reason)) await switchOffWhenNobodyIsLeft().catch(() => {});
+  // The island may be what this start is for. Under the same limit: one that never settles must not leave a hidden Sei running.
+  if (!quitting) await Promise.race([limit.passed, islandSettled()]);
+  limit.stop();
   if (quitting) return;
   // Her room can have come up while the reason was looked up.
   launch.startupSettled(roomUp() ? null : empty, retried, setBy);

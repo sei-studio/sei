@@ -202,6 +202,15 @@ const api: RendererApi = {
       return () => ipcRenderer.off(IpcChannel.town.gesture, handler);
     },
   },
+  islandDesktop: {
+    status: () => ipcRenderer.invoke(IpcChannel.islandDesktop.status),
+    set: (c) => ipcRenderer.invoke(IpcChannel.islandDesktop.set, c),
+    onChanged(cb) {
+      const handler = (_e: Electron.IpcRendererEvent, s: Parameters<typeof cb>[0]) => cb(s);
+      ipcRenderer.on(IpcChannel.islandDesktop.changed, handler);
+      return () => ipcRenderer.off(IpcChannel.islandDesktop.changed, handler);
+    },
+  },
   islandAccount: {
     look: () => ipcRenderer.invoke(IpcChannel.islandAccount.look),
     act: (a) => ipcRenderer.invoke(IpcChannel.islandAccount.act, a),

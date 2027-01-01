@@ -247,6 +247,9 @@ function captureError(characterId: string, cls: string): void {
 
 // ── public api (wired to IPC handlers) ───────────────────────────────────────
 
+/** A game is open with any companion. */
+export const anyCONNECT4 = (): boolean => [...sessions.values()].some((s) => s.status !== 'ended');
+
 export function isCONNECT4Active(characterId: string): boolean {
   const s = sessions.get(characterId);
   return !!s && s.status !== 'ended';

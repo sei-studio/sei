@@ -128,6 +128,14 @@ async function peopleOf(w: GrowWorld, file: string): Promise<{ people: Person[];
 /** There is no page yet to make, plant or give things, so the guild asks for none of it. Take this out with the page, and `needs` off `first.give` (shared/quests/defs.ts). */
 const NOW = { ...TUNING, hands: false };
 
+/** How it was saved last, for who only looks: no time passes and nothing is written. */
+export function growSaved(): Promise<Growth | null> {
+  return inTurn(async (w, file) => {
+    const { now, tz } = clock(w);
+    return (await readGrowthFile(file, now, tz)).growth;
+  });
+}
+
 /** Time passes. Asked when the island opens, when a game or a call ends, and when a day begins while it is open. */
 export function growLook(shown = true): Promise<GrowSnapshot & { news: News[] }> {
   return inTurn(async (w, file) => {

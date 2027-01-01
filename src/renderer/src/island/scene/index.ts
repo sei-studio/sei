@@ -72,6 +72,8 @@ export interface IslandScene {
   /** The camera moves by itself, slowly, round after round; null: back to the view the player had, which is there at once. Anything
    *  that needs the view (focus, a turn, a pause, a new size) ends it too. False: it does not move, as with reduced motion. */
   setIdle(o: IdleOptions | null): boolean;
+  /** At most this many pictures a second, whatever moves. null: as many as it takes. */
+  setPace(perSecond: number | null): void;
   /** Counts at once: what moves by itself or turns comes to its end. */
   setReducedMotion(b: boolean): void;
   /** No frames while paused, but for one when the canvas would be empty or wrong (a new size, a figure that arrives late). Taps still count; turning by hand does not. */
@@ -96,6 +98,6 @@ export interface IslandScene {
 export { FIGURES } from './assets';
 
 /** Rejects when WebGL 2 is missing or the picture data cannot be read. */
-export async function createIslandScene(canvas: HTMLCanvasElement, o: { reducedMotion?: boolean; winter?: boolean } = {}): Promise<IslandScene> {
+export async function createIslandScene(canvas: HTMLCanvasElement, o: { reducedMotion?: boolean; winter?: boolean; /** Shown all day long: the weaker graphics card of two is enough. */ calm?: boolean } = {}): Promise<IslandScene> {
   return (await openScene(canvas, o)).scene;
 }

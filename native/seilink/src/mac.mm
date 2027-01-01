@@ -216,6 +216,9 @@ Napi::Value HitPanel(const Napi::CallbackInfo& info) {
   auto o = info[0].As<Napi::Object>();
   double w = Num(o, "w"), h = Num(o, "h");
   if (w < 1 || h < 1) return Napi::Boolean::New(env, false);
+  // 270102 (T904): `passive` only says whether the area can be seen (its occlusion). Clicks go
+  // through it, and a layer colour keeps it from holding a picture the size of the screen.
+  bool passive = o.Has("passive") && o.Get("passive").ToBoolean().Value();
   NSRect fr = TopLeftToCocoa(Num(o, "x"), Num(o, "y"), w, h);
   SeiHitPanel* panel = g_hitPanels[slot];
   if (!panel) {
@@ -231,11 +234,18 @@ Napi::Value HitPanel(const Napi::CallbackInfo& info) {
     [panel setFloatingPanel:NO];
     [panel setMovable:NO];
     [panel setReleasedWhenClosed:NO];
-    [panel setIgnoresMouseEvents:NO];
+    [panel setIgnoresMouseEvents:passive ? YES : NO];
     [panel setAcceptsMouseMovedEvents:NO];
     [panel setCollectionBehavior:NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary |
                                  NSWindowCollectionBehaviorIgnoresCycle];
-    [panel setContentView:[[SeiHitView alloc] initWithFrame:NSMakeRect(0, 0, w, h)]];
+    if (passive) {
+      NSView* v = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, w, h)];
+      [v setWantsLayer:YES];
+      v.layer.backgroundColor = [[NSColor colorWithCalibratedWhite:0 alpha:0.012] CGColor];
+      [panel setContentView:v];
+    } else {
+      [panel setContentView:[[SeiHitView alloc] initWithFrame:NSMakeRect(0, 0, w, h)]];
+    }
     [panel setLevel:CGWindowLevelForKey(kCGDesktopIconWindowLevelKey) + 1];
     ObserveWindow(panel, slot == 0 ? @"panel" : @"dock");
     g_hitPanels[slot] = panel;
@@ -263,6 +273,13 @@ Napi::Value ObserveOcclusion(const Napi::CallbackInfo& info) {
   return Napi::Boolean::New(info.Env(), ([w occlusionState] & NSWindowOcclusionStateVisible) != 0);
 }
 
+// Low Power Mode is on.
+Napi::Value PowerSaver(const Napi::CallbackInfo& info) {
+  bool on = false;
+  if (@available(macOS 12.0, *)) on = [[NSProcessInfo processInfo] isLowPowerModeEnabled];
+  return Napi::Boolean::New(info.Env(), on);
+}
+
 Napi::Value DoubleClickMs(const Napi::CallbackInfo& info) {
   return Napi::Number::New(info.Env(), [NSEvent doubleClickInterval] * 1000.0);
 }
@@ -276,6 +293,7 @@ Napi::Object Init(Napi::Env env, Napi::Object exports) {
   exports.Set("hitPanelClose", Napi::Function::New(env, HitPanelClose));
   exports.Set("hitPanelSlots", Napi::Number::New(env, kHitPanelSlots));
   exports.Set("observeOcclusion", Napi::Function::New(env, ObserveOcclusion));
+  exports.Set("powerSaver", Napi::Function::New(env, PowerSaver));
   exports.Set("doubleClickMs", Napi::Function::New(env, DoubleClickMs));
   return exports;
 }
