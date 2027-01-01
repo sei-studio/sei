@@ -1016,11 +1016,13 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
  * Save a config object that came from the RENDERER (the config:save IPC):
  * renderer-owned settings are taken from the payload, everything else from
  * the freshly-read on-disk config, under the file lock. See
- * RENDERER_SETTABLE_KEYS above for why.
+ * RENDERER_SETTABLE_KEYS above for why. `only` narrows that to the fields the
+ * screen changed (T904: a page that was open for a while put an older figure
+ * of the island back). Returns the config as saved.
  */
-export async function saveConfigFromRenderer(config: UserConfig): Promise<void> {
-  const incoming = config as Record<string, unknown>;
-  await updateConfig((current) => {
+export async function saveConfigFromRenderer(config: UserConfig, only?: readonly string[]): Promise<UserConfig> {
+  const incoming = (only ? Object.fromEntries(Object.entries(config).filter(([k]) => only.includes(k))) : config) as Record<string, unknown>;
+  return await updateConfig((current) => {
     const next = { ...current } as Record<string, unknown>;
     for (const key of RENDERER_SETTABLE_KEYS) {
       // Absent (an optional field the renderer's copy never carried) → keep disk.

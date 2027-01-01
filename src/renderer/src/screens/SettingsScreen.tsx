@@ -21,6 +21,7 @@
 
 import React, { useEffect, useState } from 'react';
 import { sei } from '../lib/ipcClient';
+import { saveChanged } from '../lib/saveChanged';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
@@ -227,8 +228,9 @@ export function SettingsScreen(): React.ReactElement {
   }, []);
 
   const persistConfig = async (next: UserConfig): Promise<void> => {
+    if (!cfg) return;
     try {
-      await sei.saveConfig(next);
+      await saveChanged(cfg, next);
       setCfg(next);
       setSaveError(null);
     } catch (err) {
@@ -254,7 +256,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, ui_language: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -274,7 +276,7 @@ export function SettingsScreen(): React.ReactElement {
     if (cfg) {
       const updated: UserConfig = { ...cfg, theme_mode: mode };
       try {
-        await sei.saveConfig(updated);
+        await saveChanged(cfg, updated);
         setCfg(updated);
       } catch (err) {
         // eslint-disable-next-line no-console
@@ -312,7 +314,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, dev_console_visible: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -331,7 +333,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, advanced_updates: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
       await sei.setUpdateChannel(next);
     } catch (err) {
@@ -348,7 +350,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, realistic_typing: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -381,7 +383,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, call_captions: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -400,7 +402,7 @@ export function SettingsScreen(): React.ReactElement {
     const updated: UserConfig = { ...cfg, ...patch };
     setCfg(updated);
     try {
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[SettingsScreen] saveConfig (clip_that) failed', err);
@@ -416,7 +418,7 @@ export function SettingsScreen(): React.ReactElement {
     const updated: UserConfig = { ...cfg, ...patch };
     setCfg(updated);
     try {
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
     } catch (err) {
       // eslint-disable-next-line no-console
       console.error('[SettingsScreen] saveConfig (mic) failed', err);
@@ -434,7 +436,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, avatar_mode: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -451,7 +453,7 @@ export function SettingsScreen(): React.ReactElement {
     if (!cfg) return;
     try {
       const updated: UserConfig = { ...cfg, call_convo_starters: next };
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setCfg(updated);
     } catch (err) {
       // eslint-disable-next-line no-console
@@ -469,7 +471,7 @@ export function SettingsScreen(): React.ReactElement {
     const updated: UserConfig = { ...cfg, ...patch };
     setCfg(updated);
     try {
-      await sei.saveConfig(updated);
+      await saveChanged(cfg, updated);
       setSaveError(null);
     } catch (err) {
       // eslint-disable-next-line no-console

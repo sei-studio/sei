@@ -2689,7 +2689,13 @@ export interface RendererApi {
    * after main's cloud read-back for an account profile ('' when none).
    */
   configProfileState(): Promise<ProfileSetupState>;
-  saveConfig(config: UserConfig): Promise<void>;
+  /**
+   * `only`: the fields that changed. A screen saves the copy it read when it
+   * opened, and every other field of that copy may be older than the disk
+   * (renderer lib/saveChanged.ts). Without it all the renderer's fields are
+   * taken from `config`.
+   */
+  saveConfig(config: UserConfig, only?: readonly (keyof UserConfig)[]): Promise<void>;
   /** `provider`: whose key it is, so it is never sent to another one. '' clears the slot. */
   saveApiKey(plaintext: string, provider?: string): Promise<void>;
   /** Whether a key is saved that the provider in use may be sent. */
