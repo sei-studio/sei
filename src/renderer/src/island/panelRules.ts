@@ -40,9 +40,9 @@ const RETURN_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'portal',
 ]);
 /** Passing through these keeps the older Back place (call, game, receipt). */
-const PASSING_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['call', 'voice-call', 'draw', 'receipt']);
+const PASSING_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['voice-call', 'draw', 'receipt']);
 /** Pages with the other companions at their side: switching there is not a step to go back over. */
-const RAIL_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['chat', 'call']);
+const RAIL_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['chat']);
 export const RAIL_W = 64;
 /** What is chosen on these pages is part of the view, and choosing is no step either. */
 const PLACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['arcade', 'portal']);
@@ -62,9 +62,9 @@ export function panelLayout(view: View, gameFullscreen: boolean, width: number):
   return 'window';
 }
 
-/** Does the page show the other companions at its side? The app's own rail does that for the chat, but its faces never lead to a call. */
+/** Does the page show the other companions at its side? The app's own rail does that for the chat too. */
 export function hasRail(view: View, appRail: boolean, others: boolean): boolean {
-  return others && RAIL_VIEWS.has(view.kind) && !(appRail && view.kind === 'chat');
+  return others && RAIL_VIEWS.has(view.kind) && !appRail;
 }
 
 /** A screen that is one form: what was typed or picked is gone when it closes. */

@@ -1342,7 +1342,7 @@ export function App(): React.ReactElement {
   const screen = (
     <>
       {view.kind === 'skin-setup' && <SkinSetupScreen />}
-      {(view.kind === 'home' || view.kind === 'look' || view.kind === 'call' || view.kind === 'arcade' || view.kind === 'portal') && !bareTown && <CharactersScreen />}
+      {(view.kind === 'home' || view.kind === 'look' || view.kind === 'arcade' || view.kind === 'portal') && !bareTown && <CharactersScreen />}
       {view.kind === 'awaken' && <AwakenScreen />}
       {view.kind === 'add-character' && (
         <AddCharacterScreen importFirst={view.importFirst === true} />

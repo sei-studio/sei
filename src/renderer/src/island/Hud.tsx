@@ -1,17 +1,19 @@
 /**
- * Hud (T845): the few controls on the bare town. The player, settings, the
- * other view, chat, call, screen share, play and the usage star; everything
- * else is a building.
+ * Hud (T845, T904): the few controls on the bare town. The player and their
+ * card, letters, the other view, settings, all labels, chat, call, play and
+ * the usage star; everything else is a building.
  */
 import React from 'react';
 import { UpdateRailButton } from '../components/UpdateRailButton';
 import { useT } from '../lib/i18n';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
+import { titleName } from './hud/titles';
+import { useIslandAccount } from './hud/useIslandAccount';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { PartyMember } from './people';
 import { PlayerFace } from './PlayerFace';
-import { openLook, startAction } from './townActions';
+import { startAction, toggleCard, toggleLabels, toggleLetters } from './townActions';
 import { UsageButton } from './UsageButton';
 import styles from './Island.module.css';
 
@@ -24,44 +26,73 @@ export interface HudProps {
   say: (note: string | null) => void;
 }
 
-function Ico({ icon, label, onClick }: { icon: IslandIconName; label: string; onClick: () => void }): React.ReactElement {
+function Ico({ icon, label, onClick, open }: { icon: IslandIconName; label: string; onClick: () => void; open?: boolean }): React.ReactElement {
   return (
-    <button type="button" className={styles.ico} onClick={onClick} data-key={icon}>
+    <button type="button" className={styles.ico} onClick={onClick} data-key={icon} aria-expanded={open}>
       <IslandIcon name={icon} />
       <span>{label}</span>
     </button>
   );
 }
 
-/** An icon alone in the top right corner. Its word is there for a screen reader and the pointer. */
-function Small({ icon, label, onClick }: { icon: IslandIconName; label: string; onClick: () => void }): React.ReactElement {
+interface SmallProps {
+  icon: IslandIconName;
+  /** One word, under the icon while the mouse or the focus is on it. */
+  label: string;
+  /** What a screen reader says, when one word is not enough. */
+  name?: string;
+  onClick: () => void;
+  /** Its box is open. */
+  open?: boolean;
+  /** Something new is behind it. */
+  isNew?: boolean;
+  pressed?: boolean;
+}
+
+/** An icon alone in the top right corner. */
+function Small({ icon, label, name, onClick, open, isNew, pressed }: SmallProps): React.ReactElement {
   return (
-    <button type="button" className={styles.small} onClick={onClick} aria-label={label} title={label} data-key={icon}>
+    <button type="button" className={styles.small} onClick={onClick} aria-label={name ?? label} aria-expanded={open} aria-pressed={pressed} data-new={isNew || undefined} data-key={icon}>
       <IslandIcon name={icon} />
+      <span className={styles.tip} aria-hidden="true">
+        {label}
+      </span>
     </button>
   );
 }
 
-/** Where the inbox button goes, between the update and the view switch. Not built yet, so nothing is drawn. */
-function InboxSlot(): React.ReactElement {
-  return <div data-island-slot="inbox" hidden />;
+function You({ playerName }: { playerName: string }): React.ReactElement {
+  const t = useT();
+  const title = titleName(useIslandAccount((s) => s.view?.book.worn.is));
+  const open = useIslandStore((s) => s.box?.kind === 'card');
+  return (
+    <button type="button" className={styles.you} onClick={toggleCard} aria-label={[playerName, title && t(title), t('Your card')].filter(Boolean).join(', ')} aria-expanded={open} data-key="you" data-hud>
+      <PlayerFace />
+      <span>
+        <b>{playerName}</b>
+        {title ? <small>{t(title)}</small> : null}
+      </span>
+      <span className={styles.tip} aria-hidden="true" data-hud>
+        {t('Your card')}
+      </span>
+    </button>
+  );
 }
 
 export function Hud({ party, playerName, onView, say }: HudProps): React.ReactElement {
   const t = useT();
-  const box = useIslandStore((s) => s.box);
+  const box = useIslandStore((s) => s.box?.kind ?? null);
+  const labels = useIslandStore((s) => s.labels);
   const showRail = useIslandStore((s) => s.showRail);
+  const unread = useIslandAccount((s) => s.view?.unread ?? 0);
   const navigate = useUiStore((s) => s.navigate);
-  const quick = box?.kind === 'quick-chat';
+  const quick = box === 'quick-chat';
 
   return (
     <>
-      <button type="button" className={styles.you} onClick={openLook} aria-label={`${playerName}, ${t('Your look')}`} title={t('Your look')} data-key="you">
-        <PlayerFace />
-        <span>{playerName}</span>
-      </button>
+      <You playerName={playerName} />
 
-      <div className={styles.corner}>
+      <div className={styles.corner} data-hud>
         {/* The rail carries this button when it is shown. */}
         {showRail ? null : (
           <div className={styles.update}>
@@ -70,25 +101,26 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
         )}
         {quick ? null : (
           <>
-            <InboxSlot />
-            <Small icon="view" label={t('Flat or diagonal view')} onClick={onView} />
+            <Small icon="letter" label={t('Letters')} name={unread ? t('Letters, {n} new', { n: unread }) : undefined} onClick={toggleLetters} open={box === 'letters'} isNew={unread > 0} />
+            <Small icon="view" label={t('View angle')} name={t('Flat or diagonal view')} onClick={onView} />
             <Small icon="settings" label={t('Settings')} onClick={() => navigate({ kind: 'settings' })} />
+            <Small icon="help" label={t('Labels')} name={t('Show all labels')} onClick={toggleLabels} pressed={labels} />
           </>
         )}
       </div>
 
-      {quick ? null : (
+      {/* The letters take their place; the card does in a small window. */}
+      {quick || box === 'letters' ? null : (
         <>
           {/* The rail has its own star. */}
           {showRail ? null : (
-            <div className={styles.left}>
+            <div className={`${styles.left} ${box === 'card' ? styles.covered : ''}`} data-hud>
               <UsageButton onClick={() => navigate({ kind: 'credits', from: 'nav' })} />
             </div>
           )}
-          <div className={styles.right}>
+          <div className={`${styles.right} ${box === 'card' ? styles.covered : ''}`} data-hud>
             <Ico icon="chat" label={t('Chat')} onClick={() => say(startAction('chat', party))} />
-            <Ico icon="call" label={t('Call')} onClick={() => say(startAction('call', party))} />
-            <Ico icon="screen" label={t('Backseat')} onClick={() => say(startAction('share', party))} />
+            <Ico icon="call" label={t('Call')} onClick={() => say(startAction('call', party))} open={box === 'call'} />
             <Ico icon="play" label={t('Play')} onClick={() => say(startAction('play', party))} />
           </div>
         </>

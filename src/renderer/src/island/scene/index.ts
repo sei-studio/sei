@@ -81,6 +81,8 @@ export interface IslandScene {
   /** The part of the canvas each building takes up now, seen from this side. */
   buildingRects(): BuildingRect[];
   on(ev: 'hit', f: (h: Hit) => void): () => void;
+  /** The building or person under the mouse now, null when there is none. Only when it changed. */
+  on(ev: 'over', f: (h: Hit | null) => void): () => void;
   /** Right after each picture, so what hangs on screenPos moves with it. */
   on(ev: 'drawn', f: () => void): () => void;
   /** When the first picture in the right light is done, not only asked for: a slow graphics card can need seconds, and until then the canvas is black. */

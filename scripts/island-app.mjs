@@ -85,7 +85,7 @@ function makeProfile(configHome, o) {
   const profile = path.join(root, 'profiles/local');
   const file = path.join(profile, 'config.json');
   const cfg = JSON.parse(fs.readFileSync(file, 'utf8'));
-  fs.writeFileSync(file, JSON.stringify({ ...cfg, added_world_ids: o.party ?? [SUI, LYRA, MARV], realistic_typing: false, ...o.config }));
+  fs.writeFileSync(file, JSON.stringify({ ...cfg, added_world_ids: o.party ?? [SUI, LYRA, MARV], realistic_typing: false, island_seen: { tour: 'done' }, ...o.config }));
   // Real people instead of the made-up ones, by a list of { name, source, expanded, description, portrait, skin }.
   const ids = JSON.parse(fs.readFileSync(path.join(profile, 'characters/index.json'), 'utf8')).order.filter((id) => ![SUI, LYRA, MARV].includes(id));
   const faces = { ...o.faces };
@@ -216,7 +216,13 @@ export async function townReady(page) {
     if (window.__townSize?.size !== size) window.__townSize = { size, since: performance.now() };
     if (performance.now() - window.__townSize.since < 1500) return false;
     return e.cw > 2 && !e.dirty && !s.glide && (!e.fadeSet() || e.ghost === 1) && [...s.figures.values()].every(Boolean) && Math.abs(e.yaw - s.target) < 0.01;
-  }, null, { timeout: 90_000 });
+  }, null, { timeout: 90_000 }).catch(async (err) => {
+    console.log('  the town never stood still:', await page.evaluate(() => {
+      const s = document.querySelector('[data-island-paused]')?.islandScene, e = s?.stats.engine;
+      return s ? { size: `${e.cw}x${e.ch}`, dirty: !!e.dirty, glide: !!s.glide, fades: !!e.fadeSet(), ghost: e.ghost, noFigure: [...s.figures].filter(([, f]) => !f).map(([k]) => k), turn: e.yaw - s.target, frames: s.stats.frames } : 'no scene';
+    }).catch(() => 'no answer'));
+    throw err;
+  });
 }
 
 /** Pictures drawn so far. */
@@ -254,7 +260,13 @@ export const buildingSpots = (page) =>
         if (!into.has(b)) into.set(b, []);
         into.get(b).push([r.x + x, r.y + y]);
       }
-    return Object.fromEntries([...pale, ...seen].map(([b, l]) => [b, l[l.length >> 1]]));
+    // Not one on the edge: a click is rounded to a pixel, and the next one may be the ground.
+    const inner = (l) => {
+      const all = new Set(l.map(String));
+      const i = l.filter(([x, y]) => [[x - 4, y], [x + 4, y], [x, y - 4], [x, y + 4]].every((q) => all.has(String(q))));
+      return i.length ? i : l;
+    };
+    return Object.fromEntries([...pale, ...seen].map(([b, l]) => [b, inner(l)]).map(([b, l]) => [b, l[l.length >> 1]]));
   }, STAGE);
 
 /** The middle of a figure, in page pixels. */

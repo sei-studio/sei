@@ -92,9 +92,6 @@ export type View =
   // T845: "Your look", the player's figure for the town. Drawn by the island
   // (island/YourLook.tsx); the classic home shows Home instead.
   | { kind: 'look' }
-  // T845: a companion and one Call button, before a call. Drawn by the island
-  // too (island/CallPage.tsx).
-  | { kind: 'call'; characterId: string }
   // T904: the island's two pages with games, with whom one plays and which
   // game is chosen (island/arcade, island/portal). `game`: an id of
   // shared/games.ts, or 'backseat' in the Portal.

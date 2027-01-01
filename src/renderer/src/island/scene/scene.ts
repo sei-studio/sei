@@ -176,7 +176,7 @@ class Living implements IslandScene {
     canvas.addEventListener('pointermove', this.drag, at);
     canvas.addEventListener('pointerup', this.up, at);
     canvas.addEventListener('pointercancel', this.up, at);
-    canvas.addEventListener('pointerleave', () => { this.mouse = null; }, at);
+    canvas.addEventListener('pointerleave', () => { this.mouse = null; this.tellOver(null); }, at);
     canvas.addEventListener('wheel', this.wheel, { ...at, passive: false });
     canvas.addEventListener('webglcontextlost', (ev) => { ev.preventDefault(); this.endIdle(false); this.lost = true; this.sleep(); }, at);
     canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.e.dirty = true; this.stale = true; this.wake(); }, at);
@@ -394,7 +394,8 @@ class Living implements IslandScene {
   on(ev: 'hit', f: (h: Hit) => void): () => void;
   on(ev: 'drawn', f: () => void): () => void;
   on(ev: 'rest', f: (id: string, r: 'arrived' | 'stuck') => void): () => void;
-  on(ev: 'hit' | 'drawn' | 'rest', f: ((h: Hit) => void) | (() => void) | ((id: string, r: 'arrived' | 'stuck') => void)): () => void {
+  on(ev: 'over', f: (h: Hit | null) => void): () => void;
+  on(ev: 'hit' | 'drawn' | 'rest' | 'over', f: ((h: Hit) => void) | ((h: Hit | null) => void) | (() => void) | ((id: string, r: 'arrived' | 'stuck') => void)): () => void {
     if (ev === 'rest') {
       const rest = f as (id: string, r: 'arrived' | 'stuck') => void;
       this.resters.add(rest);
@@ -404,6 +405,11 @@ class Living implements IslandScene {
       const own = f as () => void;
       this.watchers.add(own);
       return () => { this.watchers.delete(own); };
+    }
+    if (ev === 'over') {
+      const over = f as (h: Hit | null) => void;
+      this.overs.add(over);
+      return () => { this.overs.delete(over); };
     }
     const own = (h: Hit): void => (f as (h: Hit) => void)(h);
     this.listeners.add(own);
@@ -420,6 +426,7 @@ class Living implements IslandScene {
     this.listeners.clear();
     this.watchers.clear();
     this.resters.clear();
+    this.overs.clear();
     this.crowd.clear();
     this.maker.stop();
     for (const s of this.made.values()) s.geo.dispose();
@@ -654,8 +661,17 @@ class Living implements IslandScene {
   private hover(): void {
     if (this.fingers.size || !this.mouse) return;
     const [x, y] = this.mouse, h = this.hit(x, y, 0);
+    this.tellOver(h && h.kind !== 'ground' ? h : null);
     this.canvas.style.cursor = h && h.kind !== 'ground' ? 'pointer' : 'default';
     this.mouse = null;
+  }
+  private over = '';
+  private readonly overs = new Set<(h: Hit | null) => void>();
+  private tellOver(h: Exclude<Hit, { kind: 'ground' }> | null): void {
+    const key = h ? `${h.kind} ${h.id}` : '';
+    if (key === this.over) return;
+    this.over = key;
+    for (const f of [...this.overs]) f(h);
   }
   private readonly pair = (): [number, number, number] => { const [a, b] = [...this.fingers.values()]; return [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, Math.hypot(a[0] - b[0], a[1] - b[1])]; };
 
@@ -682,6 +698,7 @@ class Living implements IslandScene {
       if (a.onLand) a = { mode: 'move', lastX: a.lastX, lastY: a.lastY };
       else { this.turning = null; this.speed = 0; this.recent = []; a = { mode: 'turn', x, yaw: e.yaw, at: performance.now() }; }
       this.act = a;
+      this.tellOver(null);
       this.canvas.style.cursor = a.mode === 'move' ? 'grabbing' : 'ew-resize';
     }
     if (a.mode === 'move') { this.letGo(); e.pan = e.held(e.yaw, (x - a.lastX) / e.k, (y - a.lastY) / e.k); a.lastX = x; a.lastY = y; }

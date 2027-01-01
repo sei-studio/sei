@@ -13,6 +13,7 @@ import { sei } from '../lib/ipcClient';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { Face } from './Face';
+import { HeartButton } from './hud/Hearts';
 import { fieldSpot, moveTo, saySpot, useFollow, type Anchor, type Drawn } from './follow';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import { openCall, openChat, openPage, openPlay } from './townActions';
@@ -117,6 +118,7 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
         <button type="button" className={styles.quickFace} onClick={() => openPage(who.id)} aria-label={page} title={page}>
           <Face who={who} />
         </button>
+        <HeartButton id={who.id} name={who.name} />
         <div className={styles.field}>
           <input
             ref={inputRef}

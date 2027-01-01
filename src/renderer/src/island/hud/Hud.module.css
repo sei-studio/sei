@@ -1,0 +1,959 @@
+/* The boxes of the home corners (T904): the call panel, the card, the letters, the tour. Colours, button and field styles come from
+ * ../Island.module.css; one look with it: no borders, no shadows, 21 and 32 px, square corners. */
+.panel {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  color: #fff;
+  background: var(--navy);
+  border-radius: var(--isl-r);
+  outline: 0;
+}
+
+.panel h2,
+.panel p {
+  margin: 0;
+}
+
+.panel h2 {
+  font: 700 32px/1.2 Rajdhani, 'Noto Sans', sans-serif;
+  overflow-wrap: anywhere;
+}
+
+.panel small {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.panel b {
+  font-weight: 700;
+}
+
+.head {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.head h2 {
+  flex: 1;
+  min-width: 0;
+  /* A name of 30 letters takes two lines, never the whole panel. */
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  /* Room for the ring around a button in it. */
+  padding: 6px 0;
+  margin: -6px 0;
+}
+
+.panel .close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0 -8px 0 auto;
+}
+
+.panel .close:hover {
+  background: var(--lift);
+}
+
+/* ── Before a call ── */
+.call {
+  right: var(--edge);
+  bottom: 152px;
+  width: 432px;
+  max-height: calc(100% - 152px - var(--edge));
+  gap: 16px;
+  padding: 20px 24px 24px;
+  overflow: hidden auto;
+}
+
+.faces {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 14px;
+  /* Room for the blue line of the one who is chosen. */
+  padding: 4px;
+  margin: -4px;
+}
+
+.panel .face {
+  width: 56px;
+  height: 56px;
+  background: #c3d4ec;
+}
+
+.panel .face > :first-child {
+  border-radius: var(--isl-r);
+}
+
+.panel .face:hover {
+  outline: 2px solid var(--isl-blue);
+}
+
+.panel .face[aria-pressed='true'] {
+  outline: 4px solid var(--isl-blue);
+}
+
+.seat {
+  flex: none;
+}
+
+.watch {
+  display: block;
+  width: 384px;
+  height: 213px;
+  max-width: 100%;
+  image-rendering: pixelated;
+  border-radius: var(--isl-r) var(--isl-r) 0 0;
+}
+
+.panel .switch {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 72px;
+  padding: 8px 16px;
+  text-align: left;
+  background: var(--lift);
+  border-radius: 0 0 var(--isl-r) var(--isl-r);
+}
+
+.panel .switch:hover:not(:disabled) {
+  background: rgba(134, 190, 255, 0.26);
+}
+
+.panel .switch:disabled {
+  cursor: default;
+}
+
+.switch span {
+  flex: 1;
+  min-width: 0;
+}
+
+.switch b,
+.switch small {
+  display: block;
+  line-height: 1.25;
+}
+
+.switch small {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.switch i {
+  position: relative;
+  flex: none;
+  width: 56px;
+  height: 30px;
+  background: rgba(179, 195, 220, 0.35);
+  border-radius: var(--isl-r);
+}
+
+.switch i::after {
+  content: '';
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  width: 22px;
+  height: 22px;
+  background: #fff;
+  border-radius: var(--isl-r);
+}
+
+.switch[aria-checked='true'] i {
+  background: var(--isl-blue);
+}
+
+.switch[aria-checked='true'] i::after {
+  left: 30px;
+  background: var(--isl-ink);
+}
+
+.switch:disabled i {
+  opacity: 0.5;
+}
+
+.note {
+  color: var(--isl-dim);
+}
+
+.help {
+  padding: 10px 14px;
+  color: var(--isl-ink);
+  background: var(--isl-cream);
+  border-radius: var(--isl-r);
+}
+
+.panel .go {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 56px;
+}
+
+.panel .go svg {
+  width: 26px;
+  height: 26px;
+  color: var(--isl-ink);
+}
+
+/* A low window: the picture is half as large, with the switch at its side. */
+@media (max-height: 780px) {
+  .call {
+    bottom: 140px;
+    max-height: calc(100% - 140px - 80px);
+    gap: 12px;
+    padding: 12px 20px 20px;
+  }
+
+  /* The one time the hint is there too, the panel goes up over the corner buttons: the yellow button has to be in sight. */
+  .call:has(.help) {
+    max-height: calc(100% - 140px - var(--edge));
+  }
+
+  .call .go {
+    position: sticky;
+    bottom: 0;
+  }
+
+  .seat {
+    display: flex;
+  }
+
+  .watch {
+    flex: none;
+    width: 144px;
+    height: 80px;
+    border-radius: var(--isl-r) 0 0 var(--isl-r);
+  }
+
+  .panel .switch {
+    flex: 1;
+    min-width: 0;
+    border-radius: 0 var(--isl-r) var(--isl-r) 0;
+  }
+}
+
+/* ── The player's card ── */
+.card {
+  left: var(--edge);
+  top: var(--edge);
+  z-index: 1;
+  flex-direction: row;
+  width: 900px;
+  /* The buttons in the other corner stay free. */
+  max-width: calc(100% - 268px);
+  height: 600px;
+  max-height: calc(100% - 2 * var(--edge));
+  overflow: hidden;
+}
+
+.picture {
+  position: relative;
+  flex: none;
+  width: 42%;
+  overflow: hidden;
+  background: #c3d4ec;
+}
+
+.picture[data-side='pixel'] {
+  background: #2b2350 center 60% / cover;
+  image-rendering: pixelated;
+}
+
+.picture > img {
+  position: absolute;
+  inset: 0 0 72px;
+  width: 100%;
+  height: calc(100% - 72px);
+  object-fit: cover;
+}
+
+.panel .picture > svg {
+  position: absolute;
+  left: 50%;
+  top: calc(50% - 60px);
+  width: 160px;
+  height: 160px;
+  margin: -80px;
+  color: rgba(16, 31, 69, 0.35);
+}
+
+/* Whole pixels: 32 x 48 of them, eight times as large. */
+.whole {
+  position: absolute;
+  left: 50%;
+  bottom: 104px;
+  width: 256px;
+  height: 384px;
+  margin-left: -128px;
+  image-rendering: pixelated;
+}
+
+.pictureTools {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 84px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.panel .pictureTools button {
+  min-height: 44px;
+  padding: 0 16px;
+  background: var(--navy);
+}
+
+.panel .pictureTools button:hover:not(:disabled) {
+  background: var(--navy-solid);
+}
+
+.panel .pictureError {
+  position: absolute;
+  inset: 12px 12px auto;
+  padding: 10px 14px;
+  background: var(--navy-solid);
+}
+
+.sides {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  height: 72px;
+  background: var(--navy-solid);
+}
+
+.panel .sides button {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 0 8px;
+  border-radius: 0;
+}
+
+.panel .sides button:hover {
+  background: var(--lift);
+}
+
+.panel .sides button[aria-checked='true'] {
+  color: var(--isl-ink);
+  background: var(--isl-blue);
+}
+
+.panel .sides button:focus-visible {
+  outline-color: #fff;
+  outline-offset: -4px;
+}
+
+.sideFace {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  background: #c3d4ec;
+  border-radius: var(--isl-r);
+}
+
+canvas.sideFace,
+i.sideFace {
+  image-rendering: pixelated;
+}
+
+.about {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  gap: 16px;
+  padding: 24px 28px 28px;
+  overflow: hidden auto;
+}
+
+.about h3 {
+  margin: 8px 0 -4px;
+  font: 700 32px/1.2 Rajdhani, 'Noto Sans', sans-serif;
+}
+
+.panel .edit {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  flex: none;
+  margin-left: -6px;
+}
+
+/* The pencil stands behind the name, however long that is. */
+.head .mine {
+  -webkit-line-clamp: 4;
+  flex: 0 1 auto;
+}
+
+.panel .edit:hover {
+  background: var(--lift);
+}
+
+.panel .edit svg {
+  width: 24px;
+  height: 24px;
+}
+
+.nameField {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  font: 700 32px/1.2 Rajdhani, 'Noto Sans', sans-serif;
+  color: #fff;
+  background: var(--lift);
+  border: 0;
+  border-radius: var(--isl-r);
+  outline: 0;
+}
+
+.nameField:focus {
+  background: rgba(134, 190, 255, 0.26);
+}
+
+.facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.facts li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.panel .look {
+  align-self: flex-end;
+  margin-top: auto;
+}
+
+@media (max-width: 1160px) {
+  .about {
+    padding: 20px 20px 24px;
+  }
+
+  .sideFace {
+    display: none;
+  }
+}
+
+/* ── Letters ── */
+.letters {
+  right: var(--edge);
+  top: 88px;
+  bottom: var(--edge);
+  flex-direction: row;
+  width: 1080px;
+  max-width: calc(100% - 2 * var(--edge));
+}
+
+.letters[data-empty] {
+  bottom: auto;
+  width: 448px;
+}
+
+.list {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  width: 372px;
+  min-height: 0;
+  padding: 24px 12px 12px;
+}
+
+.list > .head {
+  padding: 0 12px 16px;
+}
+
+.letters[data-empty] .list {
+  flex: 1;
+  gap: 16px;
+  padding: 24px;
+}
+
+.letters[data-empty] .list > .head {
+  padding: 0;
+}
+
+.rows {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.rows > .note {
+  padding: 12px;
+}
+
+.panel .mail {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  width: 100%;
+  min-height: 84px;
+  padding: 6px 12px;
+  text-align: left;
+}
+
+.panel .mail:hover,
+.panel .mail[aria-current] {
+  background: var(--lift);
+}
+
+.panel .mail:focus-visible {
+  outline-offset: -3px;
+}
+
+.mail img {
+  flex: none;
+  width: 72px;
+  height: 66px;
+  image-rendering: pixelated;
+}
+
+.mail span {
+  min-width: 0;
+}
+
+.mail small {
+  display: block;
+}
+
+/* A long title takes two lines. */
+.mail b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.mail small {
+  color: #fff;
+}
+
+.mail[data-read]:not([aria-current]) b {
+  font-weight: 600;
+  color: var(--isl-dim);
+}
+
+.mail[data-read] small {
+  color: var(--isl-dim);
+}
+
+.letter {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.paper {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  padding: 32px 36px;
+  overflow: hidden auto;
+  color: var(--isl-ink);
+  background: var(--isl-cream);
+}
+
+.paper:focus-visible {
+  outline: 3px solid var(--isl-blue);
+  outline-offset: -3px;
+}
+
+.paper h2 {
+  margin: 0 40px 12px 0;
+}
+
+.paper p {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  user-select: text;
+}
+
+.paper .letterPicture {
+  display: block;
+  width: calc(100% + 72px);
+  height: 236px;
+  margin: -32px -36px 28px;
+  object-fit: cover;
+  image-rendering: pixelated;
+}
+
+.answers {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  margin: 28px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.answers li {
+  padding: 12px 16px;
+  background: rgba(16, 26, 46, 0.08);
+  border-radius: var(--isl-r);
+}
+
+.panel .answers small {
+  color: #4d566b;
+}
+
+.answers li > div {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+
+.panel .answers button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 12px;
+  background: rgba(16, 26, 46, 0.1);
+}
+
+.panel .answers button:hover {
+  background: rgba(16, 26, 46, 0.18);
+}
+
+.panel .answers button svg {
+  width: 22px;
+  height: 22px;
+  color: var(--isl-ink);
+}
+
+.foot {
+  flex: none;
+  padding: 20px 24px;
+}
+
+.foot > p {
+  margin: 0 0 12px;
+}
+
+.write {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.write > p {
+  flex: 1;
+}
+
+.write input {
+  height: 52px;
+}
+
+.panel .write .go {
+  min-height: 52px;
+}
+
+.panel .go:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.corner {
+  position: absolute;
+  right: 20px;
+  top: 12px;
+}
+
+.corner .close {
+  background: var(--isl-cream);
+}
+
+.corner .close:hover {
+  background: #fff;
+}
+
+.corner .close svg {
+  color: var(--isl-ink);
+}
+
+.mailbox {
+  display: block;
+  width: 400px;
+  height: 280px;
+  max-width: 100%;
+  object-fit: cover;
+  image-rendering: pixelated;
+  border-radius: var(--isl-r);
+}
+
+.panel .link {
+  color: var(--isl-blue);
+}
+
+.panel .link:hover {
+  color: #fff;
+}
+
+@media (max-width: 1160px) {
+  .list {
+    width: 316px;
+  }
+
+  .mail img {
+    width: 48px;
+    height: 44px;
+  }
+
+  .panel .mail {
+    gap: 12px;
+    min-height: 68px;
+  }
+
+  .paper {
+    padding: 24px;
+  }
+
+  .paper .letterPicture {
+    width: calc(100% + 48px);
+    height: 158px;
+    margin: -24px -24px 20px;
+  }
+
+  .foot {
+    padding: 14px 20px;
+  }
+}
+
+@media (max-height: 620px) {
+  .mailbox {
+    height: 210px;
+  }
+}
+
+/* ── A level is reached ── */
+.levelUp {
+  left: 50%;
+  bottom: 40px;
+  flex-direction: row;
+  align-items: center;
+  gap: 24px;
+  width: max-content;
+  max-width: min(760px, calc(100% - 2 * var(--edge)));
+  padding: 20px 24px;
+  transform: translateX(-50%);
+}
+
+.levelUp img {
+  height: 56px;
+  image-rendering: pixelated;
+}
+
+/* The buttons of the corner stand there. */
+@media (max-width: 1300px) {
+  .levelUp {
+    bottom: 148px;
+  }
+}
+
+/* ── The tour ── */
+/* Twice, because of `.town svg`. */
+.dark.dark {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  /* Everything under it works as always. */
+  pointer-events: none;
+}
+
+.dark > rect {
+  fill: rgba(10, 18, 48, 0.5);
+}
+
+.dark > rect:first-of-type {
+  fill: rgba(10, 18, 48, 0.3);
+}
+
+.tour {
+  left: 0;
+  top: 0;
+  width: 500px;
+  max-width: calc(100% - 2 * var(--edge));
+  background: var(--navy-solid);
+}
+
+.tourSay {
+  display: flex;
+  gap: 20px;
+  min-height: 136px;
+  padding: 16px 20px 16px 16px;
+  color: var(--isl-ink);
+  background: var(--isl-cream);
+  border-radius: var(--isl-r) var(--isl-r) 0 0;
+}
+
+.tourSay p {
+  align-self: center;
+  overflow-wrap: anywhere;
+}
+
+.tourSay p b {
+  display: block;
+}
+
+/* Her portrait, and the figure that walks in the town at its corner: the same person. */
+.tourWho {
+  position: relative;
+  flex: none;
+  width: 136px;
+  height: 104px;
+}
+
+.tourWho img,
+.tourWho > :first-child {
+  width: 104px !important;
+  height: 104px !important;
+  object-fit: cover;
+  border-radius: var(--isl-r);
+}
+
+.tourWho > i {
+  position: absolute;
+  right: 0;
+  bottom: -8px;
+  width: 64px;
+  height: 96px;
+  background-position: 0 0;
+  background-size: 832px 480px;
+  image-rendering: pixelated;
+}
+
+/* In a small window a narrower box, so that it fits beside what it is about. */
+@media (max-width: 1160px) {
+  .tour {
+    width: 400px;
+  }
+
+  .tourSay {
+    gap: 12px;
+    padding-right: 12px;
+  }
+
+  .tourWho {
+    width: 100px;
+    height: 80px;
+  }
+
+  .tourWho img,
+  .tourWho > :first-child {
+    width: 80px !important;
+    height: 80px !important;
+  }
+
+  .tourWho > i {
+    right: -4px;
+  }
+
+  .tourBar .squares {
+    gap: 5px;
+  }
+}
+
+.tourRows {
+  display: flex;
+  flex-direction: column;
+  padding: 8px 8px 0;
+}
+
+.panel .tourRows button {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 52px;
+  padding: 6px 12px;
+  line-height: 1.2;
+  font-weight: 700;
+  text-align: left;
+  background: var(--lift);
+}
+
+.panel .tourRows button + button {
+  margin-top: 8px;
+}
+
+.panel .tourRows button:hover {
+  background: rgba(134, 190, 255, 0.28);
+}
+
+.tourRows svg {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  color: var(--isl-blue);
+}
+
+.tourBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 16px;
+}
+
+.squares {
+  display: flex;
+  flex: 1;
+  gap: 8px;
+}
+
+.squares i {
+  width: 10px;
+  height: 10px;
+  background: rgba(179, 195, 220, 0.35);
+}
+
+.squares i[data-is='done'] {
+  background: #fff;
+}
+
+.squares i[data-is='now'] {
+  background: var(--isl-blue);
+}
+
+.panel .skip {
+  white-space: nowrap;
+  min-height: 48px;
+  padding: 0 16px;
+}
+
+.panel .skip:hover {
+  background: var(--lift);
+}

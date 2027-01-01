@@ -132,7 +132,7 @@ describe('importLocalProfileInto', () => {
   it('brings the island along once everything else is there, not for a part of it, and never fails because of it (T845)', async () => {
     const { setIslandAccount } = await import('../islandAccount/current');
     const bringLocal = vi.fn(async (_target: string): Promise<boolean> => { throw new Error('disk'); });
-    setIslandAccount({ bringLocal } as unknown as Parameters<typeof setIslandAccount>[0]);
+    setIslandAccount({ bringLocal, hasLocal: async () => false } as unknown as Parameters<typeof setIslandAccount>[0]);
     await seedLocalChar(UUID_USER);
     await seedLocalChar(UUID_USER2);
     setActiveScope(UUID_ACCOUNT);
@@ -142,6 +142,19 @@ describe('importLocalProfileInto', () => {
     expect(bringLocal.mock.calls.map((c) => c[0])).toEqual([UUID_ACCOUNT]);
     await importLocalProfileInto(UUID_ACCOUNT);
     expect(bringLocal).toHaveBeenCalledTimes(1);
+    setIslandAccount(null);
+  });
+
+  it('brings an island without any companion, and says when that failed (T904)', async () => {
+    const { setIslandAccount } = await import('../islandAccount/current');
+    const bringLocal = vi.fn(async (_target: string) => true);
+    setIslandAccount({ bringLocal, hasLocal: async () => true } as unknown as Parameters<typeof setIslandAccount>[0]);
+    setActiveScope(UUID_ACCOUNT);
+    expect(await peekLocalProfile()).toMatchObject({ island: true, hasCompanionData: false });
+    expect(await importLocalProfileInto(UUID_ACCOUNT)).toEqual({ imported: [], failed: [], copiedOnboarding: false });
+    expect(bringLocal).toHaveBeenCalledTimes(1);
+    bringLocal.mockRejectedValueOnce(new Error('disk'));
+    expect(await importLocalProfileInto(UUID_ACCOUNT)).toMatchObject({ islandFailed: true });
     setIslandAccount(null);
   });
 

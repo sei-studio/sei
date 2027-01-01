@@ -39,7 +39,7 @@ export function LocalImportRowView({
   return (
     <div className={styles.row} data-local-import={full ? 'party-full' : 'ready'}>
       <span className={`${styles.label} ${styles.labelStack}`}>
-        <span>{t('Companions from before you signed in')}</span>
+        <span>{peek?.island && !peek.hasCompanionData ? t('Your island from before you signed in') : t('Companions from before you signed in')}</span>
         {full ? (
           <span className={styles.helper}>
             {t('Your party is full. Free a slot to bring them over.')}{' '}

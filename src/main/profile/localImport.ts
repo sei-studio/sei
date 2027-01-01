@@ -222,6 +222,8 @@ export interface PeekLocalResult {
   hasCompanionData: boolean;
   /** Of the ids above: the app-seeded Sui the player never touched (261023). */
   untouchedSeedIds: string[];
+  /** The island was the home here, and there is something to bring from it (T904). */
+  island: boolean;
 }
 
 /** Inspect the `local` profile for importable data (companions, memories, onboarding answers). */
@@ -260,6 +262,7 @@ export async function peekLocalProfile(): Promise<PeekLocalResult> {
     hasData: hasCompanionData || mcUsername != null,
     hasCompanionData,
     untouchedSeedIds: await untouchedSeedIds([...migratable, ...memoryOnly]),
+    island: (await islandAccount()?.hasLocal().catch(() => false)) === true,
   };
 }
 
@@ -282,6 +285,8 @@ export interface ImportLocalResult {
   failed: string[];
   /** Whether mc_username / preferred_name were copied into the account profile. */
   copiedOnboarding: boolean;
+  /** The island could not be brought; it is still in the local profile (T904). */
+  islandFailed?: boolean;
   /** 'party_full' = nothing was imported: the companions would not fit the party (261116). */
   skipped?: 'party_full';
 }
@@ -334,13 +339,15 @@ export async function localImportPartyFit(
 }
 
 /** T845: the island's book and growth. Only a build with the island has it, and nothing is lost when it fails: the local files stay. */
-async function bringIsland(targetScope: string): Promise<void> {
+async function bringIsland(targetScope: string): Promise<boolean> {
   const account = islandAccount();
-  if (!account) return;
+  if (!account) return true;
   try {
     await account.bringLocal(targetScope);
+    return true;
   } catch (err) {
     logger.warn(`the island stays in the local profile: ${(err as Error).message}`);
+    return false;
   }
 }
 
@@ -508,7 +515,9 @@ export async function importLocalProfileInto(
   if (older.length > 0) await questsImported(targetScope, older);
 
   // T845: what was done on the island before signing in. Only when all of the local profile was taken over.
-  if (imported.length > 0 && failed.length === 0 && !opts?.characterIds && !scopeMoved()) await bringIsland(targetScope);
+  // With no companion to bring, the island may be all there is (T904).
+  let islandFailed = false;
+  if ((imported.length > 0 || peek.island) && failed.length === 0 && !opts?.characterIds && !scopeMoved()) islandFailed = !(await bringIsland(targetScope));
 
   // Copy onboarding answers into the account profile only if it lacks them.
   let copiedOnboarding = false;
@@ -531,5 +540,5 @@ export async function importLocalProfileInto(
   logger.info(
     `imported ${imported.length} companion(s) into ${targetScope} (${failed.length} failed); onboarding copied: ${copiedOnboarding}`,
   );
-  return { imported, failed, copiedOnboarding };
+  return { imported, failed, copiedOnboarding, ...(islandFailed ? { islandFailed } : {}) };
 }

@@ -18,6 +18,7 @@
  * Source: 11-06-PLAN.md Task 3 + 11-RESEARCH §Pattern 5.
  */
 import React, { useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { sei } from '../lib/ipcClient';
 import { portraitSrc } from '../lib/portraitSrc';
 import { t as tBare, useT } from '../lib/i18n';
@@ -58,6 +59,12 @@ export interface PortraitImagePickerProps {
    * (the profile's card image popup, 261107, which shows the image itself).
    */
   variant?: 'default' | 'avatar' | 'buttons';
+  /**
+   * Draws the controls instead of `variant` (T904, the player's card on the
+   * island, which has buttons of its own). The crop dialog then goes to the
+   * page's root, so that its look does not depend on where the control is.
+   */
+  children?: (c: { pick: () => void; remove: () => void; busy: boolean; error: string | null }) => React.ReactNode;
 }
 
 export function PortraitImagePicker({
@@ -67,6 +74,7 @@ export function PortraitImagePicker({
   applyOverride,
   removeOverride,
   variant = 'default',
+  children,
 }: PortraitImagePickerProps): React.ReactElement {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const t = useT();
@@ -168,6 +176,21 @@ export function PortraitImagePicker({
       style={{ display: 'none' }}
     />
   );
+
+  if (children) {
+    return (
+      <>
+        {hiddenInput}
+        {children({ pick: onPick, remove: () => void onRemove(), busy, error })}
+        {cropImg
+          ? createPortal(
+              <PortraitCropModal image={cropImg} busy={busy} onCancel={closeCrop} onConfirm={(canvas) => void onCropConfirm(canvas)} />,
+              document.body,
+            )
+          : null}
+      </>
+    );
+  }
 
   // Avatar variant — circular, click-to-change, no buttons (Settings profile).
   if (variant === 'avatar') {

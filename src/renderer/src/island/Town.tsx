@@ -16,6 +16,13 @@ import type { Anchor, Drawn } from './follow';
 import { readLook } from './figure/look';
 import { useGrowth } from './growth/useGrowth';
 import { Hud } from './Hud';
+import { CallPanel } from './hud/CallPanel';
+import { Card } from './hud/Card';
+import { Letters } from './hud/Letters';
+import { LevelUp, useLevelUp } from './hud/LevelUp';
+import { GUIDE, Tour, useTour } from './hud/Tour';
+import { useKeepAccount } from './hud/useIslandAccount';
+import { useNewcomers } from './hud/useNewcomers';
 import { forgetControl, useFocusReturn } from './keys';
 import { useLooks } from './looks/useLooks';
 import { PLAYER_ID, townPeople } from './people';
@@ -25,7 +32,7 @@ import { createIslandScene, type BuildingId, type BuildingRect, type Hit, type I
 import { PlaceBox } from './TownBoxes';
 import { TownIcons } from './TownIcons';
 import { TownPlaces } from './TownPlaces';
-import { openBuilding, openChat, openLook } from './townActions';
+import { openBuilding, openChat, toggleCard } from './townActions';
 import { useArrowKeys } from './useArrowKeys';
 import { useCloudOnly } from './useCloudOnly';
 import { useIdleCamera } from './useIdleCamera';
@@ -72,6 +79,7 @@ function usePlayerName(onTown: boolean): string {
   const t = useT();
   const [name, setName] = useState('');
   const look = useIslandStore((s) => s.look);
+  const named = useIslandStore((s) => s.named);
   // Read again each time the town is back: Settings may have changed it, or
   // another account signed in. Your look saves both together.
   useEffect(() => {
@@ -80,7 +88,7 @@ function usePlayerName(onTown: boolean): string {
       .getConfig()
       .then((cfg) => setName((cfg.preferred_name ?? '').trim()))
       .catch(() => {});
-  }, [onTown, look]);
+  }, [onTown, look, named]);
   return name || t('You');
 }
 
@@ -160,11 +168,19 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const shown = useWindowShown();
   const box = useIslandStore((s) => s.box);
   const setBox = useIslandStore((s) => s.setBox);
+  const labels = useIslandStore((s) => s.labels);
+  const setLabels = useIslandStore((s) => s.setLabels);
   const panelWho = useUiStore((s) => (s.view.kind === 'chat' ? s.view.characterId : null));
   const [notes, setNotes] = useState<readonly string[]>([]);
   const note = notes[0] ?? null;
   const cloud = useCloudOnly(layout === null && shown, party.length);
+  const partyFull = party.length + cloud.length >= MAX_COMPANION_SLOTS;
   useFocusReturn(scene !== null && layout === null && box === null);
+
+  useKeepAccount(layout === null && shown);
+  useEffect(() => {
+    if (layout) setLabels(false);
+  }, [layout, setLabels]);
 
   const covered = layout === 'window' || layout === 'bare';
   const season = useIslandStore((s) => s.season);
@@ -183,7 +199,17 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
   const you = useMemo(() => readLook(saved), [saved]);
   const doing = party.map((c) => `${c.id} ${c.name} ${activityOf(c.id) ?? ''}`).sort().join('\n');
   const { snapshot, ready, gestures, place: placePeople, leaving } = useTown(scene, paused ? 'covered' : 'open', `${playerName}\n${doing}`);
-  const people = townPeople(party, playerName, activityOf, { you, companions }, snapshot);
+  const modal = useUiStore((s) => s.modal !== null);
+  /** The player looks at the bare town, and nothing lies over it. */
+  const free = scene !== null && ready && layout === null && box === null && !modal && !labels && shown && !asleep;
+  const step = useTour(free);
+  const touring = step !== null;
+  const newcomers = useNewcomers(party, free && !touring);
+  const levelUp = useLevelUp(party, free && !touring && newcomers.waiting.size === 0);
+  const people = townPeople(party, playerName, activityOf, { you, companions }, snapshot).map((p) => {
+    if (step && p.id === GUIDE && !activityOf(p.id)) return { id: p.id, name: p.name, figure: p.figure, at: step.at };
+    return newcomers.waiting.has(p.id) ? { id: p.id, name: p.name, figure: p.figure, at: 'terminal' as const } : p;
+  });
   const peopleKey = JSON.stringify(people);
   // A new order to the same place is still a new walk.
   const walks = JSON.stringify(Object.values(snapshot?.figures ?? {}).map((f) => f.walk));
@@ -205,18 +231,25 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     return () => window.clearInterval(timer);
   }, [scene, season]);
 
-  const idle = useIdleCamera(scene, layout !== null || box !== null || !shown || asleep);
+  // The player goes along with her.
+  const tourAt = step?.at ?? null;
+  useEffect(() => {
+    if (free && tourAt) void scene?.walk(PLAYER_ID, tourAt);
+  }, [scene, free, tourAt]);
+
+  const idle = useIdleCamera(scene, layout !== null || box !== null || labels || !shown || asleep || touring || levelUp !== null);
   const idleRef = useRef(idle);
   idleRef.current = idle;
 
   // Keep whoever this is about in view: beside a side panel, or over the
   // quick-chat box.
   const quickWho = box?.kind === 'quick-chat' ? box.characterId : null;
+  const inView = quickWho ?? (step?.wide ? null : tourAt) ?? newcomers.watch;
   useEffect(() => {
     if (!scene) return;
     if (layout === 'side' && panelWho) scene.focus(panelWho, { shiftX: -(sideWidth + PANEL_EDGE) / 2 });
-    else scene.focus(quickWho);
-  }, [scene, layout, panelWho, sideWidth, quickWho]);
+    else scene.focus(inView);
+  }, [scene, layout, panelWho, sideWidth, inView]);
 
   // After people, time and focus, so the frame it stops on is the right one.
   const inSight = paused && shown && !covered;
@@ -257,7 +290,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     return () => window.clearTimeout(timer);
   }, [note, idle]);
 
-  useGrowth({ scene, ready, party, looks: companions, doing, shown, bare: layout === null, say });
+  useGrowth({ scene, ready, party, looks: companions, doing, shown, bare: layout === null && !touring, say });
 
   const resting = (): boolean => {
     if (asleep) say(t('The town rests while you play or share your screen.'));
@@ -282,14 +315,14 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
       return;
     }
     if (hit.kind === 'person') {
-      if (hit.id === PLAYER_ID) return openLook();
+      if (hit.id === PLAYER_ID) return toggleCard();
       if (!party.some((c) => c.id === hit.id)) return;
       // Beside an open chat a click switches that chat.
       if (layout === 'side') openChat(hit.id);
       else setBox({ kind: 'quick-chat', characterId: hit.id });
       return;
     }
-    say(openBuilding(hit.id, { party, partyFull: party.length + cloud.length >= MAX_COMPANION_SLOTS }));
+    say(openBuilding(hit.id, { party, partyFull }));
   };
   const hitRef = useRef(onHit);
   hitRef.current = onHit;
@@ -303,6 +336,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
 
   const quick = quickWho ? party.find((c) => c.id === quickWho) : undefined;
   // The building a small box belongs to.
+  const placeBox = box?.kind === 'guild' || box?.kind === 'workshop' || box?.kind === 'your-house' || box?.kind === 'empty-house' ? box : null;
   const place = box?.kind === 'guild' || box?.kind === 'workshop' ? box.kind : box?.kind === 'your-house' ? 'yourHouse' : box?.kind === 'empty-house' ? box.at : null;
   const at: BuildingId | string | null = quickWho ?? place;
   const anchor = useCallback<Anchor>((spot) => (at && scene ? scene.screenPos(at, spot) : null), [scene, at]);
@@ -321,6 +355,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
         onPointerDown={() => {
           forgetControl();
           if (box && box.kind !== 'quick-chat') setBox(null);
+          if (labels) setLabels(false);
         }}
       />
       {scene && !layout ? (
@@ -335,7 +370,9 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
             }}
             say={say}
           />
-          <TownPlaces party={party} scene={scene} drawn={drawn} onPerson={(id) => setBox({ kind: 'quick-chat', characterId: id })} onBuilding={(id) => onHit({ kind: 'building', id })} />
+          <TownPlaces party={party} scene={scene} drawn={drawn} except={at} fresh={newcomers.fresh} onPerson={(id) => setBox({ kind: 'quick-chat', characterId: id })} onBuilding={(id) => onHit({ kind: 'building', id })} />
+          {step && free ? <Tour step={step} party={party} partyFull={partyFull} scene={scene} drawn={drawn} /> : null}
+          {levelUp && free ? <LevelUp who={levelUp.who} level={levelUp.level} onClose={levelUp.close} /> : null}
           {quick ? (
             <QuickChat
               key={quick.id}
@@ -344,8 +381,11 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
               drawn={drawn}
             />
           ) : null}
-          {box && place && box.kind !== 'quick-chat' ? (
-            <PlaceBox key={place} box={box} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} />
+          {box?.kind === 'call' ? <CallPanel party={party} characterId={box.characterId} looks={companions} /> : null}
+          {box?.kind === 'card' ? <Card name={playerName} party={party} /> : null}
+          {box?.kind === 'letters' ? <Letters /> : null}
+          {placeBox && place ? (
+            <PlaceBox key={place} box={placeBox} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} />
           ) : null}
           {note && !idle ? (
             <p className={styles.toast} role="status">

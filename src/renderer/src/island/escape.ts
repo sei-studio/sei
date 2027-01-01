@@ -89,10 +89,13 @@ export function useEscape(): void {
           panel,
           bare: panel && panelLayout(ui.view, ui.gameFullscreen, window.innerWidth) === 'bare',
           back: island.back !== null,
-          box: island.box !== null,
+          box: island.box !== null || island.labels,
         });
         if (step === 'blur') typing?.blur();
-        else if (step === 'close-box') island.setBox(null);
+        else if (step === 'close-box') {
+          island.setBox(null);
+          island.setLabels(false);
+        }
         else if (step === 'back') goBack();
         else if (step === 'close') closePanel();
       }, 0);

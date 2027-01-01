@@ -10,7 +10,7 @@ import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
-  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {},
+  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {}, over: (_: unknown): void => {}, walks: [] as string[],
   people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
@@ -25,19 +25,22 @@ vi.mock('./sceneFactory', () => ({
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
       setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, dispose: none, firstPicture: () => scenes.first,
-      walk: async () => 'arrived',
+      walk: async (id: string, to: unknown) => { scenes.walks.push(`${id} ${JSON.stringify(to)}`); return 'arrived'; },
       view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
       buildingRects: () => [],
       on: (what: string, f: (h: unknown) => void) => {
         if (what === 'hit') scenes.hit = f;
         if (what === 'rest') scenes.rest = f as typeof scenes.rest;
+        if (what === 'over') scenes.over = f;
         return none;
       },
     };
   },
 }));
 vi.mock('../components/UpdateRailButton', () => ({ UpdateRailButton: () => null }));
+// Draws pixels: the small DOM has no canvas.
+vi.mock('./hud/watchPicture', () => ({ drawWatch: () => undefined, W: 72, H: 40 }));
 vi.mock('../components/PixelPortrait', () => ({ PixelPortrait: () => null }));
 
 // The first test loads half the app; a busy machine needs a while for that.
@@ -60,8 +63,8 @@ beforeEach(async () => {
   scenes.made = 0;
   scenes.fail = false;
   scenes.first = Promise.resolve();
-  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [] });
-  page = await openPage(vi.stubGlobal, { track, town: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
+  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [], walks: [] });
+  page = await openPage(vi.stubGlobal, { track, town: undefined, islandAccount: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
   await page.unmount();
@@ -310,7 +313,7 @@ describe('the other view', () => {
   it('one quiet button without a word goes there and back, and leaves while a companion is clicked or a page is open', async () => {
     const s = await open();
     const view = (): MiniElement | null => page.find('[data-key="view"]');
-    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', 'Flat or diagonal view', '', false]);
+    expect([view()!.getAttribute('aria-label'), view()!.getAttribute('title'), view()!.textContent, view()!.hasAttribute('tabindex')]).toEqual(['Flat or diagonal view', null, 'View angle', false]);
     await page.click(view());
     expect(scenes.view).toBe('flat');
     await page.click(view());
@@ -728,10 +731,10 @@ describe('the keyboard', () => {
   it('reaches every companion and every building, by name', async () => {
     const s = await open();
     const names = page.find('[aria-label="Places"]')!.querySelectorAll('button').map((b) => b.textContent);
-    expect(names).toEqual(['Ann', 'Ben', 'Portal', 'Arcade', 'Guild', 'Campfire', 'Tower', 'Terminal', 'Workshop', 'Your house', 'Empty house', "Ann's house", "Ben's house", 'Empty house', 'Empty house']);
-    await page.act(() => page.button('Campfire')!.focus());
+    expect(names).toEqual(['Ann', 'Ben', 'Big games', 'Small games', 'Your plans', 'Calls', 'Backseat', 'New companions', 'Looks and voice', 'Your house', 'Empty house', "Ann's house", "Ben's house", 'Empty house', 'Empty house']);
+    await page.act(() => page.button('Campfire: Calls')!.focus());
     await page.key('Enter');
-    expect(s.ui.getState().view).toMatchObject({ kind: 'call' });
+    expect(s.island.getState().box).toMatchObject({ kind: 'call' });
     await page.key('Escape');
     expect(focused()).toBe('place:campfire');
   });
@@ -749,7 +752,7 @@ describe('the keyboard', () => {
     expect(panel()).toBe('chat');
     await page.key('Escape');
     expect(focused()).toBe('chat');
-    await from('Guild');
+    await from('Guild: Your plans');
     expect(page.find('[data-island-box]')).not.toBeNull();
     await page.key('Escape');
     expect(focused()).toBe('place:guild');
@@ -829,18 +832,16 @@ describe('the companions beside a page', () => {
     await page.click(page.find('[data-key="chat"]'));
     expect(viewOf(s)).toEqual({ kind: 'chat', characterId: sui });
   });
-  it('Call and the campfire show one companion and one button; only that button dials', async () => {
+  it('Call and the campfire ask with whom first; only the yellow button dials', async () => {
     const s = await open();
     for (const go of [() => page.click(page.find('[data-key="call"]')), () => page.act(() => scenes.hit({ kind: 'building', id: 'campfire' }))]) {
       await go();
-      expect(viewOf(s)).toMatchObject({ kind: 'call' });
+      expect([s.island.getState().box?.kind, panel()]).toEqual(['call', null]);
       expect(page.document.querySelectorAll('[data-island-call]')).toHaveLength(1);
-      await page.click(rail()!.querySelectorAll('button')[0]);
-      await page.click(rail()!.querySelectorAll('button')[1]);
-      expect(viewOf(s)).toEqual({ kind: 'call', characterId: 'bb' });
+      await page.click(page.find('[data-call-with="bb"]'));
+      expect([viewOf(s), s.island.getState().box]).toEqual([{ kind: 'home' }, { kind: 'call', characterId: 'bb' }]);
       await page.click(page.find('[data-island-call]'));
-      expect(viewOf(s)).toEqual({ kind: 'voice-call', characterId: 'bb' });
-      expect(rail()).toBeNull();
+      expect([viewOf(s), s.island.getState().box]).toEqual([{ kind: 'voice-call', characterId: 'bb' }, null]);
       await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
     }
   });
@@ -850,24 +851,23 @@ describe('the companions beside a page', () => {
     await page.click(page.find('[data-key="call"]'));
     expect(viewOf(s)).toEqual({ kind: 'voice-call', characterId: 'a' });
   });
-  it('is not there with one companion, nor for the chat next to the rail of the app', async () => {
-    const s = await open({}, [PARTY[0]]);
-    await page.click(page.find('[data-key="call"]'));
-    expect([panel(), rail()]).toEqual(['call', null]);
-    await page.act(() => { s.data.setState({ characters: PARTY } as never); s.island.setState({ showRail: true }); });
-    expect(rail()).not.toBeNull();
+  it('is not there for the chat next to the rail of the app', async () => {
+    const s = await open();
     await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'a' }));
+    expect(rail()).not.toBeNull();
+    await page.act(() => s.island.setState({ showRail: true }));
     expect(rail()).toBeNull();
   });
-  it('the page before a call closes when that companion is removed elsewhere', async () => {
+  it('the box before a call closes when that companion is removed elsewhere', async () => {
     const s = await open();
-    await page.act(() => s.ui.getState().navigate({ kind: 'call', characterId: 'a' }));
-    await page.act(() => s.data.setState({ characters: [PARTY[1]] } as never));
-    expect(panel()).toBeNull();
+    await page.click(page.find('[data-key="call"]'));
+    await page.click(page.find('[data-call-with="bb"]'));
+    await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
+    expect(s.island.getState().box).toBeNull();
   });
   it('nobody to talk to: every button leads to the terminal', async () => {
     const s = await open({}, []);
-    for (const key of ['chat', 'call', 'screen', 'play']) {
+    for (const key of ['chat', 'call', 'play']) {
       await page.click(page.find(`[data-key="${key}"]`));
       expect(viewOf(s), key).toEqual({ kind: 'awaken' });
       await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
@@ -876,12 +876,13 @@ describe('the companions beside a page', () => {
 });
 
 describe('the corners', () => {
-  it('the player top left, view and settings top right with room for the inbox, and no menu or faces', async () => {
+  it('the player top left, letters, view, settings and labels top right, three buttons below', async () => {
     const s = await open();
-    expect(page.document.querySelectorAll('[data-key]').map((b) => b.getAttribute('data-key')).filter((k) => !/^(face|place):/.test(k!))).toEqual(['you', 'view', 'settings', 'star', 'chat', 'call', 'screen', 'play']);
-    expect(page.find('[data-island-slot="inbox"]')!.hasAttribute('hidden')).toBe(true);
-    expect(page.find('[data-key="you"]')!.textContent).toBe('You');
+    expect(page.document.querySelectorAll('[data-key]').map((b) => b.getAttribute('data-key')).filter((k) => !/^(face|place):/.test(k!))).toEqual(['you', 'letter', 'view', 'settings', 'help', 'star', 'chat', 'call', 'play']);
+    expect(page.find('[data-key="you"]')!.textContent).toBe('YouYour card');
     await page.click(page.find('[data-key="you"]'));
+    expect(s.island.getState().box).toEqual({ kind: 'card' });
+    await page.click(page.find('[data-card-look]'));
     expect(panel()).toBe('look');
     await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
     await page.click(page.find('[data-key="settings"]'));
