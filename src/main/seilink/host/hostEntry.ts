@@ -736,6 +736,8 @@ function sendFacts(when: 'start' | 'first_frame' | 'gpu_update' | 'display' = 's
 const MAC_PANEL_EDGE_INSET = 12;
 let lastPanelKey = '';
 
+/** macOS 26 rounds its windows so much that a zoomed one leaves the corners of the work area free: they never counted as covered (CI 270102). */
+const WORK_AREA_INSET = 48;
 /**
  * The island has nothing to press. macOS: a clear panel over the work area that lets every click
  * through, because a zoomed window never hides the whole island (menu bar and Dock stay); when the
@@ -744,7 +746,7 @@ let lastPanelKey = '';
 function watchWorkArea(): void {
   if (!IS_MAC || !attached) return;
   const { workArea: wa } = geom();
-  const i = MAC_PANEL_EDGE_INSET;
+  const i = WORK_AREA_INSET;
   const visible = (addon as SeilinkMacAddon).hitPanel({ x: wa.x + i, y: wa.y + i, w: wa.width - 2 * i, h: wa.height - 2 * i, passive: true }, 0);
   activity.set({ hasPanel: true, panelVisible: visible });
 }
