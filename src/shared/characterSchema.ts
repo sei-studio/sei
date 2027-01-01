@@ -1178,7 +1178,7 @@ export const UserConfigSchema = z.object({
    * profile (ISO time). Absent when `analytics_opt_out` was not the player's
    * own act here: never set, written by accepting the terms, carried over from
    * another profile, or from a version before this field. Read by
-   * profile/carrySettings.ts and analytics.ts reenableAnalyticsOnConsent.
+   * profile/carrySettings.ts.
    */
   analytics_choice_at: z.string().optional(),
   /**

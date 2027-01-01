@@ -925,34 +925,24 @@ export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
 }
 
 /**
- * Privacy re-consent (260720): the user just ACCEPTED the current Terms +
- * Privacy versions (AcceptToSModal → tos:accept). The current privacy.html
- * discloses product analytics + crash diagnostics, so an explicit acceptance
- * re-baselines consent: clear any prior opt-out in the same profile-scoped
- * config.json that capture() reads. The Settings "Usage analytics" toggle
- * remains the ongoing opt-out after this point.
+ * The player agreed to the current terms and privacy page (`tos:accept`).
  *
- * Product call 261227: an opt-out the player did not make in this account
- * (carried in from before signing in, or saved before `analytics_choice_at`
- * existed) stays. When analytics is on already nothing is written, so an "on"
- * the player chose keeps its date (carrySettings.ts reads it). Must be called ONLY from an
- * actual acceptance event (the tos:accept IPC handler after recordAcceptance
- * succeeds), never at launch. Never throws.
+ * Product call 270101: agreeing never switches analytics back on, whatever
+ * version is agreed to. (From 260720 until then it cleared an opt-out made in
+ * the account.) Only a profile with no value yet gets the default written down
+ * as `false`, without a date because it is not the player's choice:
+ * carrySettings.ts then does not switch this account off for an opt-out that
+ * another account left behind on this device. What applies right now never
+ * changes here, and an opt-out that applies but could not be saved is not
+ * written over with "on". Never throws.
  */
-export async function reenableAnalyticsOnConsent(): Promise<void> {
+export async function recordAnalyticsDefault(): Promise<void> {
+  if (optedOut) return;
   try {
-    const next = await updateConfig((cfg) =>
-      cfg.analytics_opt_out === false || (cfg.analytics_opt_out === true && !cfg.analytics_choice_at)
-        ? cfg
-        : { ...cfg, analytics_opt_out: false, analytics_choice_at: undefined },
-    );
-    if (next.analytics_opt_out === true) return;
+    await updateConfig((cfg) => (cfg.analytics_opt_out === undefined ? { ...cfg, analytics_opt_out: false } : cfg));
   } catch (err) {
-    logger.warn(`analytics: persist consent failed: ${(err as Error).message}`);
-    return; // unknown what is saved: keep what applies now
+    logger.warn(`analytics: recording the default failed: ${(err as Error).message}`);
   }
-  optedOut = false;
-  optInOnIdentityChange = false;
 }
 
 /** True while a live client exists (used to keep before-quit teardown alive to flush). */

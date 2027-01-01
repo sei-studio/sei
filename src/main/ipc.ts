@@ -4476,17 +4476,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       // a confusing "syncing pending" delay after acceptance.
       const { invalidateTosCache } = await import('./auth/authState');
       invalidateTosCache();
-      // Privacy re-consent (260720): accepting the current Privacy version
-      // (which discloses analytics + crash diagnostics) re-baselines analytics
-      // consent — clear an opt-out made in this account (one made before
-      // signing in stays, 261227). Only runs
-      // here, on an explicit acceptance click; a normal launch never reaches
-      // this handler. Best-effort: a config-write failure must not fail the
-      // legal acceptance itself.
+      // Never switches analytics on for somebody who switched it off (product
+      // call 270101). Best-effort: a failed write must not fail the acceptance.
       try {
-        const { reenableAnalyticsOnConsent } = await import('./analytics');
-        await reenableAnalyticsOnConsent();
-      } catch { /* non-fatal — the Settings toggle remains available */ }
+        const { recordAnalyticsDefault } = await import('./analytics');
+        await recordAnalyticsDefault();
+      } catch { /* non-fatal */ }
       return { ok: true };
     } catch (err) {
       return { ok: false, message: (err as Error).message };
