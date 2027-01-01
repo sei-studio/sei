@@ -3,6 +3,7 @@
  * single deeds a running game told us. Only ids of our own in here: no window titles, no names, nothing that was said.
  */
 import type { Kind } from '../grow';
+import type { FleetDone, FourDone } from './boards';
 
 /** One call, game or shared screen with one companion. Two companions in the same world are two of these. */
 export interface Sit {
@@ -20,6 +21,8 @@ export interface Sit {
   clip?: boolean;
   chess?: ChessDone;
   draw?: DrawDone;
+  four?: FourDone;
+  fleet?: FleetDone;
 }
 export interface ChessDone {
   finished: boolean;

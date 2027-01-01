@@ -37,9 +37,12 @@ import { useVoiceStore } from '../../lib/stores/useVoiceStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { useChessStore, isChessOpen } from '../../lib/stores/useChessStore';
 import { isIslandOn } from '../../lib/stores/useIslandStore';
+import { useConnect4Store, isCONNECT4Open } from '../../lib/stores/useConnect4Store';
+import { useBattleshipStore, isBATTLESHIPOpen } from '../../lib/stores/useBattleshipStore';
 import { useMcDashboardStore } from '../../lib/stores/useMcDashboardStore';
 import { useDrawStore, isDrawActive } from '../../lib/stores/useDrawStore';
 import { useBackseatStore } from '../../lib/stores/useBackseatStore';
+import { useCallMicStore } from '../../lib/voice/callMic';
 
 export function CallMiniBar(): React.ReactElement {
   const view = useUiStore((s) => s.view);
@@ -52,6 +55,8 @@ export function CallMiniBar(): React.ReactElement {
   const micBlocked = useVoiceStore((s) => s.micBlocked !== null);
   const summons = useDataStore((s) => s.summons);
   const chessState = useChessStore((s) => s);
+  const connect4State = useConnect4Store((s) => s);
+  const battleshipState = useBattleshipStore((s) => s);
   const mcDashState = useMcDashboardStore((s) => s);
   const drawState = useDrawStore((s) => s);
   const backseatActive = useBackseatStore((s) => s.active);
@@ -62,14 +67,16 @@ export function CallMiniBar(): React.ReactElement {
   const callExists = participants.length > 0 && (status === 'live' || status === 'connecting');
   const awayFromCall = callExists && view.kind !== 'voice-call';
 
-  // Any OPEN game surface among the call's participants (chess panel or a
-  // game, the Minecraft dashboard or launch panel, a Draw! game in play, a
+  // Any OPEN game surface among the call's participants (a chess, Four in a
+  // Row or Fleet Battle panel or game, the Minecraft dashboard or launch panel, a Draw! game in play, a
   // backseat session). Surface-open (not game-live) on purpose: a resigned
   // chess game still shows its result screen, and the call should only
   // reclaim the screen once the surface is actually gone (the unified end
   // "x").
   const gameActive = participants.some((id) => {
     if (isChessOpen(chessState, id)) return true;
+    if (isCONNECT4Open(connect4State, id)) return true;
+    if (isBATTLESHIPOpen(battleshipState, id)) return true;
     if (isDrawActive(drawState, id)) return true;
     if (backseatActive[id] === true) return true;
     const online = summons[id]?.kind === 'online';
@@ -92,6 +99,21 @@ export function CallMiniBar(): React.ReactElement {
       navigate({ kind: 'voice-call', characterId: participants[0] });
     }
   }, [gameActive, awayFromCall, participants, navigate, view.kind]);
+
+  // 270101 (T912): without a mic, a player busy with a game or a room says
+  // nothing for minutes and is still there. Anything they do in the app counts,
+  // as talking would (the call's "Are you still there?").
+  const noMic = useCallMicStore((s) => s.missing !== null);
+  useEffect(() => {
+    if (!noMic) return undefined;
+    const here = (): void => useVoiceStore.getState().confirmPresence();
+    window.addEventListener('pointerdown', here, true);
+    window.addEventListener('keydown', here, true);
+    return () => {
+      window.removeEventListener('pointerdown', here, true);
+      window.removeEventListener('keydown', here, true);
+    };
+  }, [noMic]);
 
   // Armed share → live call. 'live' and not 'connecting': the capture pipeline
   // and the call's turn loop are the same conversation (useVoiceStore routes a

@@ -25,11 +25,13 @@ export interface Fact {
   ms: number;
   /** Lines the player typed or said in it. For kind `chat`: on that date so far. undefined: not known. */
   lines?: number;
-  /** Chess: played to an end on the board (not left), and won by the player. */
+  /** Our board games: played to an end (not left), and won by the player. */
   finished?: boolean;
   won?: boolean;
   /** Moves of the player in it. */
   moves?: number;
+  /** Four in a Row, Fleet Battle: the end was that the player gave up. */
+  gaveUp?: boolean;
 }
 
 /** What is left of a fact once it is judged. */
@@ -46,13 +48,13 @@ export interface Sitting {
 }
 
 /** Everything that is done for its own sake; chat stands apart, because it has no length. */
-export const DAY_KINDS: readonly Kind[] = ['call', 'watch', 'world', 'farm', 'wild', 'chess', 'draw'];
+export const DAY_KINDS: readonly Kind[] = ['call', 'watch', 'world', 'farm', 'wild', 'chess', 'draw', 'four', 'fleet'];
 
 /** Longer than anybody plays in one go: a game left open over night. */
 export const MOST_MINUTES = 240;
-const LEAST: Record<Kind, number> = { chat: 0, call: 2, watch: 5, world: 5, farm: 5, wild: 5, chess: 0, draw: 2 };
+const LEAST: Record<Kind, number> = { chat: 0, call: 2, watch: 5, world: 5, farm: 5, wild: 5, chess: 0, draw: 2, four: 0, fleet: 0 };
 const LEAST_LINES = 3;
-/** Of the player, in a game of chess that is not won. */
+/** Of the player, in a game of chess that is not won, and in another board game that was given up. */
 export const LEAST_MOVES = 10;
 
 export function judge(f: Fact): Omit<Sitting, 'beside'> {
@@ -65,6 +67,7 @@ export function judge(f: Fact): Omit<Sitting, 'beside'> {
     // A call nobody spoke in is a call somebody forgot.
     : f.kind === 'call' ? long && (f.lines === undefined || lines >= 2)
     : f.kind === 'chess' ? f.finished === true && (won || (f.moves ?? 0) >= LEAST_MOVES)
+    : f.kind === 'four' || f.kind === 'fleet' ? f.finished === true && (!f.gaveUp || (f.moves ?? 0) >= LEAST_MOVES)
     : long;
   return { who: f.who, kind: f.kind, minutes: counts ? minutes : 0, lines, won, counts };
 }

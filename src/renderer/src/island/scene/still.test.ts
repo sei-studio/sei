@@ -147,6 +147,21 @@ describe('a resting town', () => {
     await vi.advanceTimersByTimeAsync(40);
     expect(seen).toHaveBeenCalledTimes(1);
   });
+  it('is back in the middle after its panel closed, also when it goes to rest half way there', async () => {
+    const { scene } = await openScene(canvas());
+    const pan = (): number[] => (scene as unknown as { e: { pan: number[] } }).e.pan;
+    for (const restFirst of [false, true]) {
+      scene.setPaused(false);
+      (scene as unknown as { e: { pan: number[] } }).e.pan = [90, 0];
+      if (restFirst) { scene.setPaused(true); run(); }
+      scene.focus(null);
+      if (!restFirst) { run(3); expect(pan()[0]).toBeGreaterThan(1); scene.setPaused(true); }
+      screen.pictures = 0;
+      run();
+      expect(pan()).toEqual([0, 0]);
+      expect(screen.pictures).toBe(1);
+    }
+  });
   it('draws nothing while nothing changes', async () => {
     await resting();
     run();

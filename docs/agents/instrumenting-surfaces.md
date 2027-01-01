@@ -39,7 +39,8 @@ Rules that follow from the existing implementations:
   (`public/app.js`). That is the only dashboard change needed.
 
 Current members: `bot_session_ended` (Minecraft), `chess_game_ended`,
-`voice_call_ended`, `draw_game_ended`, `backseat_ended`, `chat_session_ended`.
+`voice_call_ended`, `draw_game_ended`, `connect4_game_ended`,
+`battleship_game_ended`, `backseat_ended`, `chat_session_ended`.
 
 **`bot_session_ended` says why (260929).** It used to carry no reason, so a
 player pressing Stop looked exactly like a kick loop, and 10 of 36 Minecraft
@@ -926,6 +927,25 @@ systems, so the line never shows), or `just_listening` outnumbers `checked`
 and `device_picked` (the line reaches people whose mic is fine, for example
 one behind a noise gate that outputs zeros). Muted people: `mic_in_app_mute`
 over 0 with a high `mic_muted_pct`.
+
+**A call without a microphone (270101, T912).** None connected, or one another
+app holds, no longer fails the call: the companion talks, the player types
+(`lib/voice/callMic.ts`, `components/call/CallTyping.tsx`), and the model gets
+one sentence (`NO_MIC_NOTE`) while it lasts. So these calls left
+`surface_error` / `call_setup_failed` with `stage = mic_capture`; what remains
+there is mostly refused access. They send `call_without_mic`
+(`reason: not_found|busy`, one per call) as they start, and every
+`voice_call_ended` has `mic_missing`, `mic_missing_reason`
+(`none|not_found|busy`, the first one), `mic_found_later` (one opened before
+the end) and `mic_typed` (a typed line on the call, with or without a mic).
+`mic_lost` is a call that had a mic which was unplugged and stayed away: also
+`mic_missing`, but without a `call_without_mic`.
+Success signal: of the calls with `mic_missing`, the share with `mic_typed` or
+`mic_found_later`, and their length against other calls. Alarm: `surface_error`
+with `error_class = late_mic_failed` (a mic opened late but the speech
+recognition behind it did not start; `stage` and `error_name` as for the
+setup). `mic_segments = 0` with `mic_missing` is not a player nobody heard:
+leave these calls out of the "never heard" numbers.
 
 **Lines not played, on `voice_call_ended` (261231, T879).** `voice_lines_lost`
 (lines the audio queue gave up on by itself; a line cut off, superseded or

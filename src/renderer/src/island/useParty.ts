@@ -6,7 +6,9 @@ import { sei } from '../lib/ipcClient';
 import { activeGameFor } from '../lib/gameLaunch';
 import { chooseHomeNextStep } from '../lib/homeNextStep';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
+import { useBattleshipStore } from '../lib/stores/useBattleshipStore';
 import { useChessStore } from '../lib/stores/useChessStore';
+import { useConnect4Store } from '../lib/stores/useConnect4Store';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { isDrawActive, useDrawStore } from '../lib/stores/useDrawStore';
 import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
@@ -25,6 +27,8 @@ export interface LiveState {
 export function useLive(): LiveState {
   const summons = useDataStore((s) => s.summons);
   const chess = useChessStore((s) => s.games);
+  const four = useConnect4Store((s) => s.games);
+  const fleet = useBattleshipStore((s) => s.games);
   const draw = useDrawStore();
   const callStatus = useVoiceStore((s) => s.status);
   const participants = useVoiceStore((s) => s.participants);
@@ -32,8 +36,7 @@ export function useLive(): LiveState {
   const inGame = (id: string): boolean => {
     const kind = summons[id]?.kind;
     if (kind === 'online' || kind === 'connecting') return true;
-    const game = chess[id];
-    return (game != null && game.status !== 'ended') || isDrawActive(draw, id);
+    return [chess[id], four[id], fleet[id]].some((game) => game != null && game.status !== 'ended') || isDrawActive(draw, id);
   };
   const onCall = callStatus === 'live' || callStatus === 'connecting' ? participants : [];
   return {
@@ -42,7 +45,7 @@ export function useLive(): LiveState {
       if (inGame(id)) return 'game';
       return onCall.includes(id) ? 'call' : null;
     },
-    gameRunning: [...new Set([...Object.keys(summons), ...Object.keys(chess), ...Object.keys(draw.games)])].some(inGame),
+    gameRunning: [...new Set([summons, chess, four, fleet, draw.games].flatMap((all) => Object.keys(all)))].some(inGame),
     sharing: sharingFor !== null,
   };
 }

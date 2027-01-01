@@ -5,7 +5,7 @@
 import type { Look } from './figure/look';
 import type { BuildingId, Person } from './sceneFactory';
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
-import { byJoining, housesOf, rosterOf, type Roster, type TownMember, type TownSnapshot } from '@shared/town';
+import { byJoining, housesOf, placeOfDoing, rosterOf, type Roster, type TownMember, type TownSnapshot } from '@shared/town';
 import { playOf } from '@shared/townActs';
 
 export { byJoining, housesOf };
@@ -45,8 +45,8 @@ function placeFor(house: BuildingId, activity: Activity): BuildingId {
  */
 export function standFor(id: string, house: BuildingId, activity: Activity, town: TownSnapshot | null, roster?: Roster): Pick<Person, 'at' | 'sit' | 'follows' | 'own'> {
   const f = town?.figures[id];
-  // Chess and Draw! have a building of their own once it stands.
-  if (activity === 'game' && (f?.doing?.kind === 'chess' || f?.doing?.kind === 'draw')) return { at: f.at };
+  // Our own games are played at the Arcade, every other one behind the Portal.
+  if (activity === 'game' && f?.doing && placeOfDoing(f.doing) === 'arcade') return { at: f.at };
   if (!f || activity === 'share' || activity === 'game' || (activity === 'call' && f.doing?.kind !== 'call')) return { at: placeFor(house, activity) };
   if (f.follow) return { at: f.at, follows: PLAYER_ID };
   if (f.to !== undefined) return { at: f.at, follows: f.to };

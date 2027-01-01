@@ -163,8 +163,8 @@
 }
 
 /* ── Fields: a lighter spot on the navy. Not in a game: its panels are drawn
-      in the game's own materials. ── */
-:root[data-home-view='island'] :where([data-island-panel], [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select):not([data-game-area] *, [data-room-editor] *) {
+      in the game's own materials. Nor in the box of a call, which is one itself. ── */
+:root[data-home-view='island'] :where([data-island-panel], [role='dialog']) :is(input:not([type='checkbox'], [type='radio'], [type='range'], [type='color'], [type='file']), textarea, select):not([data-game-area] *, [data-room-editor] *, [data-call-typing] *) {
   background-color: var(--isl-lift);
   color: var(--text);
   border-radius: var(--radius);

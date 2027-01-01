@@ -27,6 +27,7 @@ import { describe, it, expect, vi, afterEach } from 'vitest'
 import { z } from 'zod'
 import { createOrchestrator, _setTickIntervalForTests } from './orchestrator.js'
 import { NUDGES, voiceGroupGuidance } from './prompts.js'
+import { NO_MIC_NOTE } from './promptLibrary.js'
 
 function makeProvider(script) {
   let i = 0
@@ -129,6 +130,33 @@ describe('260708 group-voice framing', () => {
     // 261101 (pass 34): the acknowledgement let-off is a plain-reply rule.
     expect(prompt).not.toContain('needs no answer: skip say() this turn')
     expect(prompt).not.toContain('NOT in the game')
+  })
+
+  it('says once that the player types while the call has no microphone, and stops when one is there (T912)', async () => {
+    _setTickIntervalForTests(10_000_000)
+    // Read as it goes out: the loop trims its own turns afterwards.
+    const sent = []
+    const provider = makeProvider([
+      (args) => {
+        sent.push(promptTextOf(args))
+        return { text: '', toolUses: [{ id: 'el1', name: 'end_loop', input: {} }] }
+      },
+    ])
+    const orch = createOrchestrator({
+      adapter: makeAdapter(),
+      config: makeConfig(),
+      reenqueue: () => {},
+      _anthropicOverride: provider,
+      sessionState: { playerData: () => ({}) },
+      playerStore: { formatPlayerSeedBlock: () => 'PLAYER' },
+    })
+    const notes = async (...state) => {
+      const from = sent.length
+      orch.setVoiceCall(...state)
+      await orch.handleDispatch('sei:chat_received', voiceChat('come here'))
+      return sent[from].split(NO_MIC_NOTE).length - 1
+    }
+    expect([await notes(true, true), await notes(true, false), await notes(false, true)]).toEqual([1, 0, 0])
   })
 
   it('a solo-call voice line keeps the mandatory reply', async () => {

@@ -19,9 +19,11 @@
 import { useEffect } from 'react';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useUiStore } from '../lib/stores/useUiStore';
-import { useCallMicStore } from '../lib/voice/callMic';
+import { pickUpCallMic, useCallMicStore } from '../lib/voice/callMic';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useChessStore } from '../lib/stores/useChessStore';
+import { useConnect4Store } from '../lib/stores/useConnect4Store';
+import { useBattleshipStore } from '../lib/stores/useBattleshipStore';
 import { useDrawStore } from '../lib/stores/useDrawStore';
 import { useBackseatStore } from '../lib/stores/useBackseatStore';
 import { useAvatarStore } from '../lib/stores/useAvatarStore';
@@ -57,8 +59,11 @@ export function CallOverlayPusher(): null {
   const lastSpokenId = useVoiceStore((s) => s.lastSpokenId);
   const callMuted = useUiStore((s) => s.callMuted);
   const micSilent = useCallMicStore((s) => s.noSignal);
+  const noMic = useCallMicStore((s) => s.missing !== null);
   const lang = useLangStore((s) => s.lang);
   const chessGames = useChessStore((s) => s.games);
+  const connect4Games = useConnect4Store((s) => s.games);
+  const battleshipGames = useBattleshipStore((s) => s.games);
   const drawGames = useDrawStore((s) => s.games);
   const backseatActive = useBackseatStore((s) => s.active);
   const summons = useDataStore((s) => s.summons);
@@ -69,10 +74,12 @@ export function CallOverlayPusher(): null {
   // activeGameFor/avatarActivityBadge, inlined over subscribed slices so a
   // game starting/ending re-pushes.
   const activityIds = [
-    ...Object.keys(chessGames).filter((id) => {
-      const g = chessGames[id];
-      return g != null && g.status !== 'ended';
-    }),
+    ...[chessGames, connect4Games, battleshipGames].flatMap((games) =>
+      Object.keys(games).filter((id) => {
+        const g = games[id];
+        return g != null && g.status !== 'ended';
+      }),
+    ),
     ...Object.keys(drawGames).filter((id) => {
       const g = drawGames[id];
       return g != null && g.phase !== 'gallery' && g.phase !== 'setup';
@@ -114,6 +121,10 @@ export function CallOverlayPusher(): null {
   // truth stays HERE (useUiStore.callMuted, which dictation subscribes to).
   useEffect(() => {
     const off = sei.onAvatarMuteRequest?.(() => {
+      if (useCallMicStore.getState().missing) {
+        void pickUpCallMic();
+        return;
+      }
       const ui = useUiStore.getState();
       ui.setCallMuted(!ui.callMuted);
     });
@@ -138,6 +149,7 @@ export function CallOverlayPusher(): null {
         onCall: callActive || backseatLive,
         muted: callMuted,
         micSilent: micSilent && !callMuted,
+        noMic,
         lang,
         lastSpoken: lastSpoken || null,
         lastSpokenId,
@@ -164,7 +176,7 @@ export function CallOverlayPusher(): null {
         /* overlay is best-effort; a failed push never affects the app */
       });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [idsKey, mode, speakingId, lastSpoken, lastSpokenId, avatarPrefs, manifests, callActive, backseatLive, callMuted, micSilent, lang]);
+  }, [idsKey, mode, speakingId, lastSpoken, lastSpokenId, avatarPrefs, manifests, callActive, backseatLive, callMuted, micSilent, noMic, lang]);
 
   return null;
 }

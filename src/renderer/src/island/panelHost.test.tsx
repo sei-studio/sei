@@ -10,7 +10,7 @@ import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
-  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {}, over: (_: unknown): void => {}, walks: [] as string[],
+  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {}, over: (_: unknown): void => {}, walks: [] as string[], paused: [] as boolean[], drawn: null as null | (() => void),
   people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
@@ -24,7 +24,7 @@ vi.mock('./sceneFactory', () => ({
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
-      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, dispose: none, firstPicture: () => scenes.first,
+      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: (b: boolean) => { scenes.paused.push(b); }, setReducedMotion: none, dispose: none, firstPicture: () => scenes.first,
       walk: async (id: string, to: unknown) => { scenes.walks.push(`${id} ${JSON.stringify(to)}`); return 'arrived'; },
       view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
@@ -33,6 +33,7 @@ vi.mock('./sceneFactory', () => ({
         if (what === 'hit') scenes.hit = f;
         if (what === 'rest') scenes.rest = f as typeof scenes.rest;
         if (what === 'over') scenes.over = f;
+        if (what === 'drawn') scenes.drawn = f as () => void;
         return none;
       },
     };
@@ -63,7 +64,7 @@ beforeEach(async () => {
   scenes.made = 0;
   scenes.fail = false;
   scenes.first = Promise.resolve();
-  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [], walks: [] });
+  Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [], walks: [], paused: [], drawn: null });
   page = await openPage(vi.stubGlobal, { track, town: undefined, islandAccount: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
 afterEach(async () => {
@@ -425,6 +426,31 @@ describe('the buildings with games', () => {
     expect(s.ui.getState().view).toEqual({ kind: 'draw', characterId: 'a' });
     await page.key('Escape');
     expect([panel(), pressed(), game('draw')?.getAttribute('aria-pressed')]).toEqual(['arcade', ['Ann'], 'true']);
+  });
+  it.each(['CONNECT4', 'BATTLESHIP'])('%s opens at its own board, and while it runs the companion is in a game', async (id) => {
+    const s = await visit('arcade');
+    const { useConnect4Store } = await import('../lib/stores/useConnect4Store');
+    const { useBattleshipStore } = await import('../lib/stores/useBattleshipStore');
+    const store: { getState(): { panelIntent: Record<string, boolean | undefined> }; setState(s: object): void } = id === 'CONNECT4' ? useConnect4Store : useBattleshipStore;
+    await page.click(game(id));
+    await page.click(page.find('[data-place-play]'));
+    expect([s.ui.getState().view, store.getState().panelIntent.bb]).toEqual([{ kind: 'chat', characterId: 'bb' }, true]);
+    await page.key('Escape');
+    expect([panel(), pressed(), game(id)?.getAttribute('aria-pressed')]).toEqual(['arcade', ['Ben'], 'true']);
+    const ben = (): unknown => scenes.people.find((p) => (p as { id: string }).id === 'bb');
+    await page.key('Escape');
+    const home = (ben() as { at: string }).at;
+    await page.act(() => store.setState({ games: { bb: { characterId: 'bb', status: 'active' } } }));
+    expect(ben()).toMatchObject({ at: 'portal' }); // until the main process says which game it is (people.test.ts)
+    // The town rests, but moves back to the middle when the board beside it goes.
+    await page.act(() => s.ui.getState().navigate({ kind: 'chat', characterId: 'bb' }));
+    scenes.paused.length = 0;
+    await page.key('Escape');
+    await page.act(() => scenes.drawn?.());
+    await new Promise((ok) => setTimeout(ok, 1600));
+    expect([scenes.paused[0], scenes.paused.at(-1)]).toEqual([false, true]);
+    await page.act(() => store.setState({ games: { bb: { characterId: 'bb', status: 'ended' } } }));
+    expect(ben()).toMatchObject({ at: home });
   });
   it('a game the model cannot see says so and has no Play', async () => {
     const s = await visit('arcade');

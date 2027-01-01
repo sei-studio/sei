@@ -72,7 +72,11 @@ beforeEach(() => {
   hosts = []; events = []; watched = []; tray = false; gone = 0; told = 0; last = null;
   at = { supported: true, home: true, switching: false, notices: true, rest: null, battery: false, displays: [screenAt(1), screenAt(2, 1920)], room: null, breaks: false };
 });
-afterEach(() => void vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  // Analytics gets codes and counts, never text.
+  for (const [e, p] of events) for (const [k, v] of Object.entries(p)) if (typeof v === 'string') expect(v, `${e}.${k}`).toMatch(/^[a-z][a-z0-9_]*$/);
+});
 
 describe('the switch', () => {
   it('shows nothing until it is switched on, then the island, the tray and the town that goes on', async () => {

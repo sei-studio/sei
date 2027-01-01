@@ -82,7 +82,7 @@ function atOnce(list: readonly Sit[], n: number, least: number): Omit<Proven, 'i
 
 /** What one sitting proves for itself. */
 function ofOne(s: Sit): string[] {
-  const c = s.chess, d = s.draw, out: string[] = [];
+  const c = s.chess, d = s.draw, f = s.four, b = s.fleet, out: string[] = [];
   if (s.kind === 'call') return s.counts ? ['first.call'] : [];
   if (isWorld(s.kind)) return s.counts ? ['first.play', WORLDS[s.kind]] : [];
   if (s.kind === 'watch') return [...(s.counts ? ['first.backseat', ...(s.video ? ['backseat.not_a_game'] : [])] : []), ...(s.clip ? ['backseat.moment'] : [])];
@@ -105,6 +105,31 @@ function ofOne(s: Sit): string[] {
     if (d.shown.includes('0')) out.push('draw.riddle');
     if (d.done) out.push('draw.end', ...(d.won ? ['draw.win'] : []), ...(d.shown && d.guess && /^1+$/.test(d.shown + d.guess) ? ['draw.all'] : []));
   }
+  if (f?.over) {
+    out.push('four.end');
+    if (f.full) out.push('four.full_board');
+    if (f.won) {
+      out.push('four.win');
+      if (f.slanted) out.push('four.slanted');
+      if (f.stopped) out.push('four.stop_three');
+      if (f.discs <= 6) out.push('four.six_discs');
+      if (f.five) out.push('star.five');
+    }
+  }
+  // Single deeds in a battle that was given up count too, when it was long enough to count at all.
+  if (b && s.counts) {
+    if (b.over) out.push('fleet.end');
+    if (b.first) out.push('fleet.first_shot');
+    if (b.three) out.push('fleet.three_hits');
+    if (b.smallest) out.push('fleet.smallest_first');
+    if (b.last) out.push('fleet.last_boats');
+    if (b.won) {
+      out.push('fleet.win');
+      if (b.ships === 1) out.push('fleet.one_left');
+      if (b.ships === 5) out.push('fleet.none_lost');
+      if (b.unhit) out.push('star.unhit');
+    }
+  }
   return out;
 }
 
@@ -112,6 +137,7 @@ interface Look {
   proven: Proven[];
   marks: Record<string, number>;
   draw: Local['draw'];
+  four: Local['four'];
 }
 function look(b: Book, l: Local, { facts, island, now }: Input, date: (ms: number) => string): Look {
   const { sits, typed } = facts;
@@ -132,13 +158,20 @@ function look(b: Book, l: Local, { facts, island, now }: Input, date: (ms: numbe
   }
 
   // One after the other, with the same companion.
-  const lost = new Map<string, Sit>(), seen = new Map<string, Sit>();
+  const lost = new Map<string, Sit>(), lostFour = new Map<string, Sit>(), seen = new Map<string, Sit>();
   for (const s of byStart(sits)) {
     if (s.chess) {
       const was = lost.get(s.who);
       if (was && s.chess.moves > 0 && s.from - was.at <= AGAIN_WITHIN) say('chess.again', [s.who], s.from, s.at);
       if (s.counts && s.chess.won === false) lost.set(s.who, s);
       else lost.delete(s.who);
+    }
+    // A round that was left is as if it had never been.
+    if (s.four && s.four.left !== 'abandoned') {
+      const was = lostFour.get(s.who);
+      if (was && s.four.won && s.from - was.at <= AGAIN_WITHIN) say('four.revenge', [s.who], was.from, s.at);
+      if (s.four.won === false) lostFour.set(s.who, s);
+      else lostFour.delete(s.who);
     }
     if (s.kind === 'watch' && s.counts) seen.set(s.who, s);
     else if (s.kind !== 'call' && s.counts) {
@@ -238,6 +271,13 @@ function look(b: Book, l: Local, { facts, island, now }: Input, date: (ms: numbe
     }
   }
 
+  // Two rounds won one after the other may lie days apart, and only the last days are read again. With whom does not matter, as above.
+  const four: Local['four'] = l.four.last > now + SLACK ? { last: now, won: 0 } : { ...l.four };
+  for (const s of sits.filter((x) => x.four && x.four.left !== 'abandoned' && x.at > four.last && x.at <= now + SLACK).sort((x, y) => x.at - y.at)) {
+    if (s.four!.won && four.won) say('four.twice', [s.who], four.won, s.at);
+    [four.last, four.won] = [s.at, s.four!.won ? s.from : 0];
+  }
+
   // What stands on the island. It says nothing about when, so it only counts the first time; after that the thing itself is told (`live`).
   if (island) {
     const settled = (created: number): number => Math.min(now, Math.max(created, b.card.since));
@@ -249,7 +289,7 @@ function look(b: Book, l: Local, { facts, island, now }: Input, date: (ms: numbe
     const again = openSince(b, 'first.look');
     if (again === 0 ? island.look : again !== null && b.card.look.is && b.card.look.at > again) say('first.look', [], now, now);
   }
-  return { proven, marks, draw };
+  return { proven, marks, draw, four };
 }
 
 /** Points of each day with each companion: a minute together is one, however many things they did at once; then the lines typed. */
@@ -318,7 +358,7 @@ export function solve(was: Book, local: Local, input: Input): Solved {
     return r.code === 'ok';
   };
   const done: Finished[] = [], titles: string[] = [];
-  const { proven, marks, draw } = look(was, local, input, date);
+  const { proven, marks, draw, four } = look(was, local, input, date);
   const earn = (id: string): void => {
     if (act({ do: 'title', title: id })) titles.push(id);
   };
@@ -354,5 +394,5 @@ export function solve(was: Book, local: Local, input: Input): Solved {
     const { have, of } = titleProgress(book, t);
     if (have >= of) earn(t.id);
   }
-  return { book, local: { ...local, draw }, done, titles };
+  return { book, local: { ...local, draw, four }, done, titles };
 }

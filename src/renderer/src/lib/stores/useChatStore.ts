@@ -344,6 +344,22 @@ export function chatFailureLine(err: unknown, named = true): string {
 /** One of our own rows (a failure line), not her words: it cannot be replied to. */
 export const isAppRow = (m: Pick<ChatMessage, 'id'>): boolean => m.id.startsWith('local-err-');
 
+/**
+ * The player's own lines carry a local id here and another one on disk. A line
+ * typed on a call before this chat was ever opened is in both when it opens:
+ * the saved one stays, each for one line only, so the same words said twice
+ * are still there twice.
+ */
+function withoutSavedLines(rows: ChatMessage[], history: ChatMessage[]): ChatMessage[] {
+  const saved = history.filter((m) => m.role === 'user');
+  return rows.filter((m) => {
+    if (m.role !== 'user' || !m.id.startsWith('local-')) return true;
+    const at = saved.findIndex((h) => h.text === m.text && h.ts >= m.ts - 1000 && h.ts < m.ts + 60_000);
+    if (at >= 0) saved.splice(at, 1);
+    return at < 0;
+  });
+}
+
 /** A failure row. `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted. */
 function failureRow(idPart: string, text: string, now: number = Date.now()): ChatMessage {
   return { id: `local-err-${idPart}-${now}`, role: 'companion', text, ts: now };
@@ -474,10 +490,15 @@ export const useChatStore = create<ChatState>((set, get) => {
         const list = s.messages[characterId] ?? [];
         if (list.some((m) => m.id === message.id)) return {} as Partial<ChatState>;
         appended = true;
+        // A play row can be held back until the game's board has shown the end
+        // (Fleet Battle). It belongs above what the player typed since then,
+        // where the history has it.
+        let at = list.length;
+        if (message.event?.kind === 'play') while (at > 0 && list[at - 1].role === 'user' && list[at - 1].ts > message.ts) at--;
         return {
           messages: {
             ...s.messages,
-            [characterId]: [...(message.role === 'companion' ? withoutWaitingRows(list) : list), message],
+            [characterId]: message.role === 'companion' ? [...withoutWaitingRows(list), message] : [...list.slice(0, at), message, ...list.slice(at)],
           },
           // Stay "typing" while more of this burst is still queued behind us,
           // or while the turn that pushed it is still running (sei#62).
@@ -507,12 +528,18 @@ export const useChatStore = create<ChatState>((set, get) => {
         return;
       }
       // System rows ("joined your world", play/call records) are UI facts, not
-      // someone typing: they land at once and never sit behind the queue.
+      // someone typing: they land at once and never sit behind the queue. Only
+      // a play row lets her lines that came before it be typed first, so the
+      // screen has the order of the history.
+      const epoch = scopeEpoch;
       if (message.role !== 'companion') {
-        revealPushed(characterId, message);
+        if (message.event?.kind === 'play' && (pushPending[characterId] ?? 0) > 0) {
+          pushQueue[characterId] = pushQueue[characterId].then(() => {
+            if (epoch === scopeEpoch) revealPushed(characterId, message);
+          });
+        } else revealPushed(characterId, message);
         return;
       }
-      const epoch = scopeEpoch;
       const first = (pushPending[characterId] ?? 0) === 0;
       pushPending[characterId] = (pushPending[characterId] ?? 0) + 1;
       set((s) => ({ awaiting: { ...s.awaiting, [characterId]: true } }));
@@ -717,7 +744,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       put((s) => {
         const existing = s.messages[characterId] ?? [];
         const seenIds = new Set(history.map((m) => m.id));
-        const extras = existing.filter((m) => !seenIds.has(m.id));
+        const extras = withoutSavedLines(existing.filter((m) => !seenIds.has(m.id)), history);
         return {
           messages: { ...s.messages, [characterId]: extras.length ? [...history, ...extras] : history },
           loading: { ...s.loading, [characterId]: false },
@@ -818,7 +845,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // The director's own sends pass voicePeers, so this only fires for surfaces
     // that bypass it. Must run BEFORE chatSend below — streamed reply lines
     // start arriving while the send is still in flight.
-    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text);
+    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text, opts?.typed === true);
     // A typed mid-call send reaches here WITHOUT voicePeers (the composer knows
     // nothing about the call); the reply must still be framed as a group turn —
     // the other companions on the call — or the model answers with solo-call
@@ -1039,6 +1066,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         text: chatFailureLine(err, false),
         ts: Date.now(),
       };
+      // 270101 (T912): typed on a call, where the thread may not be on screen.
+      if (opts?.typed && isVoiceCallActive(characterId)) notifyCallNotice(characterId, fallback.text, { untilSpoken: true });
       put((s) => ({
         messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fallback] },
         awaiting: { ...s.awaiting, [characterId]: false },

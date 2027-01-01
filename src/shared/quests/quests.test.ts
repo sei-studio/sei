@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dateOf, HOUR } from '../grow';
 import { doInBook, emptyBook, mergeBooks, pointsWith, readBook, stable, type Book } from '../islandAccount';
 import {
-  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, wildDay, diedIn, answered, drawDone, joinLocal,
+  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, wildDay, diedIn, answered, drawDone, fourDone, joinLocal,
   type Facts, type Local, type Proven, type Sit,
 } from '.';
 
@@ -41,7 +41,8 @@ describe('what there is', () => {
     expect(Object.keys(QUEST_NAMES).sort()).toEqual(QUESTS.map((q) => q.id).sort());
     expect(Object.keys(TITLE_NAMES).sort()).toEqual(TITLES.map((t) => t.id).sort());
     expect(QUESTS.filter((q) => q.needs === 'stardew_mod')).toHaveLength(6);
-    expect(QUESTS.filter((q) => q.needs === 'game_missing')).toHaveLength(16);
+    expect(QUESTS.filter((q) => q.needs)).toHaveLength(6);
+    expect(TITLES.filter((t) => titleNeeds(t)).map((t) => t.id)).toEqual(['stardew.bronze', 'stardew.silver', 'stardew.gold', 'stardew.star', 'dst.star', 'all.star']);
   });
   it('never says of something it cannot prove that it is open', () => {
     const v = questView(emptyBook(), utc());
@@ -196,6 +197,52 @@ describe('chess and Draw!', () => {
     pc.look({ sits: ['forfeit', 'draw-agreed'].map((r, i) => sit('a', 'chess', T + i * HOUR, 10, { chess: over(r === 'forfeit' ? 'w' : null, r)! })) }, T + 3 * HOUR);
     expect(pc.finished('chess.end')).toBe(true);
     expect(['chess.win', 'chess.nobody'].some((q) => pc.finished(q))).toBe(false);
+  });
+  const round = (who: string, at: number, moves: string, left?: 'resign' | 'abandoned'): Sit => sit(who, 'four', at, 5, { four: fourDone({ moves, player: 'r', left })! });
+  const WON = '1213121', GONE = '14241474';
+  it('two rounds won one after the other, also days apart and with somebody else', () => {
+    const pc = new Pc();
+    pc.look({ sits: [round('a', T, WON)] }, T + HOUR);
+    // The first one is not read again by then. What was left in between is nothing.
+    pc.look({ sits: [round('a', T + 4 * DAY, '12', 'abandoned')] }, T + 4 * DAY + HOUR);
+    expect(pc.finished('four.twice')).toBe(false);
+    const second = round('b', T + 5 * DAY, WON);
+    pc.look({ sits: [second] }, T + 5 * DAY + HOUR);
+    expect(pc.finished('four.twice')).toBe(true);
+    expect(Object.keys(pc.book.quests['four.twice'].who)).toEqual(['b']);
+    // Opened again, it takes two new ones, however often the old ones are seen.
+    expect(pc.do({ do: 'reset', quest: 'four.twice' }, T + 5 * DAY + 2 * HOUR)).toBe('ok');
+    pc.look({ sits: [second] }, T + 5 * DAY + 3 * HOUR);
+    pc.look({ sits: [second, round('a', T + 6 * DAY, WON)] }, T + 6 * DAY + HOUR);
+    expect(pc.finished('four.twice')).toBe(false);
+    pc.look({ sits: [round('a', T + 7 * DAY, WON)] }, T + 7 * DAY + HOUR);
+    expect(pc.finished('four.twice')).toBe(true);
+  });
+  it('a round lost, given up or without a winner stands between two that were won', () => {
+    for (const between of [round('a', T + HOUR, GONE), round('a', T + HOUR, '12', 'resign')]) {
+      const pc = new Pc();
+      pc.look({ sits: [round('a', T, WON), between, round('a', T + 2 * HOUR, WON)] }, T + 3 * HOUR);
+      expect([pc.finished('four.win'), pc.finished('four.twice')]).toEqual([true, false]);
+    }
+  });
+  it('one win seen again and again is one, and a clock that was far ahead does not stop it', () => {
+    const pc = new Pc(), one = round('a', T, WON);
+    for (let i = 1; i < 4; i++) pc.look({ sits: [one] }, T + i * HOUR);
+    expect(pc.finished('four.twice')).toBe(false);
+    pc.local.four = { last: T + 400 * DAY, won: T + 399 * DAY };
+    pc.look({ sits: [] }, T + 5 * HOUR);
+    pc.look({ sits: [round('a', T + 6 * HOUR, WON)] }, T + 7 * HOUR);
+    expect(pc.finished('four.twice')).toBe(false);
+    pc.look({ sits: [round('a', T + 8 * HOUR, WON)] }, T + 9 * HOUR);
+    expect(pc.finished('four.twice')).toBe(true);
+  });
+  it('right after losing is with the same companion, and within a quarter of an hour', () => {
+    const after = (who: string, minutes: number): boolean => {
+      const pc = new Pc();
+      pc.look({ sits: [round('a', T, GONE), round(who, T + (5 + minutes) * MIN, WON)] }, T + 3 * HOUR);
+      return pc.finished('four.revenge');
+    };
+    expect([after('a', 1), after('a', 16), after('b', 1)]).toEqual([true, false, false]);
   });
   it('reads whatever is in a row without falling over it', () => {
     for (const x of [null, 1, 'x', [], {}, { moves: {} , playerColor: 'w' }, { moves: [] }]) expect(chessDone(x)).toBeNull();

@@ -238,7 +238,7 @@ describe('requests', () => {
     return all;
   }
   it('for somebody who only talks are never about a game', () => {
-    const all = boards((d) => [chat('ada', T0 + d * DAY, 20), chat('ben', T0 + d * DAY, 5)], 60);
+    const all = boards((d) => [chat('ada', T0 + d * DAY, 20), chat('ben', T0 + d * DAY, 5)], 100);
     const seen = all.flatMap((g) => g.board.slice(0, 3)).flatMap((q) => (q?.kind ? [q.kind] : []));
     expect(seen).toEqual([]);
     // What comes with the app may be suggested, once at a time.
@@ -281,7 +281,7 @@ describe('requests', () => {
   });
   describe('can all be finished', () => {
     const many = (k: number): Person[] => Array.from({ length: k }, (_, i) => person(`p${i}`, { housed: i < 5 }));
-    const HABITS: Record<string, Fact['kind'][]> = { 'only chat': ['chat'], 'only calls': ['call'], 'only Minecraft': ['world'], 'only Stardew': ['farm'], 'only DST': ['wild'], 'only chess': ['chess'], 'a bit of everything': ['chat', 'call', 'world', 'chess', 'draw'] };
+    const HABITS: Record<string, Fact['kind'][]> = { 'only chat': ['chat'], 'only calls': ['call'], 'only Minecraft': ['world'], 'only Stardew': ['farm'], 'only DST': ['wild'], 'only chess': ['chess'], 'our board games': ['four', 'fleet'], 'a bit of everything': ['chat', 'call', 'world', 'chess', 'draw'] };
     const today = (kinds: readonly Fact['kind'][], people: readonly Person[], at: number): Fact[] =>
       kinds.flatMap((k) => people.map((p) => (k === 'chat' ? chat(p.id, at, 20) : did(p.id, k, at, 45, { lines: 9, finished: true, moves: 30, won: true }))));
     /** Does everything this player can do for ten days, and says whether the request got done. */
@@ -298,7 +298,7 @@ describe('requests', () => {
         if (q.type === 'wish') { while ((g.finds[q.find!] ?? 0) < 2) tries({ do: 'buy_find', find: q.find! }); tries({ do: 'make', part: q.part!, find: q.find! }); }
         if (q.type === 'give' || q.type === 'wish') for (const id of q.type === 'wish' ? [madeId(q.part!, q.find!)] : Object.keys(g.owned)) if (now() && now()!.have < q.need) tries({ do: 'give', who: q.who!, id });
         // Talking, calls, and what comes with the app are there for everybody.
-        g = look(g, at + d * DAY, today([...new Set([...kinds, 'chat', 'call', 'watch', 'chess', 'draw'] as const)], people, at + d * DAY), people);
+        g = look(g, at + d * DAY, today([...new Set([...kinds, 'chat', 'call', 'watch', 'chess', 'draw', 'four', 'fleet'] as const)], people, at + d * DAY), people);
       }
       return (now()?.have ?? 0) >= (now()?.need ?? 1);
     }
@@ -387,14 +387,14 @@ describe('requests', () => {
     expect(act(g, { do: 'other', quest: g.board[0]!.id }, PEOPLE).code).toBe('tomorrow');
     expect(look(g, T0 + DAY).today.swaps).toBe(0);
   });
-  it('to win at chess comes only after a finished game, and only a win counts', () => {
-    const all = boards((d) => [did('ada', 'chess', T0 + d * DAY, 20, { finished: true, moves: 30, won: d % 9 === 0 })], 50);
+  it.each(['chess', 'four', 'fleet'] as const)('to win at a board game comes only after a finished one, and only a win counts: %s', (kind) => {
+    const all = boards((d) => [did('ada', kind, T0 + d * DAY, 20, { finished: true, moves: 30, won: d % 9 === 0 })], 50);
     const i = all.findIndex((g) => g.board[2]?.type === 'win');
     expect(i).toBeGreaterThan(0);
     const g = all[i];
-    const lost = look(g, T0 + i * DAY + HOUR, [did('ada', 'chess', T0 + i * DAY + HOUR, 20, { finished: true, moves: 30, won: false })]);
+    const lost = look(g, T0 + i * DAY + HOUR, [did('ada', kind, T0 + i * DAY + HOUR, 20, { finished: true, moves: 30, won: false })]);
     expect(lost.board[2]!.have).toBe(g.board[2]!.have);
-    const won = look(g, T0 + i * DAY + HOUR, [did(g.board[2]!.who ?? 'ada', 'chess', T0 + i * DAY + HOUR, 20, { finished: true, moves: 30, won: true })]);
+    const won = look(g, T0 + i * DAY + HOUR, [did(g.board[2]!.who ?? 'ada', kind, T0 + i * DAY + HOUR, 20, { finished: true, moves: 30, won: true })]);
     expect(won.board[2]!.have).toBe(1);
   });
 });

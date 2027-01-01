@@ -18,6 +18,7 @@
  * caption-like names ('Suggest a game') are translated at the display site.
  */
 
+import { BATTLESHIP_SHOTS_PER_TURN } from '@shared/battleshipIpc';
 import { GAME_CATALOG } from '@shared/games';
 import { BACKSEAT_GAMES } from '@shared/backseatGames';
 import { t } from './i18n';
@@ -64,6 +65,20 @@ const TILES: Record<string, { image?: string; description: (companionName: strin
         'Take turns sketching and guessing with {name}. Whoever is guessing types in the chat, and any sentence with the word in it counts.',
         { name },
       ),
+  },
+  // Main-side minigames (261127). The art is each game's own 3D board, taken
+  // from the running game (261227); the picker and the return tile both use it.
+  CONNECT4: {
+    image: './img/game-connect4.jpg',
+    description: (name) =>
+      t('Drop your pieces and line up four in a row before {name} does.', { name }),
+  },
+  BATTLESHIP: {
+    image: './img/game-battleship.jpg',
+    description: (name) =>
+      BATTLESHIP_SHOTS_PER_TURN > 1
+        ? t('Hide your fleet, then take turns firing {n} shots at a time at {name}\'s. Sink all five ships first to win.', { n: BATTLESHIP_SHOTS_PER_TURN, name })
+        : t('Hide your fleet, then take turns firing at {name}\'s. Sink all five ships first to win.', { name }),
   },
   // No `backseat` tile (260803): the shared catalog dropped it for the reason
   // written there, and its art now lives on as the header button's icon.

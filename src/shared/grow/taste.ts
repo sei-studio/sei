@@ -55,7 +55,7 @@ const MOST_WORDS = 6000;
 
 const TOGETHER: Record<Kind, Likes> = {
   chat: { cosy: 1 }, call: { cosy: 1, festive: 1 }, watch: { night: 1, festive: 1 }, world: { adventure: 1, machine: 1 }, farm: { flowers: 1, sea: 1 },
-  wild: { forest: 1, adventure: 1 }, chess: { study: 2 }, draw: { festive: 2 },
+  wild: { forest: 1, adventure: 1 }, chess: { study: 2 }, draw: { festive: 2 }, four: { study: 1, cosy: 1 }, fleet: { sea: 2 },
 };
 
 export interface Looks {

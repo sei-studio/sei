@@ -14,6 +14,7 @@
  *   - UI-SPEC §Defaults (channel naming)
  */
 
+import type { FleetGame, FourGame } from './quests/boards';
 import type { DrawDone } from './quests/facts';
 import type { QuestsApi } from './quests/view';
 import type { FaceCue, FacepackDevInfo, FacepackManifest } from './facepack';
@@ -61,6 +62,10 @@ import type { DeviceVoiceStatus, DeviceVoiceTrigger } from './deviceVoice';
 export type { ErrorClass } from './errorClasses';
 import type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
 export type { ChessGameState, ChessDownloadProgress, ChessReplayData } from './chessIpc';
+import type { CONNECT4GameState } from './connect4Ipc';
+export type { CONNECT4GameState } from './connect4Ipc';
+import type { BATTLESHIPGameState, BATTLESHIPPlacement } from './battleshipIpc';
+export type { BATTLESHIPGameState } from './battleshipIpc';
 import type {
   DrawAiStroke,
   DrawGameState,
@@ -667,6 +672,8 @@ export interface ChatMessage {
    * model only: `recap`, the companion's own short recap from the session-end
    * call, or, when there is none, `lines`, the last few lines said in the game
    * (chat/playSummary.ts playStory). The renderer shows `text` either way.
+   * A finished board game (Four in a Row, Fleet Battle) carries `result`, who
+   * won and how in one sentence, for the model only.
    */
   event?:
     | {
@@ -679,6 +686,10 @@ export interface ChatMessage {
         /** T904, for the quest book only: how a game of Draw! went (no words, no pictures), and what a shared screen showed (an id of our own list, never a title). */
         draw?: DrawDone;
         watched?: { kind: string; game?: string };
+        /** T904, for the quest book and the island only: the moves of the two board games, never shown to the model (that is `result`). */
+        four?: FourGame;
+        fleet?: FleetGame;
+        result?: string;
       }
     | { kind: 'call'; durationMs: number };
   /**
@@ -1108,6 +1119,8 @@ export interface CallOverlayState {
   muted?: boolean;
   /** 261228: no sound comes from the mic; marks the mute button. */
   micSilent?: boolean;
+  /** 270101 (T912): the call has no microphone; the mute button tries it again. */
+  noMic?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -1188,7 +1201,7 @@ export interface SpokenLineContext {
    */
   replyTiming?: SpokenReplyTiming;
   /**
-   * T888: a line from a game (her game session, chess, Draw!): when what it
+   * T888: a line from a game (her game session, chess, Draw!, a board game): when what it
    * answers happened (Date.now(); bot/brain/causedAt.js). Such a line belongs
    * to no chat turn, so this is how the interrupt button knows it was already
    * under way.
@@ -1372,6 +1385,8 @@ export type BotLifecycle =
       fabricSync?: FabricSyncOutcome;
     }
   | { type: 'chat'; from: string; text: string }
+  /** 270101 (T912): the player wrote in the game's own chat. No text. */
+  | { type: 'player-here' }
   /**
    * Current world action (Party redesign §2/§5): emitted when the brain
    * dispatches a world-acting tool; `name: null` clears it (loop ended). The
@@ -3066,6 +3081,32 @@ export interface RendererApi {
   onDrawAiStroke(cb: (s: DrawAiStroke) => void): Unsubscribe;
   onDrawSnapshotRequest(cb: (r: DrawSnapshotRequest) => void): Unsubscribe;
 
+  // --- Four in a Row minigame (internal id CONNECT4) --- see src/shared/connect4Ipc.ts.
+  CONNECT4Start(characterId: string, opts?: { playerColor?: 'r' | 'y' | 'random' }): Promise<CONNECT4GameState>;
+  CONNECT4GetState(characterId: string): Promise<CONNECT4GameState | null>;
+  CONNECT4Move(characterId: string, column: number): Promise<{ ok: boolean; error?: string; state: CONNECT4GameState }>;
+  CONNECT4Resign(characterId: string): Promise<CONNECT4GameState>;
+  CONNECT4Rematch(characterId: string): Promise<CONNECT4GameState>;
+  /** Run the character's failed turn again (the "Try again" button). */
+  CONNECT4Retry(characterId: string): Promise<CONNECT4GameState>;
+  CONNECT4End(characterId: string): Promise<void>;
+  onCONNECT4State(cb: (state: CONNECT4GameState) => void): Unsubscribe;
+
+  // --- Fleet Battle minigame (internal id BATTLESHIP) --- see src/shared/battleshipIpc.ts.
+  BATTLESHIPStart(characterId: string, opts?: { playerStarts?: boolean }): Promise<BATTLESHIPGameState>;
+  BATTLESHIPGetState(characterId: string): Promise<BATTLESHIPGameState | null>;
+  /** Confirm the player's own fleet (`null` = place it randomly) and start the battle. */
+  BATTLESHIPPlaceFleet(characterId: string, ships: BATTLESHIPPlacement[] | null): Promise<BATTLESHIPGameState>;
+  BATTLESHIPMove(characterId: string, cells: Array<{ row: number; col: number }>): Promise<{ ok: boolean; error?: string; state: BATTLESHIPGameState }>;
+  BATTLESHIPResign(characterId: string): Promise<BATTLESHIPGameState>;
+  BATTLESHIPRematch(characterId: string): Promise<BATTLESHIPGameState>;
+  /** Run the character's failed turn (placement or shot) again. */
+  /** The board has shown the first `shots` shots of the game: the play row and her lines wait for the last one. */
+  BATTLESHIPShown(characterId: string, gameId: string, shots: number): Promise<void>;
+  BATTLESHIPRetry(characterId: string): Promise<BATTLESHIPGameState>;
+  BATTLESHIPEnd(characterId: string): Promise<void>;
+  onBATTLESHIPState(cb: (state: BATTLESHIPGameState) => void): Unsubscribe;
+
   // --- OS permission flows (260929) --- see src/shared/permissionsIpc.ts.
   /** Current OS access status for the microphone or (macOS) Screen Recording. */
   permissionsStatus(kind: OsPermissionKind): Promise<OsPermissionStatus>;
@@ -3393,6 +3434,9 @@ export interface RendererApi {
      *  voice_call_ended (shared/callLines.ts). */
     lines?: CallLines;
   }): Promise<void>;
+  /** 270101 (T912): the call has no microphone, so the player types; false once
+   *  one was picked up. Main tells the companion (voice/callState). */
+  voiceCallMic(args: { characterId: string; noMic: boolean }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
   /**
@@ -3453,6 +3497,9 @@ export interface RendererApi {
    * finishes speaking whatever is queued (the goodbye), then ends the call.
    */
   onVoiceCallEnded(cb: (push: { characterId: string }) => void): Unsubscribe;
+  /** 270101 (T912): the player wrote in the chat of the game this companion is
+   *  in. On a call that is presence, like typing or talking in the app. */
+  onVoicePlayerHere(cb: (push: { characterId: string }) => void): Unsubscribe;
   /** The curated voice pool (labels + vibe blurbs) for the creation picker. */
   voiceListVoices(): Promise<VoiceInfo[]>;
   /**
@@ -4747,6 +4794,32 @@ export const IpcChannel = {
     /** Push: DrawSnapshotRequest — rasterize the canvas and answer. */
     snapshotRequest: 'draw:snapshot-request',
   },
+  // Four in a Row minigame (internal id CONNECT4): protocol details in src/shared/connect4Ipc.ts.
+  CONNECT4: {
+    start: 'CONNECT4:start',
+    getState: 'CONNECT4:get-state',
+    move: 'CONNECT4:move',
+    resign: 'CONNECT4:resign',
+    rematch: 'CONNECT4:rematch',
+    retry: 'CONNECT4:retry',
+    end: 'CONNECT4:end',
+    /** Push: full CONNECT4GameState on every change. */
+    state: 'CONNECT4:state',
+  },
+  // Fleet Battle minigame (internal id BATTLESHIP): protocol details in src/shared/battleshipIpc.ts.
+  BATTLESHIP: {
+    start: 'battleship:start',
+    getState: 'battleship:get-state',
+    placeFleet: 'battleship:place-fleet',
+    move: 'battleship:move',
+    shown: 'battleship:shown',
+    resign: 'battleship:resign',
+    rematch: 'battleship:rematch',
+    retry: 'battleship:retry',
+    end: 'battleship:end',
+    /** Push: full BATTLESHIPGameState on every change. */
+    state: 'battleship:state',
+  },
   // Backseat (260728) — the companion watches a shared window and comments.
   // Protocol details in src/shared/backseatIpc.ts. `tick`, `gate` and
   // `saveClip` all flow renderer -> main because the renderer owns capture and
@@ -4862,6 +4935,7 @@ export const IpcChannel = {
     companionTurn: 'voice:companion-turn',
     /** Invoke: the call has been quiet a while — one companion may start a topic. */
     idleNudge: 'voice:idle-nudge',
+    callMic: 'voice:call-mic',
     /** Invoke: record a call line into a companion's transcript without a reply. */
     observe: 'voice:observe',
     /** Invoke (main window → main): push the always-on-top overlay's state. */
@@ -4872,6 +4946,8 @@ export const IpcChannel = {
     overlayGet: 'voice:overlay-get',
     /** Push (main → renderer): companion hung up via end_call() ({characterId}). */
     callEnded: 'voice:call-ended',
+    /** Push (main → renderer): the player wrote in the game's chat ({characterId}). */
+    playerHere: 'voice:player-here',
     /** Invoke: curated voice pool for the creation picker → VoiceInfo[]. */
     list: 'voice:list',
     /** Invoke: the user's own ElevenLabs voices → OwnVoiceList (261019). */

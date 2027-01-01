@@ -48,6 +48,14 @@ describe('bootstrap yields between the post-window steps (261211, T671)', () => 
     );
   });
 
+  it('yields before each board game service, like the ones around them (T829)', () => {
+    for (const game of ['initCONNECT4Service', 'initBATTLESHIPService']) {
+      const at = src.indexOf(`const { ${game} }`);
+      expect(at).toBeGreaterThan(0);
+      expect(src.slice(at - 60, at)).toContain('await yieldToMainLoop();');
+    }
+  });
+
   it('registers the handlers and opens the IPC gate with no yield after the dashboards', () => {
     const tail = between('initMcDashboardService({', 'openIpcGate();');
     expect(tail).not.toContain('yieldToMainLoop');

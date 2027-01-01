@@ -14,7 +14,9 @@ import type { IslandDesktopTown } from '../../shared/islandDesktop';
 import { getCurrentAuthState } from '../auth/authState';
 import { getBackseatState } from '../backseat/backseatService';
 import { getCharacter } from '../characterStore';
+import { BATTLESHIP_GAME_NAME, isBATTLESHIPActive } from '../battleship/battleshipService';
 import { isChessActive } from '../chess/chessService';
+import { CONNECT4_GAME_NAME, isCONNECT4Active } from '../connect4/connect4Service';
 import { loadConfig } from '../configStore';
 import { isDrawActive } from '../draw/drawService';
 import { paths } from '../paths';
@@ -26,7 +28,8 @@ import { partyCards, type PartyCard } from './partyCards';
 import { traitsOf } from './islandFacts';
 import { growsFor, initTown, townBuilt, townForDesk, townReport } from './town';
 
-export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; share: boolean; call: boolean }): TownDoing | null {
+/** `board`: the name of another game of ours that is open with her. */
+export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; draw: boolean; board?: string | null; share: boolean; call: boolean }): TownDoing | null {
   if (o.share) return { kind: 'share' };
   const s = o.status;
   if (s?.kind === 'online' || s?.kind === 'connecting') {
@@ -34,8 +37,11 @@ export function doingFrom(o: { status: BotStatus | undefined; chess: boolean; dr
   }
   if (o.chess) return { kind: 'chess' };
   if (o.draw) return { kind: 'draw' };
+  if (o.board) return { kind: 'board', game: o.board };
   return o.call ? { kind: 'call' } : null;
 }
+
+const boardOf = (id: string): string | null => (isCONNECT4Active(id) ? CONNECT4_GAME_NAME : isBATTLESHIPActive(id) ? BATTLESHIP_GAME_NAME : null);
 
 export function wireTown(deps: { statusOf(characterId: string): BotStatus | undefined; send(channel: string, payload: unknown): void; changed?(): void }): { people(): Promise<QuestPerson[]>; forDesk(): Promise<Omit<IslandDesktopTown, 'season'> | null> } {
   const cards = partyCards({ dir: () => paths.charactersDir(), read: getCharacter });
@@ -63,7 +69,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
     report: townReport,
   });
   const doingOf = (id: string): TownDoing | null =>
-    doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), share: getBackseatState(id) !== null, call: isCallActive(id) });
+    doingFrom({ status: deps.statusOf(id), chess: isChessActive(id), draw: isDrawActive(id), board: boardOf(id), share: getBackseatState(id) !== null, call: isCallActive(id) });
   initTown({
     config: loadConfig,
     party: async (cfg) => (await party(cfg)).map((c) => ({ id: c.id, name: c.name, created: c.created, traits: traitsOf(c.id, { look: lookOf(cfg, c.id), about: c.about }) })),

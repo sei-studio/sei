@@ -12,6 +12,8 @@ export interface Local {
   /** Minutes east of UTC, from when on. A trip does not move yesterday evening to another day. */
   zones: [from: number, offset: number][];
   draw: { last: number; run: number; guess3: { n: number; since: number }; shown3: { n: number; since: number } };
+  /** The last round of Four in a Row, with anybody: when it ended, and when it began if the player won it, else 0. */
+  four: { last: number; won: number };
   /** Names in Minecraft: `me` was said by the player, `alone` was the only person there once, `others` are not the player. */
   names: { me: string[]; alone: string[]; others: string[] };
   /** Which one is you? With what waits for the answer. */
@@ -29,7 +31,7 @@ export interface Seasons {
   winter: { at: number; missed: number; died: boolean } | null;
 }
 export const emptyLocal = (): Local => ({
-  read: {}, zones: [], draw: { last: 0, run: 0, guess3: { n: 0, since: 0 }, shown3: { n: 0, since: 0 } },
+  read: {}, zones: [], draw: { last: 0, run: 0, guess3: { n: 0, since: 0 }, shown3: { n: 0, since: 0 } }, four: { last: 0, won: 0 },
   names: { me: [], alone: [], others: [] }, ask: null, winters: {},
 });
 
@@ -45,12 +47,13 @@ export const isGameName = (v: unknown): v is string => typeof v === 'string' && 
 const names = (v: unknown): string[] => list(v).filter(isGameName).slice(-MOST_NAMES);
 
 export function readLocal(raw: unknown): Local {
-  const l = rec(raw), draw = rec(l.draw), who = rec(l.names), ask = rec(l.ask);
+  const l = rec(raw), draw = rec(l.draw), four = rec(l.four), who = rec(l.names), ask = rec(l.ask);
   const part = (v: unknown): { n: number; since: number } => ({ n: num(rec(v).n), since: num(rec(v).since) });
   return {
     read: Object.fromEntries(Object.entries(rec(l.read)).filter(([, at]) => num(at) > 0)) as Record<string, number>,
     zones: list(l.zones).filter((z): z is [number, number] => Array.isArray(z) && z.length === 2 && z.every((n) => typeof n === 'number' && Number.isFinite(n))).slice(-20),
     draw: { last: num(draw.last), run: num(draw.run), guess3: part(draw.guess3), shown3: part(draw.shown3) },
+    four: { last: num(four.last), won: num(four.won) },
     names: { me: names(who.me), alone: names(who.alone), others: names(who.others) },
     ask: names(ask.names).length
       ? {
@@ -208,6 +211,7 @@ export function joinLocal(mine: Local, old: Local): Local {
     ...mine,
     zones: mine.zones.length ? mine.zones : old.zones,
     draw: { last: Math.max(mine.draw.last, old.draw.last), run: mine.draw.last >= old.draw.last ? mine.draw.run : old.draw.run, guess3: part('guess3'), shown3: part('shown3') },
+    four: mine.four.last >= old.four.last ? mine.four : old.four,
     names: { me, alone, others },
     ask: names_.length ? { names: names_, deeds: [...deeds.values()].sort((a, b) => a.at - b.at).slice(-MOST_DEEDS) } : null,
     winters: Object.fromEntries(Object.entries(winters).sort((a, b) => a[1].at - b[1].at).slice(-MOST_WORLDS)),

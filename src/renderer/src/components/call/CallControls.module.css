@@ -91,6 +91,33 @@
   opacity: 0.88;
 }
 
+/* No microphone (270101): not a choice of the player's, so not lit like a
+ * mute. The icon is faint and the pill still answers a press. */
+.pillBtnNoMic svg {
+  opacity: 0.5;
+}
+
+/* One is being opened for it: the first time the speech model loads too. */
+.pillBtnOpening svg {
+  animation: micOpening 1.2s ease-in-out infinite alternate;
+}
+
+@keyframes micOpening {
+  from {
+    opacity: 0.35;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pillBtnOpening svg {
+    animation: none;
+    opacity: 0.8;
+  }
+}
+
 /* The distinct red hang-up pill, slightly wider than the toggles. */
 .pillBtnHangup {
   width: 76px;

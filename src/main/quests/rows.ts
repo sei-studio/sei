@@ -1,7 +1,7 @@
 /** From the rows of a transcript to what the quests need (T904). What counts at all is the island's own rule (shared/grow `judge`), so there is one. */
 import { judge, LEAST_MOVES, type Fact } from '../../shared/grow';
 import type { ChatMessage } from '../../shared/ipc';
-import { chessDone, drawDone, type Facts, type Sit } from '../../shared/quests';
+import { chessDone, drawDone, fleetDone, fourDone, type Facts, type Sit } from '../../shared/quests';
 import { classifyWatched } from '../backseat/watchedGame';
 import { factsInPieces } from '../town/growFacts';
 import { clearlyWon } from './chessWon';
@@ -37,6 +37,14 @@ export async function questFacts(who: string, all: readonly ChatMessage[], date:
       if (e.draw && f.kind === 'draw') {
         s.draw = drawDone(e.draw) ?? undefined;
         if (!s.draw) bad();
+      }
+      if (e.four && f.kind === 'four') {
+        s.four = fourDone(e.four) ?? undefined;
+        if (!s.four) bad();
+      }
+      if (e.fleet && f.kind === 'fleet') {
+        s.fleet = fleetDone(e.fleet) ?? undefined;
+        if (!s.fleet) bad();
       }
       if (f.kind === 'watch') {
         // Before T904 the row has only the name of the game's tile, and nothing when the player just shared a window.

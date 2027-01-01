@@ -65,7 +65,7 @@ import { worldWaitCauseProps } from './launcherSeen';
 import { createDontStarveGameModule } from './games/dontstarve';
 import { createStardewGameModule } from './games/stardew';
 import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
-import { isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
+import { callHasNoMic, isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
@@ -1206,13 +1206,15 @@ const QUIT_SURFACE_END_TIMEOUT_MS = 1500;
 const QUIT_WRITE_DRAIN_MS = 1500;
 
 /**
- * End chess, Draw! and backseat for a quit so each sends its `_ended` event
+ * End chess, Draw!, Four in a Row, Fleet Battle and backseat for a quit so each sends its `_ended` event
  * (reason 'app_quit') before the analytics flush. Bounded; never throws.
  */
 async function endGameSurfacesForQuit(): Promise<void> {
   const ends = Promise.allSettled([
     (async () => (await import('./chess/chessService')).endAllChess('app_quit'))(),
     (async () => (await import('./draw/drawService')).endAllDraw('app_quit'))(),
+    (async () => (await import('./connect4/connect4Service')).endAllCONNECT4('app_quit'))(),
+    (async () => (await import('./battleship/battleshipService')).endAllBATTLESHIP('app_quit'))(),
     (async () => (await import('./backseat/backseatService')).endAllBackseat('app_quit'))(),
   ]);
   await Promise.race([ends, new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS))]);
@@ -1701,9 +1703,13 @@ async function bootstrap(): Promise<void> {
     // Voice calls (260705): lets summon-ready re-apply an open call to a bot
     // that spawned mid-call (launch()-from-a-call handoff).
     isVoiceCallActive: isCallActive,
+    callHasNoMic,
     // Voice calls (260705): the in-game bot called end_call() — hang up the
     // player's call (the renderer finishes speaking the goodbye first).
     onCallEndRequested: endVoiceCallFromCompanion,
+    onPlayerHere: (characterId) => {
+      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.voice.playerHere, { characterId });
+    },
     // P0 failed-summon diagnostics (260720): ship a REDACTED diagnostic to
     // PostHog at each terminal summon failure. Replaces the old thin
     // summon_failed capture in broadcastStatus — same event name for dashboard
@@ -1886,6 +1892,39 @@ async function bootstrap(): Promise<void> {
     });
   }
 
+  // Four in a Row minigame: module-state deps for src/main/connect4/connect4Service.
+  // Mutually exclusive with Minecraft (isSummoned gate), same as chess and Draw!.
+  await yieldToMainLoop();
+  {
+    const { initCONNECT4Service } = await import('./connect4/connect4Service');
+    initCONNECT4Service({
+      pushState: (state) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IpcChannel.CONNECT4.state, state);
+        }
+      },
+      pushChatMessage,
+      isSummoned: (id) => supervisor?.isActive(id) ?? false,
+    });
+  }
+
+  // Fleet Battle minigame: module-state deps for src/main/battleship/battleshipService.
+  // Mutually exclusive with Minecraft (isSummoned gate), same as chess and Draw!.
+  await yieldToMainLoop();
+  {
+    const { initBATTLESHIPService } = await import('./battleship/battleshipService');
+    const send = (channel: string, payload: unknown): void => {
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.send(channel, payload);
+      }
+    };
+    initBATTLESHIPService({
+      pushState: (state) => send(IpcChannel.BATTLESHIP.state, state),
+      pushChatMessage,
+      isSummoned: (id) => supervisor?.isActive(id) ?? false,
+    });
+  }
+
   // Minecraft dashboard (260721): push deps for src/main/mcDashboard.
   await yieldToMainLoop();
   initMcDashboardService({
@@ -1953,16 +1992,26 @@ async function bootstrap(): Promise<void> {
     void import('./seilink/host/selfTest').then((m) => m.runSeilinkSelfTest({ getMainWindow: () => mainWindow }));
   }
   // 261104 SeiLink AI side (src/main/seilink/roomContext.ts): no room line and
-  // no look() while she is in chess, Draw! or a Backseat share (bot games
+  // no look() while she is in chess, Draw!, Four in a Row, Fleet Battle or a Backseat share (bot games
   // arrive as inGame). The room source is the host's room store; it gives a
   // companion a room only when a pack is installed.
   void (async () => {
-    const [{ isChessActive }, { isDrawActive }, { getBackseatState }] = await Promise.all([
-      import('./chess/chessService'),
-      import('./draw/drawService'),
-      import('./backseat/backseatService'),
-    ]);
-    setGameSurfaceProbe((id) => isChessActive(id) || isDrawActive(id) || getBackseatState(id) !== null);
+    const [{ isChessActive }, { isDrawActive }, { getBackseatState }, { isCONNECT4Active }, { isBATTLESHIPActive }] =
+      await Promise.all([
+        import('./chess/chessService'),
+        import('./draw/drawService'),
+        import('./backseat/backseatService'),
+        import('./connect4/connect4Service'),
+        import('./battleship/battleshipService'),
+      ]);
+    setGameSurfaceProbe(
+      (id) =>
+        isChessActive(id) ||
+        isDrawActive(id) ||
+        isCONNECT4Active(id) ||
+        isBATTLESHIPActive(id) ||
+        getBackseatState(id) !== null,
+    );
   })().catch((err) => console.warn(`[seilink] game surface probe not wired: ${(err as Error).message}`));
   // T845: the town of the island home; only in a build that has it.
   if (import.meta.env.VITE_SEI_ISLAND === '1') {
@@ -2568,6 +2617,9 @@ async function bootstrap(): Promise<void> {
     try { (await import('./chess/chessService')).shutdownChess(); } catch { /* best-effort */ }
     // Draw!: clear turn timers and abort any in-flight guess/draw call.
     try { (await import('./draw/drawService')).shutdownDraw(); } catch { /* best-effort */ }
+    // Four in a Row / Fleet Battle: abort any in-flight turn, drop the queues.
+    try { await (await import('./connect4/connect4Service')).shutdownCONNECT4(); } catch { /* best-effort */ }
+    try { await (await import('./battleship/battleshipService')).shutdownBATTLESHIP(); } catch { /* best-effort */ }
     try { for (const mod of listGameModules()) mod.watcher.stop(); } catch { /* best-effort */ }
     // Close the skin server's TCP listener so the port is freed promptly.
     // Bounded (261031): stop() drops idle keep-alive sockets and gives up

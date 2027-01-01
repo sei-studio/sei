@@ -84,10 +84,10 @@ export const QUEST_NAMES: Readonly<Record<string, string>> = {
   'fleet.win': 'Win a battle',
   'fleet.first_shot': 'Hit something with your very first shot',
   'fleet.three_hits': 'Hit three times in a row',
-  'fleet.smallest_first': 'Sink their smallest boat first',
-  'fleet.last_boats': 'Come down to the last boat on both sides',
-  'fleet.one_left': 'Win with one boat left',
-  'fleet.none_lost': 'Win without losing a boat',
+  'fleet.smallest_first': 'Sink their smallest ship first',
+  'fleet.last_boats': 'Come down to the last ship on both sides',
+  'fleet.one_left': 'Win with one ship left',
+  'fleet.none_lost': 'Win without losing a ship',
   'backseat.new_game': 'Show someone a game that is new to them',
   'backseat.come_back': 'Come back to a game with the same companion',
   'backseat.moment': 'Save a moment',
@@ -115,6 +115,5 @@ export const TITLE_NAMES: Readonly<Record<string, string>> = {
 
 export const NEEDS_TEXT: Readonly<Record<Needs, string>> = {
   stardew_mod: 'Our farm helper cannot see this yet.',
-  game_missing: 'This game is not in Sei yet.',
   not_proven: 'Not in this version yet.',
 };

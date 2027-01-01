@@ -137,6 +137,10 @@ export const VOICE_CALL_PRIMER_BASE =
 /** The voice-call primer with the say()-first sentence, for surfaces that speak through say(). */
 export const VOICE_CALL_PRIMER = VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST
 
+/** Follows the primer while the call has no microphone (270101, T912). One
+ * fact, so she neither asks whether they can hear her nor wonders at the quiet. */
+export const NO_MIC_NOTE = 'The player has no microphone right now, so they type to you. They hear you fine.'
+
 
 // =============================================================================
 // 3. MINECRAFT SURFACE

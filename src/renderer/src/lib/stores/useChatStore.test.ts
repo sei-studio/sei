@@ -83,6 +83,15 @@ describe('useChatStore.load — loading flag lifecycle', () => {
     expect(store.getState().messages['c1']).toHaveLength(2);
   });
 
+  it('shows a line typed before the chat was ever opened once, and the same words said again twice', async () => {
+    const store = await loadStore();
+    const line = (id: string, ts: number, text = 'hi'): ChatMessage => ({ id, role: 'user', text, ts, voice: true, typed: true });
+    store.setState({ messages: { c1: [line('local-1', 10_000), line('local-2', 20_000), line('local-3', 30_000, 'not saved yet')] } });
+    chatHistoryMock.mockResolvedValue([line('old', 1_000), line('d1', 10_020), line('d2', 20_020)]);
+    await store.getState().load('c1');
+    expect(store.getState().messages['c1'].map((m) => m.id)).toEqual(['old', 'd1', 'd2', 'local-3']);
+  });
+
   it('clears loading before the greeting turn — greeting drives awaiting', async () => {
     chatHistoryMock.mockResolvedValue([]); // empty transcript → greeting path
     const g = deferred<ChatMessage[]>();
@@ -201,6 +210,48 @@ describe('useChatStore — paced arrival for pushed bubbles', () => {
         message: { id: 'sys', role: 'system', text: 'Marv joined your world.', ts: 0 },
       });
       expect(store.getState().messages['c1']).toHaveLength(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts a play row that comes late above what was typed after the game ended, as the history has it (T829)', async () => {
+    const store = await loadStore();
+    const user = (id: string, ts: number): ChatMessage => ({ id, role: 'user', text: id, ts });
+    store.setState({ messages: { c1: [user('before', 100), user('did I win?', 300), user('hello?', 400)] } });
+    pushHandler({ characterId: 'c1', message: { id: 'row', role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } } });
+    expect(store.getState().messages.c1.map((m) => m.id)).toEqual(['before', 'row', 'did I win?', 'hello?']);
+    // Only over the player's own last lines: hers stay where they are.
+    store.setState({ messages: { c1: [companion('hers', 'gg')].map((m) => ({ ...m, ts: 900 })) } });
+    pushHandler({ characterId: 'c1', message: { id: 'row2', role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } } });
+    expect(store.getState().messages.c1.map((m) => m.id)).toEqual(['hers', 'row2']);
+  });
+
+  it('a play row waits behind her lines that are still being typed, for her only, and never outlives a cleared queue (T829)', async () => {
+    vi.useFakeTimers();
+    try {
+      const store = await loadStore();
+      const row = (id: string): ChatMessage => ({ id, role: 'system', text: 'You played', ts: 200, event: { kind: 'play', game: 'Fleet Battle', durationMs: 1 } });
+      const ids = (c: string): string[] => (store.getState().messages[c] ?? []).map((m) => m.id);
+      pushHandler({ characterId: 'c1', message: companion('answer', 'hi') });
+      pushHandler({ characterId: 'c1', message: row('row') });
+      pushHandler({ characterId: 'c1', message: companion('last', 'gg') });
+      pushHandler({ characterId: 'c2', message: row('other') });
+      expect(ids('c1')).toEqual([]);
+      expect(ids('c2')).toEqual(['other']);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ids('c1')).toEqual(['answer', 'row']);
+      await vi.advanceTimersByTimeAsync(600);
+      expect(ids('c1')).toEqual(['answer', 'row', 'last']);
+      expect(store.getState().awaiting.c1).toBe(false);
+
+      // Another account: the old row is dropped with its lines, a new one lands at once.
+      pushHandler({ characterId: 'c1', message: companion('old', 'hi') });
+      pushHandler({ characterId: 'c1', message: row('old row') });
+      store.getState().resetForScope();
+      pushHandler({ characterId: 'c1', message: row('new row') });
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(ids('c1')).toEqual(['new row']);
     } finally {
       vi.useRealTimers();
     }

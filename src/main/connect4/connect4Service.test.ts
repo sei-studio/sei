@@ -1,0 +1,782 @@
+/**
+ * Four in a Row service (261127): the character plays its own moves.
+ *
+ * Real board, real fsm.js queue, real board-turn runner (persona prompt,
+ * thread, tool_result blocks), real chat store in a temp profile. Only the
+ * provider is scripted (the service's test seam), plus the character/config
+ * reads, analytics and the usage-limit popup.
+ *
+ * What is pinned:
+ *   - rules: drop, four in a row in every direction, full column;
+ *   - the character's column comes ONLY from its play() call: a rejected
+ *     column goes back as an is_error tool_result, a turn without a legal
+ *     move is retried and then stops in aiTurnFailed. No engine move, ever;
+ *   - Try again runs the turn again;
+ *   - fatal errors (auth) stop after one attempt;
+ *   - a stale turn (game ended under it) never lands a move;
+ *   - table talk is the move tool's say field and lands with the move, never
+ *     without it; plain text on a move turn is private;
+ *   - analytics shape (engine_moves always 0).
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { _setUserDataOverride } from '../paths';
+import * as chatStore from '../chat/chatStore';
+import { observeVoiceLine } from '../chat/chatService';
+import { drainScopedWrites } from '../profile/scopeBarrier';
+import type { ChatMessage } from '../../shared/ipc';
+import type { CONNECT4GameState } from '../../shared/connect4Ipc';
+import type { LlmCallParams, LlmProvider, LlmResult } from '../llm/types';
+
+const { getCharacterSpy, popupSpy, captureSpy, foldSpy } = vi.hoisted(() => ({
+  getCharacterSpy: vi.fn(),
+  popupSpy: vi.fn(),
+  captureSpy: vi.fn(),
+  foldSpy: vi.fn(),
+}));
+vi.mock('../characterStore', () => ({ getCharacter: getCharacterSpy }));
+vi.mock('../configStore', () => ({ loadConfig: vi.fn(async () => ({ preferred_name: 'Player' })) }));
+vi.mock('../chat/usageLimit', () => ({ raiseUsageLimitPopup: popupSpy }));
+vi.mock('../analytics', () => ({
+  capture: captureSpy,
+  captureSurfaceError: vi.fn(),
+  surfaceErrorClass: () => 'unknown',
+}));
+vi.mock('../chat/continuity', async (orig) => ({
+  ...(await orig<typeof import('../chat/continuity')>()),
+  foldIfDue: foldSpy,
+}));
+
+import {
+  initCONNECT4Service,
+  startCONNECT4,
+  playerMove,
+  retryAiTurn,
+  resign,
+  rematch,
+  endCONNECT4,
+  handlePlayerChat,
+  getCONNECT4State,
+  isWinningPiece,
+  winningLineText,
+  dropRow,
+  linesText,
+  laterFoursText,
+  standingText,
+  tableText,
+  fourLineWords,
+  underWinColumns,
+  reactionText,
+  winningColumns,
+  __setConnect4TestHooks,
+  __resetConnect4ForTests,
+} from './connect4Service';
+import { loadConfig } from '../configStore';
+
+const CHAR = '44444444-4444-4444-8444-444444444444';
+let dir: string;
+let pushed: CONNECT4GameState[];
+let chatPushed: ChatMessage[];
+let calls: LlmCallParams[];
+type FakeReply = { content: Array<Record<string, unknown>> };
+type Reply = (p: LlmCallParams, i: number) => Promise<FakeReply> | FakeReply;
+let reply: Reply;
+
+function toolUse(name: string, input: unknown, id = `tu_${Math.random().toString(36).slice(2, 8)}`) {
+  return { type: 'tool_use' as const, id, name, input };
+}
+function text(t: string) {
+  return { type: 'text' as const, text: t, citations: null };
+}
+
+const provider: LlmProvider = {
+  kind: 'anthropic',
+  model: 'test-model',
+  backend: 'local' as LlmProvider['backend'],
+  vision: 'no' as unknown as LlmProvider['vision'],
+  streaming: false,
+  async call(params) {
+    // Snapshot: the runner keeps mutating its messages array.
+    calls.push(JSON.parse(JSON.stringify(params)));
+    const r = await reply(params, calls.length - 1);
+    return {
+      content: r.content,
+      toolUses: [],
+      text: '',
+      usage: { input_tokens: 1, output_tokens: 1 },
+      stopReason: 'end_turn',
+    } as unknown as LlmResult;
+  },
+};
+
+async function waitFor<T>(fn: () => T | undefined | null | false, ms = 4000): Promise<T> {
+  const t0 = Date.now();
+  for (;;) {
+    const v = fn();
+    if (v) return v as T;
+    if (Date.now() - t0 > ms) throw new Error('waitFor timed out');
+    await new Promise((r) => setTimeout(r, 5));
+  }
+}
+
+const state = (): CONNECT4GameState => getCONNECT4State(CHAR)!;
+const aiPieces = (s: CONNECT4GameState): number =>
+  s.board.flat().filter((c) => c !== null && c !== s.playerColor).length;
+const events = (name: string): Array<Record<string, unknown>> =>
+  captureSpy.mock.calls.filter((c) => c[0] === name).map((c) => c[1] as Record<string, unknown>);
+
+/** Every tool_use in a request is answered by a tool_result in the next message. */
+function assertToolResultsPaired(p: LlmCallParams): void {
+  const msgs = p.messages as Array<{ role: string; content: unknown }>;
+  msgs.forEach((m, i) => {
+    if (m.role !== 'assistant' || !Array.isArray(m.content)) return;
+    const ids = (m.content as Array<{ type: string; id?: string }>).filter((b) => b.type === 'tool_use').map((b) => b.id);
+    if (!ids.length) return;
+    const next = msgs[i + 1];
+    expect(next?.role).toBe('user');
+    expect(Array.isArray(next?.content)).toBe(true);
+    const resultIds = (next!.content as Array<{ type: string; tool_use_id?: string }>)
+      .filter((b) => b.type === 'tool_result')
+      .map((b) => b.tool_use_id);
+    expect(resultIds).toEqual(ids);
+  });
+}
+
+async function rmTemp(target: string): Promise<void> {
+  for (let i = 0; ; i++) {
+    try {
+      await rm(target, { recursive: true, force: true });
+      return;
+    } catch (err) {
+      if (i >= 20) throw err;
+      await new Promise((r) => setTimeout(r, 25));
+    }
+  }
+}
+
+beforeEach(async () => {
+  dir = await mkdtemp(path.join(tmpdir(), 'sei-c4-'));
+  _setUserDataOverride(dir);
+  pushed = [];
+  chatPushed = [];
+  calls = [];
+  initCONNECT4Service({
+    pushState: (s) => pushed.push(s),
+    pushChatMessage: (_id, m) => chatPushed.push(m),
+    isSummoned: () => false,
+  });
+  __setConnect4TestHooks({ provider, sleep: async () => {} });
+  getCharacterSpy.mockImplementation(async () => ({
+    id: CHAR,
+    name: 'Sui',
+    persona: { source: 'teasing', expanded: 'PERSONA' },
+    metadata: {},
+  }));
+  popupSpy.mockReset();
+  popupSpy.mockImplementation(async () => null);
+  captureSpy.mockReset();
+  foldSpy.mockReset();
+  foldSpy.mockImplementation(async () => {});
+  reply = () => ({ content: [toolUse('play', { column: 4 })] });
+});
+
+afterEach(async () => {
+  await endCONNECT4(CHAR);
+  __resetConnect4ForTests();
+  __setConnect4TestHooks({});
+  await drainScopedWrites();
+  _setUserDataOverride(null);
+  await rmTemp(dir);
+});
+
+describe('Four in a Row rules', () => {
+  const empty = (): Array<Array<'r' | 'y' | null>> => Array.from({ length: 6 }, () => Array(7).fill(null));
+  it('finds four across, up, and both diagonals, and nothing for three', () => {
+    const across = empty();
+    for (let c = 1; c <= 4; c++) across[5][c] = 'r';
+    expect(isWinningPiece(across, 5, 4)).toBe(true);
+    expect(isWinningPiece(across, 5, 1)).toBe(true);
+    const up = empty();
+    for (let r = 2; r <= 5; r++) up[r][6] = 'y';
+    expect(isWinningPiece(up, 2, 6)).toBe(true);
+    const diag = empty();
+    for (let i = 0; i < 4; i++) diag[5 - i][i] = 'r';
+    expect(isWinningPiece(diag, 3, 2)).toBe(true);
+    const anti = empty();
+    for (let i = 0; i < 4; i++) anti[2 + i][i] = 'y';
+    expect(isWinningPiece(anti, 5, 3)).toBe(true);
+    expect(winningLineText(across, 5, 2)).toBe('4 across the bottom row, columns 2 to 5');
+    expect(winningLineText(up, 2, 6)).toBe('4 stacked up column 7');
+    expect(winningLineText(diag, 4, 1)).toBe('4 on a diagonal, columns 1 to 4');
+    expect(winningLineText(anti, 3, 1)).toBe('4 on a diagonal, columns 1 to 4');
+    const three = empty();
+    for (let c = 0; c < 3; c++) three[5][c] = 'r';
+    three[5][3] = 'y';
+    expect(isWinningPiece(three, 5, 2)).toBe(false);
+  });
+});
+
+describe('Four in a Row turns', () => {
+  it('the character drops where its play() call says, with its line', async () => {
+    reply = () => ({
+      content: [text('Red took the middle, so I need to stay close.'), toolUse('play', { column: 4, say: 'Bold opening.' })],
+    });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    const r = await playerMove(CHAR, 0);
+    expect(r.ok).toBe(true);
+    await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    const s = state();
+    expect(s.board[5][3]).toBe('y'); // column 4 = index 3, bottom row
+    expect(s.history.map((h) => h.column)).toEqual([0, 3]);
+    // The system prompt carries the persona and the game contract.
+    const sys = JSON.stringify(calls[0].system);
+    expect(sys).toContain('PERSONA');
+    expect(sys).toContain('FOUR IN A ROW');
+    expect(sys).not.toMatch(/Connect ?4|Connect Four|Forza/);
+    // T573: the system prompt vouches for the table; what the table shows does not.
+    expect(sys).toContain('At the start of each of your turns you look at the table with look_at_table().');
+    expect(JSON.stringify(calls[0].messages)).not.toContain('always right');
+    // The turn block shows the board as a grid with named rows and column by
+    // column, in the frame her say is spoken in (T573).
+    const block = JSON.stringify(calls[0].messages);
+    expect(block).toContain('row 1  R . . . . . .');
+    expect(block).toContain('Each column from the bottom up: column 1: Player\'s; column 2: empty');
+    expect(block).toContain("Y = yours, R = Player's");
+    await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text === 'Bold opening'));
+    // Plain text on a move turn is private working-out, never said.
+    expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
+  });
+
+  it('a full column goes back as an is_error tool_result and the model corrects itself', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    // Both sides fill column 1; then the character tries it once more.
+    let triedFull = false;
+    reply = () => {
+      if (dropRow(state().board, 0) !== -1) return { content: [toolUse('play', { column: 1 })] };
+      if (!triedFull) {
+        triedFull = true;
+        return { content: [toolUse('play', { column: 1, say: 'Ugh.' }, 'tu_full')] };
+      }
+      return { content: [text('Column 1 is full, so 2.'), toolUse('play', { column: 2, say: 'Fine, here.' })] };
+    };
+    for (let i = 0; i < 3; i++) {
+      expect((await playerMove(CHAR, 0)).ok).toBe(true);
+      await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    }
+    expect(dropRow(state().board, 0)).toBe(-1);
+    expect((await playerMove(CHAR, 0)).ok).toBe(false); // the player is held to the same rule
+    calls = [];
+    await playerMove(CHAR, 6);
+    await waitFor(() => state().moves === 8 && !state().aiThinking);
+    expect(calls).toHaveLength(2);
+    const msgs = calls[1].messages as Array<{ role: string; content: unknown }>;
+    const last = msgs[msgs.length - 1] as {
+      content: Array<{ type: string; tool_use_id: string; is_error?: boolean; content: string }>;
+    };
+    const tr = last.content.find((b) => b.type === 'tool_result')!;
+    expect(tr.tool_use_id).toBe('tu_full');
+    expect(tr.is_error).toBe(true);
+    expect(tr.content).toMatch(/Column 1 is full/);
+    for (const c of calls) assertToolResultsPaired(c);
+    expect(state().board[5][1]).toBe('y');
+    // Only the line of the call that landed is said; the rejected call's line is dropped.
+    await waitFor(() => chatPushed.find((m) => m.text === 'Fine, here'));
+    expect(chatPushed.find((m) => m.text === 'Ugh')).toBeUndefined();
+    expect(chatPushed.find((m) => m.text.includes('Column 1 is full'))).toBeUndefined();
+  });
+
+  it('no move from the model means a clear failed state, never an engine move; Try again runs it again', async () => {
+    reply = () => ({ content: [text('Hmm, let me think about this one.')] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    const s = state();
+    expect(s.aiTurnFailed).toEqual({ reason: 'no_move', attempts: 3 });
+    expect(s.aiThinking).toBe(false);
+    expect(s.turn).toBe('y'); // still the character's move
+    expect(aiPieces(s)).toBe(0); // nothing was played for it
+    expect(s.moves).toBe(1);
+    // Its talk from a turn with no move never reached the player.
+    expect(chatPushed.filter((m) => m.role === 'companion')).toHaveLength(0);
+    // The player cannot move in its place.
+    expect((await playerMove(CHAR, 0)).ok).toBe(false);
+    expect(events('connect4_turn_failed')[0]).toMatchObject({ reason: 'no_move', attempts: 3 });
+
+    reply = () => ({ content: [toolUse('play', { column: 7 })] });
+    await retryAiTurn(CHAR);
+    await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    expect(state().aiTurnFailed).toBeNull();
+    expect(state().board[5][6]).toBe('y');
+  });
+
+  it('illegal moves on every attempt end as illegal_move', async () => {
+    reply = () => ({ content: [toolUse('play', { column: 9 })] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed!.reason).toBe('illegal_move');
+    expect(aiPieces(state())).toBe(0);
+    // The retry note tells the next attempt why the last one did not count.
+    const lastUser = JSON.stringify(calls[calls.length - 1].messages);
+    expect(lastUser).toContain('Your last try did not count');
+  });
+
+  it('provider errors retry with backoff, then stop; auth stops at once', async () => {
+    reply = () => {
+      throw Object.assign(new Error('500 internal server error'), { status: 500 });
+    };
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed).toEqual({ reason: 'provider_error', attempts: 3 });
+    expect(calls).toHaveLength(3);
+
+    calls = [];
+    reply = () => {
+      throw Object.assign(new Error('401 invalid x-api-key'), { status: 401 });
+    };
+    await retryAiTurn(CHAR);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed).toEqual({ reason: 'auth', attempts: 1 });
+    expect(calls).toHaveLength(1);
+    expect(aiPieces(state())).toBe(0);
+  });
+
+  it('a cloud usage limit raises the popup and stops in credit_wall', async () => {
+    reply = () => {
+      throw Object.assign(new Error('402 payment required'), { status: 402 });
+    };
+    popupSpy.mockImplementation(async () => 'depleted');
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed!.reason).toBe('credit_wall');
+    expect(popupSpy).toHaveBeenCalledWith(expect.anything(), 'connect4', CHAR);
+  });
+
+  it('a dead own key: the failure names it, the chat says so, and resigning asks the model nothing more (T823)', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    calls = [];
+    reply = () => {
+      throw Object.assign(new Error('OWN_KEY_FAILED[openai:refused]: 401 invalid api key'), { status: 401 });
+    };
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    expect(state().aiTurnFailed).toEqual({ reason: 'auth', attempts: 1, ownKey: { kind: 'openai', reason: 'refused' } });
+    // Not silence: the reply rejects like any chat turn, and the chat store names the reason.
+    await expect(handlePlayerChat({ characterId: CHAR, text: 'hello?' })).rejects.toThrow(/OWN_KEY_FAILED\[openai:refused\]/);
+    calls = [];
+    await resign(CHAR);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(calls).toHaveLength(0);
+    expect(foldSpy).not.toHaveBeenCalled();
+  });
+
+  it('a line that starts with her own name tag is said without it (T775)', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    reply = () => ({ content: [toolUse('play', { column: 4, say: 'Sui: Bold opening.' })] });
+    await playerMove(CHAR, 3);
+    await waitFor(() => chatPushed.find((m) => m.role === 'companion' && m.text.startsWith('Bold')));
+    expect(chatPushed.filter((m) => m.role === 'companion').map((m) => m.text)).toEqual(['Bold opening']);
+  });
+
+  it('a move line that fails to land never costs the move or makes a second one', async () => {
+    let failOnce = true;
+    initCONNECT4Service({
+      pushState: (st) => pushed.push(st),
+      pushChatMessage: (_id, m) => {
+        if (m.role === 'companion' && failOnce) {
+          failOnce = false;
+          throw new Error('disk full');
+        }
+        chatPushed.push(m);
+      },
+      isSummoned: () => false,
+    });
+    reply = () => ({ content: [toolUse('play', { column: 3, say: 'There.' })] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 0);
+    await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    expect(aiPieces(state())).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(state().aiTurnFailed).toBeNull();
+  });
+
+  it('a push that throws once the piece is down never moves a second time', async () => {
+    let failOnce = true;
+    initCONNECT4Service({
+      pushState: (st) => {
+        if (failOnce && st.history.some((h) => h.color === 'y')) {
+          failOnce = false;
+          throw new Error('window gone');
+        }
+        pushed.push(st);
+      },
+      pushChatMessage: (_id, m) => chatPushed.push(m),
+      isSummoned: () => false,
+    });
+    reply = () => ({ content: [toolUse('play', { column: 3 })] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 0);
+    await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    expect(aiPieces(state())).toBe(1);
+    expect(calls).toHaveLength(1);
+    expect(state().aiTurnFailed).toBeNull();
+  });
+
+  it('a turn the game ended under never lands its move', async () => {
+    let release!: () => void;
+    reply = (_p, i) =>
+      i === 0
+        ? new Promise((res) => {
+            release = () => res({ content: [toolUse('play', { column: 2, say: 'Got you.' })] });
+          })
+        : { content: [text('Gg.')] };
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => calls.length === 1);
+    await resign(CHAR);
+    release();
+    await new Promise((r) => setTimeout(r, 30));
+    const s = state();
+    expect(s.status).toBe('ended');
+    expect(aiPieces(s)).toBe(0);
+    expect(chatPushed.find((m) => m.text === 'Got you.')).toBeUndefined();
+  });
+
+  it('a rematch is a new game: the old turn cannot touch it', async () => {
+    let release!: () => void;
+    reply = (_p, i) =>
+      i === 0
+        ? new Promise((res) => {
+            release = () => res({ content: [toolUse('play', { column: 2 })] });
+          })
+        : { content: [text('Again then.')] };
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => calls.length === 1);
+    await resign(CHAR);
+    const next = await rematch(CHAR);
+    expect(next.playerColor).toBe('r');
+    release();
+    await new Promise((r) => setTimeout(r, 30));
+    expect(state().moves).toBe(0);
+    expect(events('connect4_game_started').at(-1)).toMatchObject({ rematch: true });
+  });
+
+  it('chat during the game gets a reply that sees the board, and play() there does nothing', async () => {
+    reply = (p) => {
+      const last = JSON.stringify(p.messages[p.messages.length - 1]);
+      if (last.includes('Player just said to you') && last.includes('watch this')) {
+        return { content: [text('Nice try.'), toolUse('play', { column: 1 })] };
+      }
+      return { content: [toolUse('play', { column: 5 })] };
+    };
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    const res = await handlePlayerChat({ characterId: CHAR, text: 'watch this' });
+    expect(res?.streamed).toBe(true);
+    expect(res?.replies.map((m) => m.text)).toEqual(['Nice try']);
+    expect(state().moves).toBe(0); // the chat turn's play() was refused
+    const chatCall = calls[0];
+    // No grid on a chat reply (T568), the board as "yours" / "mine".
+    const sent = JSON.stringify(chatCall.messages);
+    expect(sent).not.toContain('1 2 3 4 5 6 7');
+    expect(sent).toContain('column 1: empty; column 2: empty');
+    expect(sent).toContain('Every column that is not full takes a piece.');
+  });
+
+  it('the say goes out before the piece lands; a chance to make four gets one reaction hop (T568)', async () => {
+    const seen: Array<{ text: string; ai: number }> = [];
+    initCONNECT4Service({
+      pushState: (st) => pushed.push(st),
+      pushChatMessage: (_id, m) => {
+        chatPushed.push(m);
+        if (m.role === 'companion') seen.push({ text: m.text, ai: aiPieces(state()) });
+      },
+      isSummoned: () => false,
+    });
+    let n = 0;
+    reply = (p) => {
+      if (JSON.stringify(p.messages[p.messages.length - 1]).includes('a moment you can say one short line')) {
+        return { content: [text('Column 4 wins it for you, look')] };
+      }
+      n++;
+      return { content: [toolUse('play', { column: 7, say: `Move ${n}` })] };
+    };
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    for (const col of [0, 1, 2]) {
+      await waitFor(() => state().turn === 'r' && !state().aiThinking);
+      await playerMove(CHAR, col);
+    }
+    await waitFor(() => aiPieces(state()) === 3 && state().turn === 'r' && !state().aiThinking);
+    // The comment is written after the turn has passed (T829).
+    await waitFor(() => seen.length === 4);
+    // Quiet positions: one call each. After the third: red can win in 4, yellow in 7.
+    expect(calls).toHaveLength(4);
+    const ask = JSON.stringify(calls[3].messages[calls[3].messages.length - 1]);
+    expect(ask).toContain("Player can win right now with the next piece, in column 4 (four across the bottom row, columns 1 to 4).");
+    expect(ask).toContain('If not, you can make four next, in column 7 (four up column 7).');
+    expect(ask).toContain('What you see now:');
+    expect(ask).not.toContain('Facts the app');
+    // The move turn gives their last piece by name.
+    const turn = JSON.stringify(calls[2].messages[calls[2].messages.length - 1]);
+    expect(turn).toContain("The last piece was Player's: column 3, the bottom row.");
+    expect(turn).toContain('never this move');
+    // T573: the move turn has the spaces that make four and the lines, in the same frame.
+    expect(JSON.stringify(calls[1].messages)).toContain('- Nobody can make four with the next piece.');
+    expect(turn).toContain(
+      "- Player makes four next in column 4 (four across the bottom row, columns 1 to 4) unless your piece goes into column 4 now. Only column 4 stops it.",
+    );
+    expect(turn).toContain("- Player's lines: the longest is 3 across the bottom row, columns 1 to 3 (can still become four, free on one side only, column 4)");
+    expect(turn).toContain('- Your lines: the longest is 2 stacked in column 7 (can still become four)');
+    const third = JSON.stringify(calls[2].messages);
+    expect(third).toContain('(game) Move 5: Player dropped a red piece in column 3 (the bottom row).');
+    expect(third).toContain('(game) Move 4: Sui dropped a yellow piece in column 7 (row 2 from the bottom).');
+    expect(seen).toEqual([
+      { text: 'Move 1', ai: 0 },
+      { text: 'Move 2', ai: 1 },
+      { text: 'Move 3', ai: 2 },
+      { text: 'Column 4 wins it for you, look', ai: 3 },
+    ]);
+  });
+
+  it('reactionText is null on a quiet board and names a two-way threat', () => {
+    const B = (rows: string[]) =>
+      rows.map((r) => r.split(' ').map((x) => (x === '.' ? null : x === 'R' ? 'r' : 'y'))) as Array<Array<'r' | 'y' | null>>;
+    const sides = { ai: 'y' as const, player: 'Ren', me: 'Sui' };
+    const empty = B(Array.from({ length: 6 }, () => '. . . . . . .'));
+    expect(reactionText(empty, sides)).toBeNull();
+    const twoWay = B([
+      '. . . . . . .',
+      '. . . . . . .',
+      '. . . . . . .',
+      '. . . . . . .',
+      '. . . . . . .',
+      '. R R . Y Y Y',
+    ]);
+    expect(winningColumns(twoWay, 'y')).toEqual([3]);
+    const t = reactionText(twoWay, sides)!;
+    expect(t).toContain(
+      "- You make four next in column 4 (four across the bottom row, columns 4 to 7) unless Ren's piece goes into column 4 now. Only column 4 stops it.",
+    );
+    expect(t).not.toContain('Ren can win');
+  });
+
+  it('a config read that throws fails the attempt (then Try again), never a turn stuck on thinking', async () => {
+    vi.mocked(loadConfig).mockRejectedValue(new Error('config unreadable'));
+    try {
+      await startCONNECT4(CHAR, { playerColor: 'r' });
+      await playerMove(CHAR, 3);
+      await waitFor(() => state().aiTurnFailed);
+      expect(state().aiThinking).toBe(false);
+      expect(state().turn).toBe('y');
+      expect(calls).toHaveLength(0); // no model call without a contract
+    } finally {
+      vi.mocked(loadConfig).mockImplementation(async () => ({ preferred_name: 'Player' }) as never);
+    }
+    reply = () => ({ content: [toolUse('play', { column: 2 })] });
+    await retryAiTurn(CHAR);
+    await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    expect(state().aiTurnFailed).toBeNull();
+  });
+
+  it('a chat reply after a failed move knows the move failed and points at Try again', async () => {
+    reply = () => ({ content: [text('Hmm.')] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 3);
+    await waitFor(() => state().aiTurnFailed);
+    calls = [];
+    reply = () => ({ content: [text('Oops, my move broke.')] });
+    await handlePlayerChat({ characterId: CHAR, text: 'your turn?' });
+    const sent = JSON.stringify(calls[0].messages);
+    expect(sent).toContain('your last try did not work');
+    expect(sent).toContain('Try again');
+  });
+
+  it('a win ends the game with one play row and an ended event that counts LLM moves, never engine moves', async () => {
+    // Character (yellow) stacks column 7; player (red) builds column 1.
+    reply = () => ({ content: [toolUse('play', { column: 7 })] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    for (let i = 0; i < 3; i++) {
+      await playerMove(CHAR, 0);
+      await waitFor(() => state().turn === 'r' && !state().aiThinking);
+    }
+    await playerMove(CHAR, 0);
+    expect(state().status).toBe('ended');
+    expect(state().result).toEqual({ winner: 'r', reason: 'connect-four' });
+    const ended = events('connect4_game_ended')[0];
+    expect(ended).toMatchObject({ outcome: 'player', llm_moves: 3, engine_moves: 0, player_moves: 4, failed_turns: 0 });
+    await drainScopedWrites();
+    const row = await waitFor(() => chatPushed.find((m) => m.role === 'system' && m.event?.kind === 'play'));
+    expect(row.text).toContain('Four in a Row');
+    expect((row.event as { game: string }).game).toBe('Four in a Row');
+    expect(foldSpy).toHaveBeenCalledWith(CHAR, 'PERSONA');
+  });
+});
+
+describe('Four in a Row chat replies after the 261128 eval', () => {
+  const lastUser = (p: LlmCallParams): string => JSON.stringify(p.messages[p.messages.length - 1]);
+
+  it('a line sent while its move runs is quoted, goes after the move, and gets the whose-turn fact', async () => {
+    let release!: () => void;
+    const gate = new Promise<void>((r) => (release = r));
+    reply = async (p) => {
+      if (lastUser(p).includes('Player just said to you')) return { content: [text('sure, watch the middle')] };
+      await gate;
+      return { content: [toolUse('play', { column: 4, say: 'center or nothing' })] };
+    };
+    await startCONNECT4(CHAR, { playerColor: 'y' });
+    await waitFor(() => calls.length >= 1); // its opening move is in flight
+    const chat = handlePlayerChat({ characterId: CHAR, text: 'can you teach me as we go?' });
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const res = await chat;
+    expect(res?.replies.map((m) => m.text)).toEqual(['sure, watch the middle']);
+    const chatCall = calls.find((c) => lastUser(c).includes('Player just said to you'))!;
+    const whole = JSON.stringify(chatCall.messages);
+    const at = whole.indexOf('can you teach me as we go?');
+    expect(whole.indexOf('you dropped a red piece in column 4')).toBeLessThan(at);
+    expect(whole.indexOf('center or nothing')).toBeLessThan(at);
+    const block = lastUser(chatCall);
+    expect(block).toContain("It is Player's move. You do not move until Player does.");
+    expect(block).toContain('Player just said to you: \\"can you teach me as we go?\\". You have not answered this yet.');
+    expect(JSON.stringify(chatCall.system)).toContain('never say which column you will play next');
+  });
+
+  it('on its own (failed) turn the chat reply gets the whose-turn fact', async () => {
+    reply = () => ({ content: [text('thinking...')] });
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await playerMove(CHAR, 0);
+    await waitFor(() => state().aiTurnFailed);
+    calls = [];
+    reply = () => ({ content: [text('ugh')] });
+    await handlePlayerChat({ characterId: CHAR, text: 'your go' });
+    expect(lastUser(calls[0])).toContain('It is your move, but your last try did not work');
+  });
+});
+
+describe('a group-call line with another name in it (T871)', () => {
+  const rows = async (): Promise<string[]> => (await chatStore.readAll(CHAR)).filter((m) => m.role === 'user').map((m) => m.text);
+
+  it('is in her transcript once, before what the other one said, and she answers it', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    await observeVoiceLine(CHAR, 'player', 'Lyra, who is winning', { stop: true });
+    await observeVoiceLine(CHAR, 'Lyra', 'you are');
+    calls = [];
+    reply = () => ({ content: [text('hi back')] });
+    const res = await handlePlayerChat({ characterId: CHAR, text: 'Lyra, who is winning', voiceCall: true, order: { asked: 'after', first: 'Lyra', answered: true } });
+    expect(res?.replies.map((m) => m.text)).toEqual(['hi back']);
+    expect(await rows()).toEqual(['Lyra, who is winning', '(Lyra, on the call): you are']);
+    const sent = JSON.stringify(calls[0].messages);
+    expect(sent.split('Lyra, who is winning')).toHaveLength(3); // the talk, and the quote in the ask
+    expect(sent.indexOf('Lyra, who is winning')).toBeLessThan(sent.indexOf('you are'));
+  });
+
+  it('is saved here when she is asked first, or with everybody', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    reply = () => ({ content: [text('hi back')] });
+    await handlePlayerChat({ characterId: CHAR, text: 'Sui, who is winning', voiceCall: true, order: { asked: 'first' } });
+    await handlePlayerChat({ characterId: CHAR, text: 'and now', voiceCall: true });
+    expect(await rows()).toEqual(['Sui, who is winning', 'and now']);
+  });
+
+  it('that overtakes one she is still answering: both are answered in turn, like in chess', async () => {
+    await startCONNECT4(CHAR, { playerColor: 'r' });
+    let go!: () => void;
+    const slow = new Promise<void>((r) => { go = r; });
+    calls = [];
+    reply = async (_p, i) => {
+      if (i === 0) await slow;
+      return { content: [text(i === 0 ? 'to the first' : 'to the second')] };
+    };
+    const one = handlePlayerChat({ characterId: CHAR, text: 'Sui, how do you like it', voiceCall: true, order: { asked: 'first' } });
+    await waitFor(() => calls.length === 1);
+    await observeVoiceLine(CHAR, 'player', 'Lyra, and you', { stop: true });
+    const two = handlePlayerChat({
+      characterId: CHAR, text: 'Lyra, and you', voiceCall: true,
+      order: { asked: 'after', first: 'Lyra', open: [{ text: 'Sui, how do you like it', named: true }] },
+    });
+    go();
+    expect((await one)?.replies.map((m) => m.text)).toEqual(['to the first']);
+    expect((await two)?.replies.map((m) => m.text)).toEqual(['to the second']);
+    expect(calls).toHaveLength(2);
+    expect(await rows()).toEqual(['Sui, how do you like it', 'Lyra, and you']);
+  });
+
+  it('comes from chat:send with its order', async () => {
+    const { readFile } = await import('node:fs/promises');
+    const ipc = await readFile(new URL('../ipc.ts', import.meta.url), 'utf8');
+    expect(/await connect4\.handlePlayerChat\(\{[^}]*\}\)/.exec(ipc)?.[0]).toContain('order: args.order,');
+  });
+});
+
+describe('Four in a Row chat facts (lines, chances to make four)', () => {
+  const B = (rows: string[]) =>
+    rows.map((r) => r.split(' ').map((x) => (x === '.' ? null : x === 'R' ? 'r' : 'y'))) as Array<Array<'r' | 'y' | null>>;
+  const sides = { ai: 'y' as const, player: 'Ren', me: 'Sui' };
+
+  const rows = (...last: string[]) => B([...Array.from({ length: 6 - last.length }, () => '. . . . . . .'), ...last]);
+
+  it('gives each side its lines, longest first, with the free ends named', () => {
+    const board = rows('. . . Y . . .', '. . . R . . .', '. . Y R R Y .');
+    expect(linesText(board, 'y')).toBe('no two in a line yet');
+    expect(linesText(board, 'r')).toBe(
+      'the longest is 2 on a diagonal, from column 4 on row 2 from the bottom to column 5 on the bottom row ' +
+        '(can still become four, free on one side only, column 3)',
+    );
+    // A blocked line is only told when it is the longest one.
+    expect(linesText(rows('. . . . . Y .', 'R Y Y Y R Y .'), 'y')).toBe(
+      'the longest is 3 across the bottom row, columns 2 to 4 (blocked, cannot become four); 2 stacked in column 6 (can still become four)',
+    );
+    expect(linesText(rows('. . . Y Y . .'), 'y')).toContain('free on both sides, columns 3 and 6');
+  });
+
+  it('the table is in two parts that never mix, "you" is her and the player is named', () => {
+    const text = tableText(rows('. . . Y . . .', '. . . R . . .', '. . Y R R Y .'), 'r', sides);
+    const [head, mine, theirs] = text.split('\n\n');
+    expect(head).toBe('- Nobody can make four with the next piece.');
+    expect(mine).toMatch(/^YOUR PIECES \(yellow\)\n- Your lines: no two/);
+    expect(theirs).toMatch(/^REN'S PIECES \(red\)\n- Ren's lines: the longest is 2/);
+    expect(text).not.toMatch(/\b(I|my|mine|they|their)\b/i);
+  });
+
+  describe('where the game stands (T829)', () => {
+    it('one open four: only that column stops it', () => {
+      const one = rows('. . . R . . .', '. R R Y Y Y .');
+      expect(standingText(one, 'r', sides)).toBe(
+        "You make four next in column 7 (four across the bottom row, columns 4 to 7) unless Ren's piece goes into column 7 now. Only column 7 stops it.",
+      );
+      expect(standingText(one, 'y', sides)).toBe('You can win right now with the next piece, in column 7 (four across the bottom row, columns 4 to 7).');
+    });
+
+    it('two open fours: no piece stops it ("you have one move to stop me", said to a lost player)', () => {
+      const b = rows('. . Y Y Y . .');
+      expect(standingText(b, 'r', sides)).toContain('You win on the next move whatever Ren does: column 2');
+      expect(standingText(b, 'r', sides)).toContain('are both open, and one piece can block only one of them.');
+      const theirs = rows('. . R R R . .');
+      expect(standingText(theirs, 'y', sides)).toContain('Ren wins on the next move whatever you do: column 2');
+    });
+
+    it('a block that opens the space above it is no way out', () => {
+      // Red needs column 4 on the bottom row; yellow there opens column 4 row 2, red's second line.
+      const b = rows('R R R . Y . .', 'R R R . Y Y .');
+      expect(standingText(b, 'y', sides)).toContain('after that block Ren can make four in column 4, so Ren wins either way.');
+    });
+
+    it('a piece that hands over the space above it is named', () => {
+      const b = rows('R R R . . . .', 'Y Y R . Y . .');
+      expect(standingText(b, 'y', sides)).toBe('Nobody can make four with the next piece. If your piece goes into column 4, Ren makes four on top of it.');
+    });
+  });
+
+  it('spaces that win only once the column fills up to them', () => {
+    const b = rows('R R R . . . .', 'Y Y R . Y . .');
+    expect(laterFoursText(b, 'r', sides)).toBe(
+      'column 4, row 2 from the bottom (four across row 2 from the bottom, columns 1 to 4), the space right above the next piece ' +
+        'in column 4: if you play there Ren makes four on top, if Ren plays there you can block it',
+    );
+    expect(laterFoursText(b, 'y', sides)).toBe('none');
+  });
+});

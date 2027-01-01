@@ -13,6 +13,21 @@ const play = (game: string, minutes: number, more = {}): ChatMessage => row({ ro
 it('knows every game the app writes, and takes anything else for a shared screen', () => {
   expect(['minecraft', 'stardew', 'dontstarve', 'Chess', 'Draw!', 'Backseat', 'Roblox', 'constructor'].map(kindOfGame)).toEqual(['world', 'farm', 'wild', 'chess', 'draw', 'watch', 'watch', 'watch']);
 });
+it('knows our two board games by the names their services write, and counts only what was written with its moves', async () => {
+  const { CONNECT4_GAME_NAME } = await import('../connect4/connect4Service');
+  const { BATTLESHIP_GAME_NAME } = await import('../battleship/battleshipService');
+  expect([CONNECT4_GAME_NAME, BATTLESHIP_GAME_NAME].map(kindOfGame)).toEqual(['four', 'fleet']);
+  const four = (moves: string, left?: string): ChatMessage => play(CONNECT4_GAME_NAME, 20, { four: { moves, player: 'r', ...(left ? { left } : {}) } });
+  const facts = factsOf('a', [
+    play(CONNECT4_GAME_NAME, 20, { result: 'Ann won.' }), play(BATTLESHIP_GAME_NAME, 20), play(CONNECT4_GAME_NAME, 20, { four: 7 }), play('Chess', 20, { four: { moves: '1213121', player: 'r' } }),
+    four('1213121'), four('14241474'), four('12', 'abandoned'), four('12', 'resign'), four('77353621335564321157', 'resign'),
+  ], 0, 60);
+  expect(facts.map((f) => [f.kind, judge(f).counts, judge(f).won])).toEqual([
+    ['four', false, false], ['fleet', false, false], ['four', false, false], ['chess', false, false], ['four', true, true], ['four', true, false], ['four', false, false], ['four', false, false], ['four', true, false],
+  ]);
+  expect(judge(facts[0]).minutes).toBe(0);
+  // Both services are loaded for their names.
+}, 60_000);
 it('counts typed lines by day, with those typed in a call, and none that were spoken', () => {
   const day = 24 * 60 * MIN;
   const facts = factsOf('a', [row({ ts: T - day }), row({}), row({ ts: T + MIN, voice: true, typed: true }), row({ voice: true }), row({ role: 'companion' })], 0, 60);

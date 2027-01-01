@@ -14,8 +14,8 @@ export type Chapter = 'first' | 'company' | 'days' | 'minecraft' | 'stardew' | '
  * what the game itself says while it runs. `island`: what is on the island. `days`: days with something in the book.
  */
 export type Proof = 'talk' | 'session' | 'board' | 'game' | 'island' | 'days';
-/** `stardew_mod`: our farm mod does not say it yet. `game_missing`: the game is not in the app yet. `not_proven`: nothing the game sends proves it. */
-export type Needs = 'stardew_mod' | 'game_missing' | 'not_proven';
+/** `stardew_mod`: our farm mod does not say it yet. `not_proven`: nothing the game sends proves it. */
+export type Needs = 'stardew_mod' | 'not_proven';
 
 export interface QuestDef {
   id: string;
@@ -30,7 +30,7 @@ export interface QuestDef {
 
 const rows = (chapter: Chapter, list: readonly (readonly [id: string, proof: Proof, points: number, more?: Pick<QuestDef, 'needs' | 'of'>])[]): QuestDef[] =>
   list.map(([id, proof, points, more]) => ({ id: `${chapter}.${id}`, chapter, proof, points, ...more }));
-const mod = { needs: 'stardew_mod' } as const, missing = { needs: 'game_missing' } as const;
+const mod = { needs: 'stardew_mod' } as const;
 
 export const QUESTS: readonly QuestDef[] = [
   ...rows('first', [
@@ -63,12 +63,12 @@ export const QUESTS: readonly QuestDef[] = [
     ['win', 'board', 10], ['riddle', 'board', 10], ['all', 'board', 20], ['one_line', 'board', 30],
   ]),
   ...rows('four', [
-    ['end', 'board', 10, missing], ['win', 'board', 10, missing], ['slanted', 'board', 15, missing], ['revenge', 'board', 10, missing],
-    ['stop_three', 'board', 15, missing], ['six_discs', 'board', 15, missing], ['twice', 'board', 15, missing], ['full_board', 'board', 30, missing],
+    ['end', 'board', 10], ['win', 'board', 10], ['slanted', 'board', 15], ['revenge', 'board', 10],
+    ['stop_three', 'board', 15], ['six_discs', 'board', 15], ['twice', 'board', 15], ['full_board', 'board', 30],
   ]),
   ...rows('fleet', [
-    ['end', 'board', 10, missing], ['win', 'board', 10, missing], ['first_shot', 'board', 10, missing], ['three_hits', 'board', 15, missing],
-    ['smallest_first', 'board', 15, missing], ['last_boats', 'board', 20, missing], ['one_left', 'board', 20, missing], ['none_lost', 'board', 40, missing],
+    ['end', 'board', 10], ['win', 'board', 10], ['first_shot', 'board', 10], ['three_hits', 'board', 15],
+    ['smallest_first', 'board', 15], ['last_boats', 'board', 20], ['one_left', 'board', 20], ['none_lost', 'board', 40],
   ]),
   ...rows('backseat', [
     ['new_game', 'session', 10], ['come_back', 'session', 10], ['moment', 'session', 10], ['not_a_game', 'session', 10],
@@ -104,8 +104,8 @@ const STARS: Partial<Record<Chapter, TitleRule>> = {
   dst: { deed: 'star.no_death', needs: 'not_proven' },
   chess: { deed: 'star.giant' },
   draw: { deed: 'star.ten_in_a_row' },
-  four: { deed: 'star.five', needs: 'game_missing' },
-  fleet: { deed: 'star.unhit', needs: 'game_missing' },
+  four: { deed: 'star.five' },
+  fleet: { deed: 'star.unhit' },
 };
 const LADDER = [['bronze', 3], ['silver', 6], ['gold', 8]] as const;
 const title = (set: TitleDef['set'], rank: Rank, rule: TitleRule): TitleDef => ({ id: `${set}.${rank}`, set, rank, rule });

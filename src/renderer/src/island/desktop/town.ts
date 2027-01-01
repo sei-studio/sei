@@ -7,7 +7,7 @@ import { readKept } from '../looks/kept';
 import { housesOf, townPeople, type Activity } from '../people';
 import type { GrowView, Person } from '../sceneFactory';
 
-const ACTIVITY: Record<TownDoing['kind'], Activity> = { share: 'share', call: 'call', game: 'game', chess: 'game', draw: 'game' };
+const ACTIVITY: Record<TownDoing['kind'], Activity> = { share: 'share', call: 'call', game: 'game', chess: 'game', draw: 'game', board: 'game' };
 
 /** Day from 6 to 19, by the player's own clock. */
 export function timeOfDay(now = new Date()): 'day' | 'night' {

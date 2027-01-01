@@ -16,6 +16,10 @@ State is `useUiStore.gameFullscreen`, and the rule for any NEW game surface is:
   hidden after the game is gone;
 - games hosted in the chat screen's game area get it for free through
   `GameSurface`; a full-page game route (Draw!) mounts `GameChromeRow` itself;
+- Escape leaves it (T829, `lib/escapeFullscreen.ts`, wired in `GameChromeRow`),
+  unless a dialog is open or a handler used the press. **A surface that gives
+  Escape a meaning of its own must call `preventDefault()`** (a held ship, the
+  chess promotion picker), or the same press also leaves fullscreen;
 - a call pressed in a game view starts IN PLACE, so everything the call screen
   says about it must have a home above `GameChromeRow` too: `MicNoSignal` (live
   call) and, since 261231, `CallFailedNotice` (the call never started, e.g. no
@@ -43,6 +47,10 @@ preload bridge but no renderer surface calls it.
   (96px) of chat left snaps into the existing expanded state (the same one
   the "V" toggles) instead of leaving a sliver, and dragging back up leaves
   it. The old 220px chat floor is gone.
+- With the chat hidden (expanded or fullscreen) a dragged split is not applied,
+  and `.mainCol` clips the handle's hit zone. Before 261227 fullscreen kept the
+  dragged height with chat below it, and 3px of hit zone past the bottom gave
+  `<main>` a scrollbar (a grey strip on the right).
 - The composer dock is IN-FLOW below the message list, not floating over it.
   The floating dock's window-coloured band went transparent over a custom app
   background, so the conversation showed under and beside the message box;

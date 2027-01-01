@@ -58,6 +58,13 @@ export interface LlmCallParams {
   /** Forced tool call (chess profile). Mapped per provider; providers with no
    * support fall back to a strong prompt + JSON-parse of the text output. */
   toolChoice?: { type: 'tool'; name: string };
+  /**
+   * T829 (board games): the call is only worth making with its tools. A model
+   * that turns out to have none fails it ("does not support tools") instead of
+   * answering without them. Honored ONLY by the Ollama adapter, the one that
+   * asks again without tools.
+   */
+  needsTools?: boolean;
   stopSequences?: string[];
   /** Anthropic-shaped messages. Non-Anthropic adapters map them. */
   messages: LlmMessage[];
@@ -110,6 +117,12 @@ export interface LlmCallParams {
    */
   onFirstToken?: () => void;
   /**
+   * T829 (board games): called for every piece of output as it is written, so
+   * a caller can tell a slow local model from a stuck one. Honored ONLY by the
+   * Ollama adapter, which then asks for a stream (the result is the same).
+   */
+  onProgress?: () => void;
+  /**
    * 260925 (backseat act spike): extra top-level request fields merged into
    * the Anthropic request as is (e.g. `thinking`, `output_config`). Honored
    * ONLY by the Anthropic adapter and only when set, so every existing call
@@ -146,4 +159,10 @@ export interface LlmProvider {
   vision: VisionVerdict;
   /** True when onTextDelta receives real incremental deltas. */
   streaming: boolean;
+  /**
+   * T829: true once the model has turned a request with tools down, so a
+   * caller can stop asking for a tool call. Only Ollama models do that; absent
+   * = the model takes tools.
+   */
+  toolsRefused?: () => boolean;
 }

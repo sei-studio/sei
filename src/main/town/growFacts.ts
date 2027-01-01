@@ -6,14 +6,23 @@
  *
  * Where the rows come from: calls and Minecraft, Stardew and DST sessions from
  * index.ts (emitCallSession, emitPlaySession), chess from chessService.ts,
- * Draw! from drawService.ts, a shared screen from backseatService.ts.
+ * Draw! from drawService.ts, a shared screen from backseatService.ts, Four in
+ * a Row from connect4Service.ts, Fleet Battle from battleshipService.ts.
  */
 import type { ChatMessage } from '../../shared/ipc';
 import { dateOf, type Fact, type Kind } from '../../shared/grow';
+import { fleetDone, fourDone } from '../../shared/quests/boards';
 
-const GAMES: Record<string, Kind> = { minecraft: 'world', stardew: 'farm', dontstarve: 'wild', Chess: 'chess', 'Draw!': 'draw' };
+const GAMES: Record<string, Kind> = { minecraft: 'world', stardew: 'farm', dontstarve: 'wild', Chess: 'chess', 'Draw!': 'draw', 'Four in a Row': 'four', 'Fleet Battle': 'fleet' };
 /** Any other name in a play row is what was on the shared screen. */
 export const kindOfGame = (game: string): Kind => (Object.hasOwn(GAMES, game) ? GAMES[game] : 'watch');
+
+/** The same for the two that keep their moves. Without them, or with moves that are none: not finished, so it counts for nothing. */
+function boardOf(kind: 'four' | 'fleet', e: { four?: unknown; fleet?: unknown }): Pick<Fact, 'finished' | 'won' | 'moves' | 'gaveUp'> {
+  const four = kind === 'four' ? fourDone(e.four) : null, fleet = kind === 'fleet' ? fleetDone(e.fleet) : null;
+  const d = four ?? fleet;
+  return { finished: !!d && d.left !== 'abandoned', won: d?.won === true, moves: four?.discs ?? fleet?.turns ?? 0, ...(d?.left === 'resign' ? { gaveUp: true } : {}) };
+}
 
 const good = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n);
 
@@ -72,6 +81,7 @@ function* reading(who: string, rows: readonly ChatMessage[], since: number, tz: 
         ...base, kind,
         // A row from before games were kept has no board: that it was played is all there is to say.
         ...(kind === 'chess' ? { finished: !!c?.result && c.result.reason !== 'abandoned', won: !!c && c.result?.winner === c.playerColor, moves: Math.ceil((c?.moves?.length ?? 0) / 2) } : {}),
+        ...(kind === 'four' || kind === 'fleet' ? boardOf(kind, e) : {}),
       });
     }
   }

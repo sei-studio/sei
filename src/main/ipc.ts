@@ -1602,7 +1602,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.chat.send, async (_event, argsRaw: unknown) => {
     // 261106 reply_latency: the player's wait starts when the send arrives
     // (the world-detection pass below is part of it). replyLatency.ts.
-    const sentAt = Date.now();
+    let sentAt = Date.now();
     const args = z
       .object({
         characterId: IdSchema,
@@ -1672,6 +1672,36 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         text: routedText,
       });
       if (handled) return handled;
+    }
+    // Four in a Row and Fleet Battle (261127): same routing as chess while a
+    // game is open, so the reply sees the board. Lines come back streamed
+    // (persisted + pushed by the game's turn runner). Null = no live game.
+    {
+      const connect4 = await import('./connect4/connect4Service');
+      if (connect4.isCONNECT4Active(args.characterId)) {
+        const handled = await connect4.handlePlayerChat({
+          characterId: args.characterId,
+          text: routedText,
+          replyTo: args.replyTo,
+          voiceCall: inCall,
+          typed: args.typed,
+          order: args.order,
+        });
+        if (handled) return handled;
+      }
+      const battleship = await import('./battleship/battleshipService');
+      // Asked without a live game too: one that just ended may still be landing.
+      const askedAt = Date.now();
+      const handled = await battleship.handlePlayerChat({
+        characterId: args.characterId,
+        text: routedText,
+        replyTo: args.replyTo,
+        voiceCall: inCall,
+        typed: args.typed,
+        order: args.order,
+      });
+      if (handled) return handled;
+      sentAt += Date.now() - askedAt; // waiting for the board is not her reply time
     }
     // Fresh world-detection pass before the prompt is built (260703): the
     // "is my world open?" answer must not come from a stale poll. ~60-100ms.
@@ -1804,6 +1834,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
   ipcMain.handle(IpcChannel.chess.rematch, async (_event, idArg: unknown) => {
     const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
     const chess = await import('./chess/chessService');
     return await chess.rematch(id);
   });
@@ -1912,6 +1943,133 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const id = IdSchema.parse(idArg);
     const draw = await import('./draw/drawService');
     await draw.endDraw(id);
+  });
+
+  // ── Four in a Row minigame (internal id CONNECT4) ──────────────────────────
+  // Thin wrappers over src/main/connect4/connect4Service (module state initialized
+  // in main/index.ts). All character-scoped.
+  const CONNECT4MoveArgsSchema = z.object({
+    characterId: IdSchema,
+    column: z.number().int().min(0).max(6),
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.start, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({ characterId: IdSchema, playerColor: z.enum(['r', 'y', 'random']).optional() })
+      .parse(argsRaw);
+    if (!(await personaCloudAllowed(args.characterId, 'minigame'))) throw personaFlaggedError();
+    const { startCONNECT4 } = await import('./connect4/connect4Service');
+    return await startCONNECT4(args.characterId, { playerColor: args.playerColor });
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.getState, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { getCONNECT4State } = await import('./connect4/connect4Service');
+    return getCONNECT4State(id);
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.move, async (_event, argsRaw: unknown) => {
+    const args = CONNECT4MoveArgsSchema.parse(argsRaw);
+    const { playerMove } = await import('./connect4/connect4Service');
+    return await playerMove(args.characterId, args.column);
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.resign, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { resign } = await import('./connect4/connect4Service');
+    return await resign(id);
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.rematch, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
+    const { rematch } = await import('./connect4/connect4Service');
+    return await rematch(id);
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.retry, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
+    const { retryAiTurn } = await import('./connect4/connect4Service');
+    return await retryAiTurn(id);
+  });
+  ipcMain.handle(IpcChannel.CONNECT4.end, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { endCONNECT4 } = await import('./connect4/connect4Service');
+    await endCONNECT4(id);
+  });
+
+  // ── Fleet Battle minigame (internal id BATTLESHIP) ─────────────────────
+  ipcMain.handle(IpcChannel.BATTLESHIP.start, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({
+        characterId: IdSchema,
+        playerStarts: z.boolean().optional(),
+      })
+      .parse(argsRaw);
+    if (!(await personaCloudAllowed(args.characterId, 'minigame'))) throw personaFlaggedError();
+    const { startBATTLESHIP } = await import('./battleship/battleshipService');
+    return await startBATTLESHIP(args.characterId, {
+      playerStarts: args.playerStarts,
+    });
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.getState, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { getBATTLESHIPState } = await import('./battleship/battleshipService');
+    return getBATTLESHIPState(id);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.placeFleet, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({
+        characterId: IdSchema,
+        ships: z
+          .array(
+            z.object({
+              name: z.enum(['carrier', 'battleship', 'cruiser', 'submarine', 'destroyer']),
+              row: z.number().int().min(0).max(9),
+              col: z.number().int().min(0).max(9),
+              horizontal: z.boolean(),
+            }),
+          )
+          .max(5)
+          .nullable(),
+      })
+      .parse(argsRaw);
+    const { placeFleet } = await import('./battleship/battleshipService');
+    return await placeFleet(args.characterId, args.ships);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.move, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({
+        characterId: IdSchema,
+        cells: z.array(z.object({ row: z.number().int().min(0).max(9), col: z.number().int().min(0).max(9) })).min(1).max(10),
+      })
+      .parse(argsRaw);
+    const { playerMove } = await import('./battleship/battleshipService');
+    return await playerMove(args.characterId, args.cells);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.resign, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { resign } = await import('./battleship/battleshipService');
+    return await resign(id);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.rematch, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
+    const { rematch } = await import('./battleship/battleshipService');
+    return await rematch(id);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.shown, async (_event, argsRaw: unknown) => {
+    const args = z
+      .object({ characterId: IdSchema, gameId: z.string().max(64), shots: z.number().int().min(0).max(200) })
+      .parse(argsRaw);
+    const { boardShown } = await import('./battleship/battleshipService');
+    boardShown(args.characterId, args.gameId, args.shots);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.retry, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    if (!(await personaCloudAllowed(id, 'minigame'))) throw personaFlaggedError();
+    const { retryAiTurn } = await import('./battleship/battleshipService');
+    return await retryAiTurn(id);
+  });
+  ipcMain.handle(IpcChannel.BATTLESHIP.end, async (_event, idArg: unknown) => {
+    const id = IdSchema.parse(idArg);
+    const { endBATTLESHIP } = await import('./battleship/battleshipService');
+    await endBATTLESHIP(id);
   });
 
   // ── OS permission flows (260929) ──────────────────────────────────────────
@@ -2716,6 +2874,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     } catch (err) {
       console.warn(`[sei] failed to stamp last_chatted on call state: ${(err as Error).message}`);
     }
+  });
+
+  // 270101 (T912): the player of this call has no microphone, or has one again.
+  ipcMain.handle(IpcChannel.voice.callMic, async (_event, argsRaw: unknown): Promise<void> => {
+    const args = z.object({ characterId: IdSchema, noMic: z.boolean() }).parse(argsRaw);
+    const { isCallActive, setCallNoMic } = await import('./voice/callState');
+    setCallNoMic(args.characterId, args.noMic);
+    // A game's bot holds its own copy, sent along with the call's state.
+    if (isCallActive(args.characterId)) deps.supervisor.setVoiceCall(args.characterId, true);
   });
 
   // Idle conversation starter (260707): the renderer's call-idle timer asks one
@@ -4581,17 +4748,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       // a confusing "syncing pending" delay after acceptance.
       const { invalidateTosCache } = await import('./auth/authState');
       invalidateTosCache();
-      // Privacy re-consent (260720): accepting the current Privacy version
-      // (which discloses analytics + crash diagnostics) re-baselines analytics
-      // consent — clear an opt-out made in this account (one made before
-      // signing in stays, 261227). Only runs
-      // here, on an explicit acceptance click; a normal launch never reaches
-      // this handler. Best-effort: a config-write failure must not fail the
-      // legal acceptance itself.
+      // Never switches analytics on for somebody who switched it off (product
+      // call 270101). Best-effort: a failed write must not fail the acceptance.
       try {
-        const { reenableAnalyticsOnConsent } = await import('./analytics');
-        await reenableAnalyticsOnConsent();
-      } catch { /* non-fatal — the Settings toggle remains available */ }
+        const { recordAnalyticsDefault } = await import('./analytics');
+        await recordAnalyticsDefault();
+      } catch { /* non-fatal */ }
       return { ok: true };
     } catch (err) {
       return { ok: false, message: (err as Error).message };
@@ -5152,6 +5314,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         try { await deps.supervisor.shutdown(); } catch { /* best-effort */ }
         try { (await import('./chess/chessService')).shutdownChess(); } catch { /* best-effort */ }
         try { (await import('./draw/drawService')).shutdownDraw(); } catch { /* best-effort */ }
+        try { (await import('./connect4/connect4Service')).endAllCONNECT4('factory_reset'); } catch { /* best-effort */ }
+        try { (await import('./battleship/battleshipService')).endAllBATTLESHIP('factory_reset'); } catch { /* best-effort */ }
         try { await (await import('./backseat/backseatService')).clearAllBackseat('factory_reset'); } catch { /* best-effort */ }
         // A leftover tray-settings.json (retired tray mode) is the only record
         // that Sei registered a login item: remove the item before the wipe.
@@ -5434,7 +5598,8 @@ export function emitPersonaBlocked(ev: PersonaBlockedEvent): void {
 
 /**
  * 261207 (T643a): end every main-side session of a character whose persona
- * was just refused on cloud: the game bot, chess, Draw! and a backseat share.
+ * was just refused on cloud: the game bot, chess, Draw!, Four in a Row, Fleet
+ * Battle and a backseat share.
  * A voice call is the renderer's to end (it owns the mic and the TTS queue),
  * which it does off the same push. Never throws.
  */
@@ -5449,6 +5614,14 @@ async function endPersonaFlaggedSessions(deps: Pick<IpcHandlerDeps, 'supervisor'
   try {
     const draw = await import('./draw/drawService');
     if (draw.isDrawActive(id)) await draw.endDraw(id);
+  } catch { /* best-effort */ }
+  try {
+    const connect4 = await import('./connect4/connect4Service');
+    if (connect4.isCONNECT4Active(id)) await connect4.endCONNECT4(id);
+  } catch { /* best-effort */ }
+  try {
+    const battleship = await import('./battleship/battleshipService');
+    if (battleship.isBATTLESHIPActive(id)) await battleship.endBATTLESHIP(id);
   } catch { /* best-effort */ }
   try {
     const backseat = await import('./backseat/backseatService');

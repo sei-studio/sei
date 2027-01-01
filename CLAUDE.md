@@ -183,6 +183,8 @@ The detailed notes for each area live in `docs/agents/`. This file stays short s
 | [`docs/agents/guided-first-moment.md`](docs/agents/guided-first-moment.md) | Guided first moment after onboarding |
 | [`docs/agents/chess.md`](docs/agents/chess.md) | Chess minigame: engine, reveal protocol, model download |
 | [`docs/agents/draw.md`](docs/agents/draw.md) | Draw! minigame |
+| [`docs/agents/connect4.md`](docs/agents/connect4.md) | Four in a Row minigame, and the board turn runner it shares with Fleet Battle |
+| [`docs/agents/battleship.md`](docs/agents/battleship.md) | Fleet Battle minigame |
 | [`docs/agents/call-scenes.md`](docs/agents/call-scenes.md) | Call scenes and the backdrop toggle |
 | [`docs/agents/avatar-overlay.md`](docs/agents/avatar-overlay.md) | Avatar overlay (always-on-top call overlay, desktop avatar) |
 | [`docs/agents/seilink-host.md`](docs/agents/seilink-host.md) | WorldLink desktop host: her room as the live wallpaper (native addon, host process, supervisor, CI check) |
@@ -266,8 +268,8 @@ languages from `src/shared/addedLanguageCopy.ts`.
 - `ui_language` is per profile, and signing in moves to another profile.
   `src/main/profile/carrySettings.ts` gives a profile without one the
   signed-out profile's language (sign-in) or the system one (sign-out, account
-  to account), and carries an analytics opt-out made signed out, which
-  accepting the terms does not clear (261227). Any other setting made before
+  to account), and carries an analytics opt-out made signed out (261227).
+  Accepting new terms never clears an opt-out (270101). Any other setting made before
   signing in is not carried.
 - Fonts: under a ja or zh UI, `--sans` puts the OS CJK face FIRST
   (`--sans-ja` / `--sans-zh` in tokens.css, `html:lang()` rules), so Latin

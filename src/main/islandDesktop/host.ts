@@ -4,8 +4,10 @@ import { IpcChannel } from '../../shared/ipc';
 import { restFor, type IslandDesktopTown } from '../../shared/islandDesktop';
 import { normalizeUiLanguage, type UiLanguage } from '../../shared/uiLanguage';
 import { anyBackseat } from '../backseat/backseatService';
+import { anyBATTLESHIP } from '../battleship/battleshipService';
 import { anyChess } from '../chess/chessService';
 import { loadConfig } from '../configStore';
+import { anyCONNECT4 } from '../connect4/connect4Service';
 import { anyDraw } from '../draw/drawService';
 import { loadAnalytics } from '../lazyAnalytics';
 import { paths } from '../paths';
@@ -44,9 +46,11 @@ let notice: Notification | null = null;
 /** Brings the island back when it was on. Settles when that is decided. */
 export async function wireIslandDesktop(deps: IslandDesktopDeps): Promise<IslandDesktop> {
   let trayOn = false;
+  /** Any game, in Sei or in a program of its own: the island rests, and a restart asks first. */
+  const playing = (): boolean => deps.inGame() || anyChess() || anyDraw() || anyCONNECT4() || anyBATTLESHIP();
   /** From the menu, where nothing shows what a restart would end: asks when something runs. */
   const restart = async (): Promise<void> => {
-    if (deps.inGame() || anyChess() || anyDraw() || anyBackseat() || activeCallIds().length > 0) {
+    if (playing() || anyBackseat() || activeCallIds().length > 0) {
       const t = RESTART_TEXT[await language()];
       const { response } = await dialog.showMessageBox({ type: 'question', message: t.title, detail: t.body, buttons: [t.yes, t.no], defaultId: 0, cancelId: 1, noLink: true });
       if (response !== 0) return;
@@ -63,7 +67,7 @@ export async function wireIslandDesktop(deps: IslandDesktopDeps): Promise<Island
     switching: isScopeSwitchPending,
     watch: townOnDesk,
     town: deps.town,
-    rest: () => restFor({ backseat: anyBackseat(), game: deps.inGame() || anyChess() || anyDraw() }),
+    rest: () => restFor({ backseat: anyBackseat(), game: playing() }),
     power: () => ({ battery: powerMonitor.isOnBatteryPower(), idleSeconds: powerMonitor.getSystemIdleTime() }),
     displays: currentDisplays,
     room: () => {

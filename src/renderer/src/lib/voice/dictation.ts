@@ -854,6 +854,15 @@ export async function createDictation(opts: {
    *  the threshold every earlier build used). */
   micDeviceId?: string;
   gateScale?: number;
+  /** 270101 (T912): a mic that is already open, for a call that started
+   *  without one. Used instead of opening `micDeviceId`; closed here when the
+   *  rest of the setup fails. */
+  mic?: { stream: MediaStream; fellBack: boolean };
+  /** 270101 (T912): the call this belongs to is over, or another opening took
+   *  its place. The mic is let go in that moment, not when the model has
+   *  loaded, and this rejects. A model that is loading may finish first, so
+   *  the next call finds it in the cache. */
+  signal?: AbortSignal;
   /** The saved device was missing, so the system default is in use. Fired
    *  once, right after the mic opens. */
   onMicFallback?: () => void;
@@ -939,6 +948,9 @@ export async function createDictation(opts: {
 
   let stream: MediaStream;
   let micFellBack = false;
+  const cut = opts.signal;
+  const isCut = (): boolean => cut?.aborted === true;
+  const cutError = (): unknown => tagCallSetupStage(new DOMException('the call is over', 'AbortError'), 'stt_boot');
   try {
     // Constraints live in micPrefs.micAudioConstraints (261127), shared with
     // the Settings level meter:
@@ -951,7 +963,7 @@ export async function createDictation(opts: {
     //     fixed thresholds can trust, which is the standard choice for
     //     energy-based VAD pipelines.
     // A saved device that is gone opens the system default instead.
-    const opened = await openMicStream(opts.micDeviceId);
+    const opened = opts.mic ?? (await openMicStream(opts.micDeviceId));
     stream = opened.stream;
     micFellBack = opened.fellBack;
   } catch (err) {
@@ -961,15 +973,36 @@ export async function createDictation(opts: {
     // app) share this tag; callSetupFailureProps splits out the refusals.
     throw tagCallSetupStage(err, 'mic_capture');
   }
+  const letGo = (): void => stream.getTracks().forEach((t) => t.stop());
+  const dropWorker = (): void => void ready.then(() => worker?.terminate(), () => worker?.terminate());
+  if (isCut()) {
+    letGo();
+    dropWorker();
+    throw cutError();
+  }
   // Output path is now settled (see onMicReady): anything the caller wants to
   // PLAY can be scheduled from here without the AEC switch swallowing it.
   opts.onMicReady?.();
   if (micFellBack) opts.onMicFallback?.();
 
+  let onCut = (): void => {};
+  const cutShort = new Promise<never>((_, reject) => {
+    onCut = () => {
+      letGo();
+      reject(cutError());
+    };
+  });
+  cutShort.catch(() => {}); // cut later than anybody waits for it
+  cut?.addEventListener('abort', onCut, { once: true });
   try {
-    await ready;
+    await Promise.race([ready, cutShort]);
   } catch (err) {
-    stream.getTracks().forEach((t) => t.stop());
+    cut?.removeEventListener('abort', onCut);
+    if (isCut()) {
+      dropWorker();
+      throw err;
+    }
+    letGo();
     worker?.terminate();
     opts.onStatus('error', (err as Error).message);
     throw tagCallSetupStage(err, 'stt_boot');
@@ -991,19 +1024,23 @@ export async function createDictation(opts: {
     graphSource = graphCtx.createMediaStreamSource(stream);
     workletUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
     await graphCtx.audioWorklet.addModule(workletUrl);
+    if (isCut()) throw cutError();
     graphNode = new AudioWorkletNode(graphCtx, 'sei-vad-capture', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       channelCount: 1,
     });
   } catch (err) {
+    cut?.removeEventListener('abort', onCut);
     if (workletUrl) URL.revokeObjectURL(workletUrl);
     if (graphCtx) void graphCtx.close().catch(() => {});
-    stream.getTracks().forEach((t) => t.stop());
+    letGo();
     worker?.terminate();
     opts.onStatus('error', 'audio capture failed');
     throw tagCallSetupStage(err, 'audio_graph');
   }
+  // From here the caller's stop() is what lets go.
+  cut?.removeEventListener('abort', onCut);
   URL.revokeObjectURL(workletUrl);
   const ctx: AudioContext = graphCtx;
   let source: MediaStreamAudioSourceNode = graphSource;

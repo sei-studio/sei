@@ -36,6 +36,8 @@ export const CALL_STAGES = [
   /** The microphone (with echo cancellation): asked for / open. Renderer. */
   'mic_open',
   'mic_ready',
+  /** 270101 (T912): it would not open, and the call goes on without it. Renderer. */
+  'mic_none',
   /** Dictation is up: local model loaded (if any) and audio graph running. */
   'stt_ready',
   /** The call connected / the companion's first line is audible. */
@@ -74,6 +76,7 @@ export const RENDERER_CALL_STAGES = [
   'stt_local',
   'mic_open',
   'mic_ready',
+  'mic_none',
   'stt_ready',
   'live',
   'first_audio',

@@ -258,7 +258,8 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
     scene.setPaused(paused && !inSight);
     if (!inSight) return;
     // Next to a game or a share the town is a still picture. It has to be the
-    // right one, so it draws for a moment after each change.
+    // right one, so it draws for a moment after each change, and after a panel
+    // beside it opens or goes: the island moves over for that.
     // A slow machine may need longer than that for the first picture.
     let settled = false;
     let seen = false;
@@ -277,7 +278,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
       off();
       window.clearTimeout(timer);
     };
-  }, [scene, paused, inSight, peopleKey]);
+  }, [scene, paused, inSight, peopleKey, layout, panelWho, sideWidth, inView]);
 
   const say = useCallback((line: string | null) => {
     if (!line) return;

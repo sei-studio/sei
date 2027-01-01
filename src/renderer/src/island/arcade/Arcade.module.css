@@ -44,6 +44,15 @@
   line-height: 1;
   border-radius: 4px;
   background: linear-gradient(#101f4500 28%, #101f45c8 68%, #101f45f0);
+  container-type: inline-size;
+}
+
+/* A long word gets smaller, to the size of small text in a small window, and only then goes over two lines. */
+.game span {
+  max-width: 100%;
+  font-size: clamp(16px, calc(100cqw / (var(--letters) * 0.64)), 21px);
+  hyphens: auto;
+  overflow-wrap: anywhere;
 }
 
 .room .play {

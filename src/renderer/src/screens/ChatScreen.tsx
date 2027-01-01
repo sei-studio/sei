@@ -37,14 +37,18 @@ import { useDataStore } from '../lib/stores/useDataStore';
 import { isAppRow, ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
 import { greetingRowReason } from '@shared/greetingFailure';
 import { useChessStore, isChessOpen, isChessReplayOpen } from '../lib/stores/useChessStore';
+import { useConnect4Store, isCONNECT4Open } from '../lib/stores/useConnect4Store';
+import { useBattleshipStore, isBATTLESHIPOpen } from '../lib/stores/useBattleshipStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
 import { useBackseatStore, backseatCapture } from '../lib/stores/useBackseatStore';
 import { ChessPanel } from '../components/chess/ChessPanel';
 import { ChessReplayPanel } from '../components/chess/ChessReplayPanel';
+import { CONNECT4Panel } from '../components/connect4/Connect4Panel';
+import { BattleshipPanel } from '../components/battleship/BattleshipPanel';
 import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { usePanelFrame } from '../lib/panelFrame';
 import { getGameSurface } from '../lib/gameSurfaces';
-import { botGameName } from '../lib/gameLaunch';
+import { botGameName, dropIdleBoardPanels } from '../lib/gameLaunch';
 import { GameSurface } from '../components/GameSurface';
 import { GreetingFailure, GreetingStatus } from '../components/GreetingFailure';
 import { RowBoundary } from '../components/RowBoundary';
@@ -52,6 +56,7 @@ import { BackToSeiOffer } from '../components/BackToSeiOffer';
 import { ChatTopBar } from '../components/ChatTopBar';
 import { sei } from '../lib/ipcClient';
 import { noteComposerTyping } from '../lib/chatPrewarm';
+import { useCallMicStore } from '../lib/voice/callMic';
 import { startOrOpenCall } from '../lib/callLaunch';
 import { portraitSrc } from '../lib/portraitSrc';
 import { pickPalette } from '../lib/portraitPalettes';
@@ -355,6 +360,8 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   // time, tagged with the character it belongs to) lets the layout effect below
   // keep the viewport pinned to the same message after the prepend, instead of
   // the browser keeping scrollTop and visually teleporting to the new oldest row.
+  /** The list sits at its end (kept through a height change, see below). */
+  const atBottomRef = useRef(true);
   const prependAnchorRef = useRef<{ id: string; h: number; t: number } | null>(null);
   const maybeLoadOlder = (): void => {
     const el = listRef.current;
@@ -398,10 +405,24 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     const toBottom = (): void => {
       el.scrollTop = el.scrollHeight;
     };
+    atBottomRef.current = true;
     toBottom();
     const r = requestAnimationFrame(toBottom);
     return () => cancelAnimationFrame(r);
   }, [messages, awaiting, characterId, loading, firstMomentReady, tutorialActive]);
+
+  // 261227: a game opening above the chat (or a return to one) shrinks the list
+  // after the pin above, which left the newest lines below the fold. A list
+  // that was at the bottom stays there while its height changes.
+  useEffect(() => {
+    const el = listRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => {
+      if (atBottomRef.current) el.scrollTop = el.scrollHeight;
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [characterId, loading, firstMomentReady, tutorialActive]);
 
   // Scrollbar auto-hide: the thumb is transparent at rest and shows only
   // while the list is actively scrolling (data-scrolling, cleared after a
@@ -410,6 +431,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   const onListScroll = (): void => {
     const el = listRef.current;
     if (!el) return;
+    atBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32;
     el.dataset.scrolling = 'true';
     if (scrollFadeTimer.current !== null) window.clearTimeout(scrollFadeTimer.current);
     scrollFadeTimer.current = window.setTimeout(() => {
@@ -594,6 +616,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   // game at a time; chess wins a tie.
   const chessOpen = useChessStore((s) => isChessOpen(s, characterId));
   const chessGame = useChessStore((s) => s.games[characterId] ?? null);
+  const connect4Open = useConnect4Store((s) => isCONNECT4Open(s, characterId));
+  const connect4Game = useConnect4Store((s) => s.games[characterId] ?? null);
+  const BATTLESHIPOpen = useBattleshipStore((s) => isBATTLESHIPOpen(s, characterId));
+  const BATTLESHIPGame = useBattleshipStore((s) => s.games[characterId] ?? null);
   // Chess replay (260724): a clicked "You and X played chess" transcript row
   // opens the recorded game in this same slot. Purely local view state; it
   // covers (and never disturbs) any live surface below it in the priority.
@@ -608,6 +634,16 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   useEffect(() => {
     if (!mcOnline) mcDashReset(characterId);
   }, [mcOnline, characterId, mcDashReset]);
+  // A bot coming online takes the game slot: drop an idle board panel (a
+  // launch card or a finished game) that would otherwise sit in front of the
+  // dashboard. Only on the offline -> online edge for the same companion, so
+  // a panel opened while the bot is already online stays.
+  const prevOnline = useRef<{ id: string; online: boolean } | null>(null);
+  useEffect(() => {
+    const prev = prevOnline.current;
+    prevOnline.current = { id: characterId, online: mcOnline };
+    if (mcOnline && prev?.id === characterId && !prev.online) dropIdleBoardPanels(characterId);
+  }, [mcOnline, characterId]);
   // Launch panel (260721): opened by the games picker's tile for a bot-backed
   // game while the bot is offline; it owns the Launch button. Once the bot
   // comes online it hands the same game slot off to the live dashboard.
@@ -621,7 +657,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   const surfaceGame = mcOnline ? (summon?.game ?? 'minecraft') : (launchGame ?? 'minecraft');
   const gameSurface = getGameSurface(surfaceGame);
   const gameSurfaceName = botGameName(surfaceGame);
-  const gameOpen = chessReplayOpen || chessOpen || mcDashOpen || mcLaunchOpen;
+  const gameOpen = chessReplayOpen || chessOpen || connect4Open || BATTLESHIPOpen || mcDashOpen || mcLaunchOpen;
 
   // T630: attachments are a text-chat feature. On a call, with a game open,
   // or while she is in a world (the message goes to the in-game bot) they are
@@ -712,6 +748,16 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
       void useChessStore.getState().end(characterId);
       return;
     }
+    if (connect4Open) {
+      // Ends any game in main (an unfinished one is recorded as abandoned).
+      void useConnect4Store.getState().end(characterId);
+      return;
+    }
+    if (BATTLESHIPOpen) {
+      // Ends any game in main (an unfinished one is recorded as abandoned).
+      void useBattleshipStore.getState().end(characterId);
+      return;
+    }
     if (mcDashOpen || summon?.kind === 'connecting') {
       // Same instant-disconnect path as the presence panel button; the
       // !mcOnline effect above clears the dashboard state afterwards.
@@ -724,9 +770,13 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     ? false
     : chessOpen
     ? chessGame?.status === 'active'
-    : mcDashOpen
-      ? true
-      : summon?.kind === 'connecting';
+    : connect4Open
+      ? connect4Game?.status === 'active'
+      : BATTLESHIPOpen
+        ? BATTLESHIPGame?.status === 'active'
+        : mcDashOpen
+        ? true
+        : summon?.kind === 'connecting';
 
   // Expand-over-chat (260721): the GameSurface bottom-left "V" grows the game
   // area to the full content height, hiding the chat below it.
@@ -745,6 +795,14 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   const gameFullscreen = useUiStore((s) => s.gameFullscreen);
   const setGameFullscreen = useUiStore((s) => s.setGameFullscreen);
   const chatHidden = gameOpen && (gameExpanded || gameFullscreen);
+
+  // 270101 (T912): the call with her has no microphone, so this is where the
+  // player answers. Not out of another box they are writing in.
+  const noMic = useCallMicStore((s) => s.missing !== null) && onCall;
+  useEffect(() => {
+    if (!noMic || chatHidden || document.activeElement?.matches('input, textarea')) return;
+    inputRef.current?.focus();
+  }, [noMic, chatHidden]);
   // 260725: the sizing is a user PREFERENCE, not per-view state. It used to
   // reset on unmount (and on a DM switch), so opening a profile and coming
   // back dropped a full-window game straight back to the half split. Persist
@@ -813,10 +871,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
     applySplitPx(clampSplitPx(cur + (e.key === 'ArrowDown' ? SPLIT_KEY_STEP_PX : -SPLIT_KEY_STEP_PX), total), total);
   };
   // Dragged split, clamped so a later window resize can't starve either side.
-  // Applied only on the open, non-expanded split: the class rules keep owning
-  // the closed (0) and expanded (100%) heights.
+  // Applied only while the chat shows: the class rules keep owning the closed
+  // (0) and full (100%: expanded or fullscreen) heights.
   const gameAreaStyle: React.CSSProperties | undefined =
-    gameOpen && !gameExpanded && gameSplit !== null
+    gameOpen && !chatHidden && gameSplit !== null
       ? {
           height: `clamp(${SPLIT_MIN_GAME_PX}px, ${gameSplit}%, calc(100% - ${SPLIT_COLLAPSE_CHAT_PX}px))`,
         }
@@ -872,6 +930,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 ? t('Chess replay')
                 : chessOpen
                 ? t('Chess')
+                : connect4Open
+                ? t('Four in a Row')
+                : BATTLESHIPOpen
+                ? t('Fleet Battle')
                 : surfaceGame === 'minecraft'
                   ? (mcDashOpen ? t('Minecraft dashboard') : t('Minecraft'))
                   : (mcDashOpen ? t('{game} dashboard', { game: gameSurfaceName }) : gameSurfaceName)
@@ -901,6 +963,10 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                   <ChessReplayPanel characterId={characterId} />
                 ) : chessOpen ? (
                   <ChessPanel characterId={characterId} />
+                ) : connect4Open ? (
+                  <CONNECT4Panel characterId={characterId} />
+                ) : BATTLESHIPOpen ? (
+                  <BattleshipPanel characterId={characterId} />
                 ) : mcDashOpen ? (
                   <gameSurface.DashboardPanel characterId={characterId} />
                 ) : (
@@ -1217,6 +1283,7 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 setDraft(e.target.value);
                 // 261125: keep the chat upstream connection warm for the send.
                 noteComposerTyping(e.target.value);
+                if (onCall) useVoiceStore.getState().noteTyping();
                 // 261124: typing to the companion watching your screen latches
                 // the frames from when you started, so the answer is about
                 // what you were looking at, not the moment you hit Enter.

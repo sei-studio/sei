@@ -28,6 +28,7 @@ import { ZH_AVATARS_261106 } from './zh/avatars261106';
 import { ZH_PROFILE_261107 } from './zh/profile261107';
 import { ZH_PLAYTIME_261110 } from './zh/playtime261110';
 import { ZH_ISLAND_261230 } from './zh/island261230';
+import { ZH_MINIGAMES_261122 } from './zh/minigames261122';
 
 export const ZH: Record<string, string> = {
   ...ZH_COMMON,
@@ -47,6 +48,7 @@ export const ZH: Record<string, string> = {
   ...ZH_PROFILE_261107,
   ...ZH_PLAYTIME_261110,
   ...ZH_ISLAND_261230,
+  ...ZH_MINIGAMES_261122,
 
   // W5 settings (china-compat)
   // Model picker + Test probe (SettingsScreen)
@@ -212,6 +214,10 @@ export const ZH: Record<string, string> = {
   "Sei is not allowed to use your microphone.": "Sei 没有使用麦克风的权限。",
   "Could not open the microphone. Another app may be using it.": "无法打开麦克风，可能有其他应用正在使用。",
   "No sound is coming from your microphone.": "你的麦克风没有传来任何声音。",
+  "No microphone found. You can type instead, and talk as soon as you connect one.": "没有找到麦克风。你可以先打字，接上麦克风后就能直接说话。",
+  "Another app seems to be using your microphone. You can type instead, and press the mic button once it is free.": "好像有其他应用正在使用你的麦克风。你可以先打字，等它空出来后再按麦克风按钮。",
+  "No microphone, press to try again": "没有麦克风，点按重试",
+  "Say something…": "说点什么…",
   "Check microphone": "检查麦克风",
   "Just listening": "我只是听着",
   "The microphone you picked is not connected, so calls use the default one.": "你选择的麦克风未连接，通话将使用默认麦克风。",
