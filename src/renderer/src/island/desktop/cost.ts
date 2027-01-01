@@ -11,11 +11,14 @@ export class Cost {
   private had: number[] = [];
   private worst: number | null = null;
   private since = 0;
+  private anew = false;
 
   /** ms of one picture. A picture of the whole island costs more than one at rest, and those are the ones to go by. */
   note(ms: number, now: number): void {
     if (this.worst !== null && now - this.since > AGAIN_MS) {
-      this.worst = null;
+      // What is known stays until as much is known again, or a slow computer would work at full speed meanwhile.
+      this.anew = true;
+      this.since = now;
       this.had = [];
     }
     this.had.push(ms);
@@ -23,7 +26,8 @@ export class Cost {
     if (this.had.length < ENOUGH) return;
     // The fourth part that took longest begins here: one that was held up for another reason changes nothing.
     const high = [...this.had].sort((a, b) => b - a)[Math.floor(this.had.length / 4)];
-    if (this.worst === null || high > this.worst) {
+    if (this.worst === null || this.anew || high > this.worst) {
+      this.anew = false;
       this.worst = high;
       this.since = now;
     }

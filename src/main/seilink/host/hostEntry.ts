@@ -647,6 +647,7 @@ function reportFirstFrame(): void {
   }
   const v = verifyNow();
   const a = activity.current;
+  log(`first picture (${v.ok ? 'in place' : v.reasons.join(',')})`);
   send({ type: 'first-frame', sinceStartMs: Date.now() - T0, verified: v.ok, hidden: v.hidden, covered: a.covered, paused: a.paused, reasons: v.reasons });
 }
 

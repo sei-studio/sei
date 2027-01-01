@@ -18,8 +18,8 @@ const TOWN_MS = 5000;
 /** The camera rests this long between two rounds, and before the first one. */
 const ROUND_MS = 4000;
 const CLOCK_MS = 60_000;
-/** One picture in this many is measured. */
-const MEASURE = 25;
+/** One picture in this many is measured, at first and once it is known what one costs. */
+const MEASURE = { first: 3, later: 15 };
 /** Another try after the graphics card went away. */
 const RETRY_MS = [1000, 5000, 30_000, 5 * 60_000];
 
@@ -157,7 +157,7 @@ export class DesktopIsland {
 
   private count(): void {
     this.drawn++;
-    if (this.drawn % MEASURE) return;
+    if (this.drawn % (this.cost.ms === null ? MEASURE.first : MEASURE.later)) return;
     const gl = this.canvas?.getContext('webgl2');
     if (!gl) return;
     const was = this.cost.ms,

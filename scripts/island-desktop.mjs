@@ -63,7 +63,7 @@ async function measure(s) {
   return { cpu: Math.round(Object.values(by).reduce((x, y) => x + y, 0) * 10) / 10, by, mb: Math.round(mb) };
 }
 const log = (a) => fs.readFileSync(path.join(path.dirname(path.dirname(path.dirname(a.configFile))), 'IslandDesktopHost/host.log'), 'utf8');
-const firstPicture = (a, n = 1) => until(() => { try { return (log(a).match(/first frame/gi) ?? []).length >= n; } catch { return false; } }, 120_000);
+const firstPicture = (a, n = 1) => until(() => { try { return (log(a).match(/first picture/g) ?? []).length >= n; } catch { return false; } }, 120_000);
 
 const model = await startModel();
 const config = { home_view: 'island', preferred_name: 'Mika', ...localModel(model) };
@@ -87,7 +87,7 @@ try {
   await sleep(1000);
   await a.page.screenshot({ path: path.join(OUT, 'town-button.png'), timeout: 120_000 });
   await a.window('hide');
-  await sleep(15_000);
+  await sleep(40_000);
   root('desktop-1');
   if (LOOK) {
     for (const n of [2, 3, 4]) { await sleep(20_000); root(`desktop-${n}`); }
@@ -95,10 +95,10 @@ try {
     console.log('     while it is seen:', JSON.stringify(await measure(40)));
     root('desktop-2');
     const pid = host().pid;
-    // A shared screen or a game: main holds it. The switch of the season goes on meanwhile.
-    await api({ season: 'winter' });
+    await api({ season: 'green' });
     await sleep(25_000);
-    root('desktop-snow');
+    root('desktop-green');
+    console.log('     and later:', JSON.stringify(await measure(30)));
     check('the season follows without a new start', host()?.pid === pid);
 
     const where = await a.close({ keep: true });

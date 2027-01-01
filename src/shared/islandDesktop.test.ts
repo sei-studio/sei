@@ -22,11 +22,11 @@ describe('what this computer can carry', () => {
   });
   it('no turns on a slower one, and only the wide look on a slow one', () => {
     expect(paceFor(30, 25)).toEqual({ perSecond: 20, quiet: 1 });
-    expect(paceFor(30, 50)).toEqual({ perSecond: 10, quiet: 2 });
+    expect(paceFor(30, 50)).toEqual({ perSecond: 4, quiet: 2 });
   });
-  it('never works more than half of the time', () => {
-    for (const ms of [46, 60, 100, 250, 499]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(500);
-    expect(paceFor(30, 2000).perSecond).toBe(1);
+  it('never works more than a fifth of the time', () => {
+    for (const ms of [46, 60, 100, 250, 399]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(200);
+    expect(paceFor(30, 2000).perSecond).toBe(0.5);
   });
   it('rests the camera on battery, however quick the computer is', () => {
     expect(paceFor(DESKTOP_CALM_FPS, 1)).toEqual({ perSecond: DESKTOP_CALM_FPS, quiet: 2 });
