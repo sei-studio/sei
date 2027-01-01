@@ -17,8 +17,12 @@ const SIGNS: Record<TitleDef['set'], string> = {
 };
 export const plateFiles = (set: TitleDef['set'], rank: Rank): [string, string, string] => [file(`${rank}-l-${SIGNS[set]}`), file(`${rank}-m`), file(`${rank}-r`)];
 
-/** Whether the large plate fits beside the player's figure. Chinese and Japanese letters are twice as wide. */
-export const isShort = (name: string): boolean => [...name].reduce((n, c) => n + (c > '\u2e80' ? 2 : 1), 0) <= 12;
+/** In latin letters; Chinese and Japanese ones are twice as wide. */
+const length = (name: string): number => [...name].reduce((n, c) => n + (c > '\u2e80' ? 2 : 1), 0);
+/** Whether the large plate fits under the player's figure. */
+export const isShort = (name: string): boolean => length(name) <= 10;
+/** Smaller letters, so that the longest names are whole on the wall. */
+const isLong = (name: string): boolean => length(name) > 18;
 
 export function Plate({ title, big, off }: MarkProps): React.ReactElement | null {
   const t = useT();
@@ -26,7 +30,7 @@ export function Plate({ title, big, off }: MarkProps): React.ReactElement | null
   if (!def || !name) return null;
   const [left, middle, right] = plateFiles(def.set, def.rank);
   return (
-    <span className={styles.plate} data-rank={def.rank} data-big={big || undefined} data-off={off || undefined} title={name}>
+    <span className={styles.plate} data-rank={def.rank} data-big={big || undefined} data-long={isLong(name) || undefined} data-off={off || undefined} title={name}>
       <img src={left} alt="" draggable={false} />
       <b style={{ backgroundImage: `url(${middle})` }}>
         <span>{name}</span>

@@ -34,7 +34,7 @@ export const QUEST_NAMES: Readonly<Record<string, string>> = {
   'days.d365': '365 days here',
   'minecraft.world': 'Walk into a world together',
   'minecraft.sleep': 'Sleep through a night',
-  'minecraft.iron_pick': 'Make a pickaxe of iron together',
+  'minecraft.iron_pick': 'Make an iron pickaxe together',
   'minecraft.tame': 'Tame an animal',
   'minecraft.diamond': 'Find a diamond together',
   'minecraft.nether': 'Step into the Nether',

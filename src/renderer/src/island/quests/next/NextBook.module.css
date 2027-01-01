@@ -431,6 +431,15 @@
 }
 
 @media (max-height: 680px) {
+  .stage > p {
+    top: 8px;
+  }
+
+  /* No room for both. */
+  .stage:has(> p) .ahead {
+    display: none;
+  }
+
   .foot {
     gap: 8px 16px;
     padding: 64px 20px 14px;

@@ -30,12 +30,16 @@
   image-rendering: pixelated;
 }
 
+.plate[data-long] b {
+  font-size: 18px;
+}
+
 /* A name that is too long for its place ends in dots, and the plate stays whole. */
 .plate b span {
   position: relative;
   z-index: 1;
   display: block;
-  margin: 0 calc(-3px * var(--z));
+  margin: 0 calc(-4px * var(--z));
   overflow: hidden;
   text-overflow: ellipsis;
   text-shadow:

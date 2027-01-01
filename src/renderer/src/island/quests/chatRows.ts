@@ -2,11 +2,11 @@
  * The quests somebody was part of, as quiet lines between the messages of her chat (T904). They come from the book and are written nowhere
  * else: no transcript, and nothing a companion is told. Light on purpose, because the classic chat screen imports it too.
  */
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 import type { QuestBookView } from '@shared/quests';
 import { QUEST_NAMES } from '@shared/quests/words';
 import { useIslandOn, useIslandStore } from '../../lib/stores/useIslandStore';
-import { readQuests, useQuestStore } from './useQuests';
+import { useQuestBook } from './useQuests';
 
 export interface QuestRow {
   id: string;
@@ -32,10 +32,7 @@ export function rowsBefore(rows: readonly QuestRow[], messages: readonly { ts: n
 
 export function useQuestRows(who: string): readonly QuestRow[] {
   const on = useIslandOn();
-  const view = useQuestStore((s) => s.view);
+  const { view } = useQuestBook(on);
   const since = useIslandStore((s) => s.seen?.quests?.since);
-  useEffect(() => {
-    if (on && !useQuestStore.getState().asked) void readQuests();
-  }, [on]);
   return useMemo(() => (on ? questRows(view, who, since) : NONE), [on, view, who, since]);
 }

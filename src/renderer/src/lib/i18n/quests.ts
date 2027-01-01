@@ -141,7 +141,7 @@ const ROWS: Record<string, Row> = {
   // Minecraft
   'Walk into a world together': ['Entren juntos en un mundo', 'Entrate insieme in un mondo', '一緒にワールドへ入る', 'Entrem juntos em um mundo', 'Войти вместе в один мир', '一起走进一个世界'],
   'Sleep through a night': ['Duerme hasta que amanezca', 'Dormi fino al mattino', 'ベッドで眠って朝を迎える', 'Durma até amanhecer', 'Проспать ночь до утра', '一觉睡到天亮'],
-  'Make a pickaxe of iron together': ['Fabriquen juntos un pico de hierro', 'Create insieme un piccone di ferro', '一緒に鉄のツルハシを作る', 'Façam juntos uma picareta de ferro', 'Вместе создать железную кирку', '一起做出铁镐'],
+  'Make an iron pickaxe together': ['Fabriquen juntos un pico de hierro', 'Create insieme un piccone di ferro', '一緒に鉄のツルハシを作る', 'Façam juntos uma picareta de ferro', 'Вместе создать железную кирку', '一起做出铁镐'],
   'Tame an animal': ['Domestica un animal', 'Addomestica un animale', '動物を手懐ける', 'Domestique um animal', 'Приручить животное', '驯服一只动物'],
   'Find a diamond together': ['Encuentren juntos un diamante', 'Trovate insieme un diamante', '一緒にダイヤモンドを見つける', 'Encontrem um diamante juntos', 'Найти вместе алмаз', '一起找到钻石'],
   'Step into the Nether': ['Entra en el Nether', 'Entra nel Nether', 'ネザーに足を踏み入れる', 'Entre no Nether', 'Ступить в Незер', '踏入下界'],
