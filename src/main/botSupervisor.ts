@@ -1064,10 +1064,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
   interface FailureReporter {
     /** Set once the backend kind is read, so even pre-fork failures carry it. */
     backend: AiBackendKind | null;
-    /** 261031: the bot's in-game name, once resolved; redacted to `[bot]`. */
-    botName: string | null;
-    /** 261031 (T278): the player's mc_username / preferred_name, once read; redacted to `[player]`. */
-    playerNames: string[];
     /**
      * 260926: set at fork. `marks` is read live from the session at fire
      * time, so a failure carries every phase the bot reached.
@@ -1096,8 +1092,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     let fired = false;
     const reporter: FailureReporter = {
       backend: null,
-      botName: null,
-      playerNames: [],
       boot: null,
       fire(partial) {
         if (fired) return;
@@ -1116,8 +1110,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             ...(partial.crash ? { crash: partial.crash } : {}),
             durationMs: Date.now() - startedAtMs,
             backend: reporter.backend,
-            ...(reporter.botName ? { botName: reporter.botName } : {}),
-            ...(reporter.playerNames.length ? { playerNames: reporter.playerNames } : {}),
             game,
             boot: reporter.boot
               ? { attemptStartMs: startedAtMs, forkAtMs: reporter.boot.forkAtMs, marks: reporter.boot.marks() ?? {} }
@@ -1170,7 +1162,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // module owns the naming rule and the collision test (Minecraft: compared
     // case-insensitively to match MC's username handling).
     const username = module.effectiveUsername(character);
-    reporter.botName = username;
     // 260909: some games seat ONE companion per world (Don't Starve Together's
     // helper runs a single body; a second offer replaced the first and, via a
     // link-reset race, left a brainless survivor standing). Refuse a second
@@ -1211,9 +1202,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // branch's key guard needs userCfg.provider: ollama is keyless by design
     // (260817, china-compat W10). Same-function load, just earlier.
     const userCfg = await loadUserConfig();
-    reporter.playerNames = [userCfg.mc_username, userCfg.preferred_name].filter(
-      (n): n is string => typeof n === 'string' && n.trim() !== '',
-    );
     // Every check that can refuse the launch before it looks for a world.
     const gate = await launchGate(characterId, userCfg, aiBackendKind);
     if (!gate.ok) {

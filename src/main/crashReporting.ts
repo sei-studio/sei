@@ -166,7 +166,7 @@ export function serviceToken(serviceName: string | undefined, name: string | und
   if ([serviceName, name].some((n) => n?.trim().startsWith('sei-bot'))) return 'sei_bot';
   const raw = (serviceName || name || '').trim();
   if (!raw) return null;
-  return /^[A-Za-z0-9 ._-]{1,64}$/.test(raw) && !/\d{3,}|[0-9a-f]{8,}/i.test(raw) ? raw.slice(0, 64) : 'other';
+  return /^[A-Za-z0-9 ._-]{1,64}$/.test(raw) && !/\d{3,}|[0-9a-f]{8,}/i.test(raw) ? raw.slice(0, 64).replace(/ +/g, '_') : 'other';
 }
 
 export function isCompanionBot(info: ChildGoneInfo): boolean {
