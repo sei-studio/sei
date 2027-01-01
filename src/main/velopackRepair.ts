@@ -87,6 +87,7 @@ import { downloadSetup, freeBytes, setupUnchanged } from './velopackSetupFetch';
 import { checkSigned, signatureFailureProps } from './velopackVerify';
 import { powerShellEnv, powerShellExe } from './winPowerShell';
 import { noteQuitReason } from './quitReason';
+import { isTestBuild } from './testBuild';
 
 const DEFAULT_FEED = 'https://dl.sei.gg/velopack';
 const GITHUB_REPO = 'https://github.com/sei-studio/sei';
@@ -102,7 +103,7 @@ const STALE_DIR_MS = 24 * 60 * 60 * 1000;
 const REPAIR_DIR_RE = /^sei-repair-[0-9a-f]+$/i;
 
 const ci = process.env.SEI_VELOPACK_CI === '1';
-let active = process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(process.argv);
+let active = process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(process.argv) && !isTestBuild(app.getVersion());
 /** Unique per process: the policy counts at most one failure per launch. */
 let launchId = `${process.pid}-${Date.now().toString(36)}-${randomBytes(3).toString('hex')}`;
 

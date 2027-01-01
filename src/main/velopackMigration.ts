@@ -79,6 +79,7 @@ import {
   type WinEnv,
 } from './velopackMigrationPolicy';
 import { noteQuitReason } from './quitReason';
+import { isTestBuild } from './testBuild';
 
 const DEFAULT_FEED = 'https://dl.sei.gg/velopack';
 const GITHUB_REPO = 'https://github.com/sei-studio/sei';
@@ -101,7 +102,7 @@ const SETUP_APP_START_GRACE_MS = 5 * 1000;
 
 const ci = process.env.SEI_VELOPACK_CI === '1';
 // Never in a SeiLink room host launch (the same exe, --seilink-host; seilink/host/hostArgs.ts).
-const active = process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(process.argv);
+const active = process.platform === 'win32' && app.isPackaged && !isSeilinkHostLaunch(process.argv) && !isTestBuild(app.getVersion());
 
 function log(line: string): void {
   velopackLog(`[migration] ${line}`);

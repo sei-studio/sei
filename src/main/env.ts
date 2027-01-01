@@ -33,6 +33,8 @@ declare global {
       readonly SEI_RELEASE_CHANNEL?: string;
       /** T845: a build that has the island home. */
       readonly VITE_SEI_ISLAND?: string;
+      /** Only in an island test build (testBuild.ts): the published version whose game packs it downloads, its own are never published. */
+      readonly VITE_SEI_PACKS_FROM?: string;
       /** 261231: file URL of the one-file supabase-js, filled in by scripts/lib/supabaseBundle.mjs. */
       readonly SEI_SUPABASE_BUNDLE?: string;
     };

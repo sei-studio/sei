@@ -100,7 +100,7 @@ function defaultEnv(): GamePackEnv {
   return {
     packaged: a.isPackaged === true || Boolean(devDir),
     appRoot: a.getAppPath?.() ?? process.cwd(),
-    version: a.getVersion?.() ?? '0.0.0',
+    version: import.meta.env.VITE_SEI_PACKS_FROM || (a.getVersion?.() ?? '0.0.0'),
     platform: process.platform,
     arch: process.arch,
     storeRoot: devDir ? path.resolve(devDir) : path.join(paths.userData(), 'game-packs'),
