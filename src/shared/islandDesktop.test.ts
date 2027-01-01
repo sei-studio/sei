@@ -25,8 +25,8 @@ describe('what this computer can carry', () => {
     expect(paceFor(30, 50)).toEqual({ perSecond: 4, quiet: 2 });
   });
   it('never works more than a fifth of the time', () => {
-    for (const ms of [46, 60, 100, 250, 399]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(200);
-    expect(paceFor(30, 2000).perSecond).toBe(0.5);
+    for (const ms of [46, 60, 100, 250, 399, 2000, 5000]) expect(paceFor(30, ms).perSecond * ms).toBeLessThanOrEqual(200.001);
+    expect(paceFor(30, 60_000).perSecond).toBe(1 / 60);
   });
   it('rests the camera on battery, however quick the computer is', () => {
     expect(paceFor(DESKTOP_CALM_FPS, 1)).toEqual({ perSecond: DESKTOP_CALM_FPS, quiet: 2 });

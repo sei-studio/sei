@@ -49,6 +49,16 @@ describe('what a picture costs', () => {
     c.note(400, 6);
     expect(c.ms).toBe(3);
   });
+  it('knows a very slow computer after two pictures, and takes it back when that was a hiccup', () => {
+    const c = new Cost();
+    c.note(5000, 0);
+    expect(c.ms).toBeNull();
+    c.note(4800, 5000);
+    expect(c.ms).toBe(4800);
+    const d = new Cost();
+    for (const ms of [3000, 900, 5, 5, 5, 5, 5, 5, 5, 5, 5, 5]) d.note(ms, 1);
+    expect(d.ms).toBe(5);
+  });
   it('goes by the heavy pictures, keeps that while the light ones follow, and looks again later', () => {
     const c = new Cost();
     for (let i = 0; i < 12; i++) c.note(i % 2 ? 60 : 5, i);
