@@ -1,14 +1,17 @@
 /**
  * 261231 (T854): a call pressed in a game view starts in place, so when it
- * cannot start (no microphone) the game's own row has to say why. The real
- * startCall runs, with a microphone that is not there; the row is then drawn
- * from the store. Same stubbed audio as useVoiceStore.callNotice.test.ts.
+ * cannot start (no speech recognition) the game's own row has to say why. The
+ * real startCall runs, with a dictation that fails; the row is then drawn from
+ * the store. Without a microphone there is nothing to excuse any more (T912):
+ * the call goes on and the row says the player can type. Same stubbed audio as useVoiceStore.callNotice.test.ts.
  */
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const h = vi.hoisted(() => ({ fail: { name: 'NotFoundError', message: '' }, micStatus: 'granted' }));
+import { tagCallSetupStage } from '../lib/voice/callSetupFailure';
+
+const h = vi.hoisted(() => ({ fail: { name: 'ModelLoadError', message: '', stage: 'stt_boot' }, micStatus: 'granted' }));
 
 vi.mock('../lib/voice/audioQueue', () => ({
   createAudioQueue: () => ({ stop: () => {}, clear: () => {}, duck: () => {}, speaking: () => false, setOutputMuted: () => {} }),
@@ -25,7 +28,7 @@ vi.mock('../lib/voice/modelPrefetch', () => ({ prefetchVoiceModel: () => {}, isV
 vi.mock('../lib/voice/dictation', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../lib/voice/dictation')>()),
   createDictation: async () => {
-    throw Object.assign(new Error(h.fail.message), { name: h.fail.name });
+    throw tagCallSetupStage(Object.assign(new Error(h.fail.message), { name: h.fail.name }), h.fail.stage as never);
   },
 }));
 
@@ -50,49 +53,66 @@ const known: Record<string, unknown> = {
 (globalThis as { document?: unknown }).document ??= { documentElement: { getAttribute: () => 'light' } };
 
 const { useVoiceStore } = await import('../lib/stores/useVoiceStore');
+const { useCallMicStore } = await import('../lib/voice/callMic');
 const { useMcDashboardStore } = await import('../lib/stores/useMcDashboardStore');
 const { startOrOpenCall } = await import('../lib/callLaunch');
 const { GameChromeRow } = await import('./GameSurface');
 
 /** The server renderer reads a store's initial state. */
-const row = (): string => {
+const row = (chat?: 'beside' | 'hidden'): string => {
   Object.assign(useVoiceStore.getInitialState(), useVoiceStore.getState());
-  return renderToStaticMarkup(<GameChromeRow characterId="x" revealed={false} onEnd={() => {}} confirmEnd={false} />);
+  Object.assign(useCallMicStore.getInitialState(), useCallMicStore.getState());
+  const expand = chat ? { expanded: chat === 'hidden', unread: false, onToggle: () => {} } : undefined;
+  return renderToStaticMarkup(<GameChromeRow characterId="x" revealed={false} onEnd={() => {}} confirmEnd={false} expand={expand} />);
 };
 
 /** The phone button, with the Minecraft panel open. */
-async function pressCall(): Promise<void> {
+async function pressCall(status: 'error' | 'live' = 'error'): Promise<void> {
   useMcDashboardStore.getState().setLaunch('x', true);
   startOrOpenCall('x');
-  await vi.waitFor(() => expect(useVoiceStore.getState().status).toBe('error'), { timeout: 5_000 });
+  await vi.waitFor(() => expect(useVoiceStore.getState().status).toBe(status), { timeout: 10_000 });
 }
 
 describe('a call that cannot start from a game view (T854)', { timeout: 30_000 }, () => {
   beforeEach(() => {
-    h.fail = { name: 'NotFoundError', message: '' };
+    h.fail = { name: 'ModelLoadError', message: '', stage: 'stt_boot' };
     h.micStatus = 'granted';
     useVoiceStore.setState({ status: 'idle', error: null, participants: [], micBlocked: null } as never);
   });
 
-  it('says that no microphone was found, once, and goes away when closed', async () => {
+  it('says why, once, and goes away when closed', async () => {
     expect(row()).not.toContain('role="alert"');
     await pressCall();
     const html = row();
-    expect(html.match(/No microphone was found\. Connect one and try again\./g)).toHaveLength(1);
+    expect(html.match(/Voice recognition could not start\. Check your connection and try again\./g)).toHaveLength(1);
     expect(html).toContain('Close');
     useVoiceStore.getState().clearCallError();
     expect(useVoiceStore.getState()).toMatchObject({ status: 'idle', error: null });
     expect(row()).not.toContain('role="alert"');
   });
 
-  it('says so for a microphone another app holds, too', async () => {
-    h.fail = { name: 'NotReadableError', message: '' };
-    await pressCall();
-    expect(row()).toContain('Your microphone could not be opened.');
+  it.each([
+    ['NotFoundError', 'No microphone found. You can type instead'],
+    ['NotReadableError', 'Another app seems to be using your microphone.'],
+  ])('goes on without a microphone (%s) and says so (T912)', async (name, line) => {
+    h.fail = { name, message: '', stage: 'mic_capture' };
+    await pressCall('live');
+    expect(useVoiceStore.getState()).toMatchObject({ participants: ['x'], error: null });
+    // The chat is beside the game: its composer is the box to type in.
+    const beside = row('beside');
+    expect(beside).toContain(line);
+    expect(beside).toContain('No microphone, press to try again');
+    expect(beside).not.toContain('data-testid="call-typing"');
+    expect(beside).not.toContain('role="alert"');
+    expect(row('hidden')).toContain('data-testid="call-typing"');
+    // Draw! has no chat to hide, and a box of its own.
+    expect(row()).not.toContain('data-testid="call-typing"');
+    useVoiceStore.getState().endCall();
+    expect(row()).not.toContain('data-testid="call-no-mic"');
   });
 
   it('leaves refused access to its own card', async () => {
-    h.fail = { name: 'NotAllowedError', message: '' };
+    h.fail = { name: 'NotAllowedError', message: '', stage: 'mic_capture' };
     await pressCall();
     expect(useVoiceStore.getState().micBlocked).not.toBeNull();
     expect(row()).not.toContain('role="alert"');

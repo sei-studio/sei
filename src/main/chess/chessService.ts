@@ -73,7 +73,7 @@ import * as chatStore from '../chat/chatStore';
 import { appendMemory, humanizeMemoryStamps, withoutForgetNote } from '../../bot/brain/memory/memoryLog.js';
 import { createPriorityQueue, Priority } from '../../bot/brain/fsm.js';
 import { causedAt } from '../../bot/brain/causedAt.js';
-import { isCallActive } from '../voice/callState';
+import { callHasNoMic, isCallActive } from '../voice/callState';
 import { companionLanguageFor } from '../companionLanguage';
 import { ensureModel, modelReady } from './modelStore';
 import { getOrCreateChessProfile, type ChessProfile } from './chessProfile';
@@ -2204,6 +2204,7 @@ async function runChessLlmTurn(
     openWorldDetected: false,
     inGame: false,
     voiceCall: opts.voiceCall,
+    noMic: callHasNoMic(s.characterId),
     // 260730: character-pinned language wins over the auto-detected one.
     ...(() => {
       // 261116: the player's language by default (companionLanguage).

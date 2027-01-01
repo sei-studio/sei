@@ -60,7 +60,7 @@ import { normalizeNextStep, nextStepMemoryLine, normalizePlayerLine, parsePlanGa
 import { callGreetingNote, MIC_SILENT_NOTE, voiceIdleNote } from '../../bot/brain/promptLibrary.js';
 import { noteCompanionGoodbye, type NextStepHookResult } from '../sessionGoodbye';
 import { isNoteLeak, stripThoughtTags } from './noteLeak';
-import { isCallActive } from '../voice/callState';
+import { callHasNoMic, isCallActive } from '../voice/callState';
 import { splitReplyParts, type ReplyPart } from './replyParts';
 import { readFaceTags, type FacePalette } from '../../bot/brain/faceExpressions.js';
 import { emitReplyFaces } from '../facepack/faceEvents';
@@ -1010,6 +1010,7 @@ async function prepareChatTurn(
     waitingForWorld: world.waitingForWorld === true,
     inGame: opts.inGame,
     voiceCall: opts.voiceCall === true,
+    noMic: callHasNoMic(characterId),
     voicePeers: opts.voicePeers,
     // 260709: conversation language — read per turn (loadConfig above), so a
     // Settings change applies from the very next message with no restart.

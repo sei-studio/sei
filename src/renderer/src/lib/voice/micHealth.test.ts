@@ -230,15 +230,15 @@ describe('telling the companion', () => {
     take(r);
     r.h.noteDone('x', false);
     expect(take(r)).toBe(true);
-    r.h.typed();
+    r.h.typed(true);
     r.h.noteDone('x', false);
     expect(take(r)).toBe(false);
     expect(r.report().told).toBe(false);
   });
   it.each([
     ['nothing was shown', () => rig()],
-    ['the player typed', () => { const r = shown(); r.h.typed(); return r; }],
-    ['they had typed before the line came up', () => { const r = rig(); r.h.typed(); r.run(22_000, 0); r.h.probed('silent', r.now()); return r; }],
+    ['the player typed', () => { const r = shown(); r.h.typed(true); return r; }],
+    ['they had typed before the line came up', () => { const r = rig(); r.h.typed(true); r.run(22_000, 0); r.h.probed('silent', r.now()); return r; }],
     ['they pressed Just listening', () => { const r = shown(); r.h.action('just_listening'); return r; }],
     ['they pressed Check microphone', () => { const r = shown(); r.h.action('checked'); return r; }],
     ['they muted', () => { const r = shown(); r.h.setMuted(true, r.now()); return r; }],
@@ -294,6 +294,7 @@ describe('the report', () => {
       mic_lines_sent: 0, mic_device: 'default', mic_muted_pct: 0, mic_in_app_mute: 0, mic_probe: 'none',
       mic_hint: 'none', mic_hint_action: 'none', mic_heard_after_hint: false, mic_quiet: false, mic_told: false,
       mic_reopened: 0,
+      mic_missing: false, mic_missing_reason: 'none', mic_found_later: false, mic_typed: false, mic_lost: false,
     });
     expect(callMicProps({ device: 'Yeti Nano', peak: 0.2, segments: -1, muted_pct: 101, label: 'Yeti', hint: 'no_signal' })).toEqual({ mic_hint: 'no_signal' });
     expect(callMicProps('x')).toEqual({});

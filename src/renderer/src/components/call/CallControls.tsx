@@ -28,6 +28,9 @@
  * view (below it over art, see tipUp). They used native `title` before, which takes ~1.5 s to appear and read
  * as "no tooltip". aria-label carries the same words.
  *
+ * 270101 (T912): on a call without a microphone the first pill says so, drawn
+ * apart from a mute, and a press tries the mic again.
+ *
  * 260803: the screen-share button. This is the ONLY entry point to backseat now
  * that the "Backseat" tile is gone from the games picker, and it is here rather
  * than in the games grid because sharing a screen is not a game, it is a thing
@@ -47,6 +50,7 @@ import { useUiStore } from '../../lib/stores/useUiStore';
 import { useVoiceStore } from '../../lib/stores/useVoiceStore';
 import { useBackseatStore } from '../../lib/stores/useBackseatStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { pickUpCallMic, useCallMicStore } from '../../lib/voice/callMic';
 import {
   MicIcon,
   MicOffIcon,
@@ -146,7 +150,9 @@ export function CallControls({
   // --space-xl bottom margin, where there is only the picture to cover.
   const tipUp = onArt ? undefined : true;
 
-  const muteLabel = muted ? t('Unmute') : t('Mute');
+  const noMic = useCallMicStore((s) => s.missing !== null);
+  const micOpening = useCallMicStore((s) => s.opening);
+  const muteLabel = micOpening ? t('Connecting…') : noMic ? t('No microphone, press to try again') : muted ? t('Unmute') : t('Mute');
   const deafenLabel = deafened ? t('Undeafen') : t('Deafen');
   const backdropLabel = backdrop ? t('Show the call view') : t('Show the scene');
   const shareLabel = sharing ? t('Stop sharing') : (shareReason ?? t('Share screen'));
@@ -159,14 +165,15 @@ export function CallControls({
     <div className={row}>
       <button
         type="button"
-        className={muted ? `${btn} ${styles.pillBtnToggled}` : btn}
-        onClick={() => setMuted(!muted)}
-        aria-pressed={muted}
+        className={noMic ? `${btn} ${styles.pillBtnNoMic} ${micOpening ? styles.pillBtnOpening : ''}` : muted ? `${btn} ${styles.pillBtnToggled}` : btn}
+        onClick={() => (noMic ? void pickUpCallMic() : setMuted(!muted))}
+        aria-pressed={noMic ? undefined : muted}
+        aria-busy={micOpening || undefined}
         aria-label={muteLabel}
         data-tip={muteLabel}
         data-tip-up={tipUp}
       >
-        {muted ? <MicOffIcon size={iconPx} /> : <MicIcon size={iconPx} />}
+        {muted || noMic ? <MicOffIcon size={iconPx} /> : <MicIcon size={iconPx} />}
       </button>
 
       <button

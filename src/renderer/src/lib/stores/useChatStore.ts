@@ -818,7 +818,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // The director's own sends pass voicePeers, so this only fires for surfaces
     // that bypass it. Must run BEFORE chatSend below — streamed reply lines
     // start arriving while the send is still in flight.
-    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text);
+    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text, opts?.typed === true);
     // A typed mid-call send reaches here WITHOUT voicePeers (the composer knows
     // nothing about the call); the reply must still be framed as a group turn —
     // the other companions on the call — or the model answers with solo-call
@@ -1039,6 +1039,8 @@ export const useChatStore = create<ChatState>((set, get) => {
         text: chatFailureLine(err, false),
         ts: Date.now(),
       };
+      // 270101 (T912): typed on a call, where the thread may not be on screen.
+      if (opts?.typed && isVoiceCallActive(characterId)) notifyCallNotice(characterId, fallback.text, { untilSpoken: true });
       put((s) => ({
         messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fallback] },
         awaiting: { ...s.awaiting, [characterId]: false },

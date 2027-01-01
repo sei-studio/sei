@@ -12,6 +12,8 @@ import { useT } from '../lib/i18n';
 import { sei } from '../lib/ipcClient';
 import { useChatStore } from '../lib/stores/useChatStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
+import { useVoiceStore } from '../lib/stores/useVoiceStore';
+import { isVoiceCallActive } from '../lib/voice/voiceBridge';
 import { Face } from './Face';
 import { HeartButton } from './hud/Hearts';
 import { fieldSpot, moveTo, saySpot, useFollow, type Anchor, type Drawn } from './follow';
@@ -128,7 +130,11 @@ export function QuickChat({ who, anchor, drawn }: QuickChatProps): React.ReactEl
             placeholder={t('Say something')}
             aria-label={t('Message {name}', { name: who.name })}
             autoFocus
-            onChange={(e) => setDraft(who.id, e.target.value)}
+            onChange={(e) => {
+              setDraft(who.id, e.target.value);
+              // On a call with her she waits for the line, as in the chat (T912).
+              if (isVoiceCallActive(who.id)) useVoiceStore.getState().noteTyping();
+            }}
             onKeyDown={(e) => {
               // An input method's Enter confirms the word, it does not send.
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;

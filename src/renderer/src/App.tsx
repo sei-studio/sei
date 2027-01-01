@@ -1635,14 +1635,7 @@ export function App(): React.ReactElement {
       */}
       {authState.kind === 'signed_in' && tosAccepted === false && !tutorialActive ? (
         <AcceptToSModal
-          onAccepted={() => {
-            // Mirror main's privacy re-consent (tos:accept may clear
-            // analytics_opt_out) so the Settings toggle is right without a
-            // reload — fix 260720. Read back: an opt-out made before signing
-            // in stays (261227).
-            void sei.getAnalyticsOptOut().then((off) => useUiStore.getState().setAnalyticsOptOut(off)).catch(() => {});
-            void refreshTosStatus();
-          }}
+          onAccepted={() => void refreshTosStatus()}
         />
       ) : null}
       {/*

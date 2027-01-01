@@ -1107,6 +1107,8 @@ export interface CallOverlayState {
   muted?: boolean;
   /** 261228: no sound comes from the mic; marks the mute button. */
   micSilent?: boolean;
+  /** 270101 (T912): the call has no microphone; the mute button tries it again. */
+  noMic?: boolean;
   /** The companion line currently/last audibly spoken (caption content). */
   lastSpoken?: string | null;
   /** Which companion said `lastSpoken`. */
@@ -1371,6 +1373,8 @@ export type BotLifecycle =
       fabricSync?: FabricSyncOutcome;
     }
   | { type: 'chat'; from: string; text: string }
+  /** 270101 (T912): the player wrote in the game's own chat. No text. */
+  | { type: 'player-here' }
   /**
    * Current world action (Party redesign §2/§5): emitted when the brain
    * dispatches a world-acting tool; `name: null` clears it (loop ended). The
@@ -3386,6 +3390,9 @@ export interface RendererApi {
      *  voice_call_ended (shared/callLines.ts). */
     lines?: CallLines;
   }): Promise<void>;
+  /** 270101 (T912): the call has no microphone, so the player types; false once
+   *  one was picked up. Main tells the companion (voice/callState). */
+  voiceCallMic(args: { characterId: string; noMic: boolean }): Promise<void>;
   /** A step of the call start, kept on disk for crash reports (261226). */
   voiceCallStage(stage: RendererCallStage): void;
   /**
@@ -3446,6 +3453,9 @@ export interface RendererApi {
    * finishes speaking whatever is queued (the goodbye), then ends the call.
    */
   onVoiceCallEnded(cb: (push: { characterId: string }) => void): Unsubscribe;
+  /** 270101 (T912): the player wrote in the chat of the game this companion is
+   *  in. On a call that is presence, like typing or talking in the app. */
+  onVoicePlayerHere(cb: (push: { characterId: string }) => void): Unsubscribe;
   /** The curated voice pool (labels + vibe blurbs) for the creation picker. */
   voiceListVoices(): Promise<VoiceInfo[]>;
   /**
@@ -4846,6 +4856,7 @@ export const IpcChannel = {
     companionTurn: 'voice:companion-turn',
     /** Invoke: the call has been quiet a while — one companion may start a topic. */
     idleNudge: 'voice:idle-nudge',
+    callMic: 'voice:call-mic',
     /** Invoke: record a call line into a companion's transcript without a reply. */
     observe: 'voice:observe',
     /** Invoke (main window → main): push the always-on-top overlay's state. */
@@ -4856,6 +4867,8 @@ export const IpcChannel = {
     overlayGet: 'voice:overlay-get',
     /** Push (main → renderer): companion hung up via end_call() ({characterId}). */
     callEnded: 'voice:call-ended',
+    /** Push (main → renderer): the player wrote in the game's chat ({characterId}). */
+    playerHere: 'voice:player-here',
     /** Invoke: curated voice pool for the creation picker → VoiceInfo[]. */
     list: 'voice:list',
     /** Invoke: the user's own ElevenLabs voices → OwnVoiceList (261019). */

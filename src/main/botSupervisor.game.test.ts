@@ -117,7 +117,7 @@ function stardewModule(open: boolean): GameModule {
   };
 }
 
-function makeSupervisor(sendStatus = vi.fn()) {
+function makeSupervisor(sendStatus = vi.fn(), more: Partial<Parameters<typeof createBotSupervisor>[0]> = {}) {
   return {
     sendStatus,
     sup: createBotSupervisor({
@@ -131,6 +131,7 @@ function makeSupervisor(sendStatus = vi.fn()) {
       // The missing-target cases assert the error itself (the wait is in
       // botSupervisor.worldWait.test.ts).
       worldWaitMs: 0,
+      ...more,
     }),
   };
 }
@@ -211,6 +212,23 @@ describe('summon(id, "stardew") through a registered GameModule', () => {
     expect(init.lanMotd).toBeNull();
     fake.emitPortMessage({ type: 'summon-ready' });
     await p;
+  });
+
+  it('passes on that the player wrote in the game chat, and takes it for no status (270101)', async () => {
+    registerGameModule(stardewModule(true));
+    const onPlayerHere = vi.fn();
+    const { sup, sendStatus } = makeSupervisor(undefined, { onPlayerHere });
+    const fake = armFakeChild();
+    const p = sup.summon(A, 'stardew');
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.emitSpawn();
+    await vi.waitFor(() => expect(fake.postMessage).toHaveBeenCalledTimes(1));
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    const statuses = sendStatus.mock.calls.length;
+    fake.emitPortMessage({ type: 'player-here' });
+    expect(onPlayerHere.mock.calls).toEqual([[A]]);
+    expect(sendStatus.mock.calls.length).toBe(statuses);
   });
 
   it('merges the module prepareJoin fields into the join target, and a rejecting one changes nothing (260921)', async () => {

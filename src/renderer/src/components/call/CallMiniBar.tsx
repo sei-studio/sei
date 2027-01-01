@@ -40,6 +40,7 @@ import { isIslandOn } from '../../lib/stores/useIslandStore';
 import { useMcDashboardStore } from '../../lib/stores/useMcDashboardStore';
 import { useDrawStore, isDrawActive } from '../../lib/stores/useDrawStore';
 import { useBackseatStore } from '../../lib/stores/useBackseatStore';
+import { useCallMicStore } from '../../lib/voice/callMic';
 
 export function CallMiniBar(): React.ReactElement {
   const view = useUiStore((s) => s.view);
@@ -92,6 +93,21 @@ export function CallMiniBar(): React.ReactElement {
       navigate({ kind: 'voice-call', characterId: participants[0] });
     }
   }, [gameActive, awayFromCall, participants, navigate, view.kind]);
+
+  // 270101 (T912): without a mic, a player busy with a game or a room says
+  // nothing for minutes and is still there. Anything they do in the app counts,
+  // as talking would (the call's "Are you still there?").
+  const noMic = useCallMicStore((s) => s.missing !== null);
+  useEffect(() => {
+    if (!noMic) return undefined;
+    const here = (): void => useVoiceStore.getState().confirmPresence();
+    window.addEventListener('pointerdown', here, true);
+    window.addEventListener('keydown', here, true);
+    return () => {
+      window.removeEventListener('pointerdown', here, true);
+      window.removeEventListener('keydown', here, true);
+    };
+  }, [noMic]);
 
   // Armed share → live call. 'live' and not 'connecting': the capture pipeline
   // and the call's turn loop are the same conversation (useVoiceStore routes a

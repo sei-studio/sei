@@ -52,6 +52,7 @@ import { PixelPortrait } from './PixelPortrait';
 import { BackIcon, FullscreenIcon, ExitFullscreenIcon, PhoneIcon, UserIcon } from './icons';
 import { CallControls } from './call/CallControls';
 import { MicNoSignal } from './call/MicNoSignal';
+import { CallTyping } from './call/CallTyping';
 import { CallFailedNotice } from './call/CallFailedNotice';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { Button } from './Button';
@@ -221,6 +222,8 @@ export function GameChromeRow({
           261231: a call that could not start from here says why, too. */}
       <div className={styles.callNotice}>
         {callActive ? <MicNoSignal /> : null}
+        {/* The box only where the chat is not on screen; Draw! has its own. */}
+        {callActive ? <CallTyping box={expand?.expanded === true} /> : null}
         <CallFailedNotice />
       </div>
 

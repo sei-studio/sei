@@ -21,6 +21,8 @@ import {
   endCallFromCompanion,
   liveCallsNow,
   companionsOnCall,
+  callHasNoMic,
+  setCallNoMic,
 } from './callState';
 
 beforeEach(() => {
@@ -261,5 +263,22 @@ describe('companion hang-up racing an account switch', () => {
     endCallFromCompanion('sui');
     vi.advanceTimersByTime(61_000);
     expect(closeAllCallsFromMain()).toEqual([]);
+  });
+});
+
+describe('a call without a microphone (T912)', () => {
+  it('holds for the open call it was said about, and not for the next one', () => {
+    clearAllCalls();
+    setCallNoMic('a', true); // it can land just before the dial
+    expect(callHasNoMic('a')).toBe(false);
+    setCallActive('a', true);
+    expect([callHasNoMic('a'), callHasNoMic('b')]).toEqual([true, false]);
+    setCallNoMic('a', false); // one was plugged in
+    expect(callHasNoMic('a')).toBe(false);
+    setCallNoMic('a', true);
+    setCallActive('a', false);
+    setCallActive('a', true);
+    expect(callHasNoMic('a')).toBe(false);
+    clearAllCalls();
   });
 });

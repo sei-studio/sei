@@ -152,6 +152,9 @@ export async function start(config, hooks = {}) {
     // Task 4 — a reply to a message that came in over Sei chat (not in-game)
     // is routed back UP to the chat surface instead of spoken in-world.
     onSeiChatReply: (text, { causedAt } = {}) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text, causedAt }),
+    // 270101 (T912): the player wrote in the game's chat; a call counts it as
+    // being there.
+    onPlayerHere: () => emitLifecycle({ type: 'player-here' }),
     // 261028 facepack pilot: say()'s optional `expression`, offered only when
     // main's init set config._seiFaces (dev flag). Main pushes it to the
     // renderer as a face cue; game logic never reads it.
@@ -276,8 +279,8 @@ export async function start(config, hooks = {}) {
      * the brain has started; the supervisor re-sends the current state on
      * summon-ready so a call opened before spawn still applies.
      */
-    setVoiceCall(active) {
-      try { _brain?.setVoiceCall?.(active) } catch {}
+    setVoiceCall(active, noMic) {
+      try { _brain?.setVoiceCall?.(active, noMic) } catch {}
     },
     /**
      * 260725 play/pause: forward the in-app pause toggle from the parentPort
@@ -1140,7 +1143,7 @@ if (process.parentPort) {
             // say() lines route up to the chat surface (→ TTS in the renderer)
             // and in-game chat stays silent; each turn carries the voice-call
             // primer at the start of its prompt.
-            try { _running?.setVoiceCall?.(data.active === true) } catch {}
+            try { _running?.setVoiceCall?.(data.active === true, data.noMic === true) } catch {}
           } else if (data && data.type === 'dashboard-watch') {
             // Minecraft dashboard (260721): the renderer's dashboard surface
             // went visible (active:true) or hidden (active:false). While

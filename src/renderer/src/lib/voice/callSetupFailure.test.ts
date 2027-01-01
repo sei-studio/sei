@@ -6,7 +6,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { callSetupFailureProps, tagCallSetupStage, taggedStage } from './callSetupFailure';
+import { callSetupFailureProps, tagCallSetupStage, taggedStage, micMissing } from './callSetupFailure';
 
 /** A getUserMedia-style failure: a DOMException-like with a name. */
 function domErr(name: string, message = ''): Error {
@@ -126,5 +126,19 @@ describe('tagCallSetupStage', () => {
       stage: 'mic_capture',
       error_name: 'NotReadableError',
     });
+  });
+});
+
+describe('micMissing (T912)', () => {
+  const at = (name: string, stage: 'mic_capture' | 'stt_boot' | 'audio_graph' = 'mic_capture') => micMissing(tagCallSetupStage(domErr(name), stage));
+
+  it('names why there is no microphone', () => {
+    expect(['NotFoundError', 'OverconstrainedError'].map((n) => at(n))).toEqual(['not_found', 'not_found']);
+    expect(['NotReadableError', 'AbortError'].map((n) => at(n))).toEqual(['busy', 'busy']);
+  });
+
+  it('is no answer to a refusal, an unknown error, or a failure past the microphone', () => {
+    expect(['NotAllowedError', 'SecurityError', 'TypeError', 'NotSupportedError'].map((n) => at(n))).toEqual([null, null, null, null]);
+    expect([at('AbortError', 'audio_graph'), at('NotFoundError', 'stt_boot')]).toEqual([null, null]);
   });
 });
