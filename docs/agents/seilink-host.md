@@ -597,7 +597,8 @@ sei-proxy decides and charges; the app shows what it says.
 - The offer: `components/seilink/newFace/NewFaceOffer.tsx` on the move-in
   page, for an own companion without a face and without a model of her own.
   The sample is Lyra's real face set (`lyra-faces.webp`). Move in never waits
-  for it. While new faces are off it is one line, and nothing is offered.
+  for it. While new faces are off the page only says she moves in with a
+  still picture; new faces are not mentioned.
 - The page is skipped for a companion whose room is saved. Someone who can
   have a face made right now gets it once per companion
   (`newFaceToOffer`, reason `new_face`).

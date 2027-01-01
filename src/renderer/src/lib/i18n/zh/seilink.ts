@@ -233,7 +233,7 @@ export const ZH_SEILINK: Record<string, string> = {
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "这周你已经做了很多会动的表情，{day}可以再做下一个。",
   "You have had a lot of new moving faces this week.": "这周你已经做了很多会动的表情。",
   "{name} moves in with a still picture. New moving faces are back next month.": "{name} 会以静态图片搬进来。下个月可以再制作会动的表情。",
-  "{name} moves in with a still picture. New moving faces are paused for now.": "{name} 会以静态图片搬进来。新的会动的表情暂时停止制作。",
+  "{name} moves in with a still picture.": "{name} 会以静态图片搬进来。",
   "Moving faces already in Sei": "Sei 里已有的会动的表情",
   "New moving faces too": "还能制作新的会动的表情",
   "Hours are estimates for every 3 days. Playing while on a call and new moving faces use them up faster.": "小时数为每 3 天的估算值。边通话边玩和制作会动的表情会消耗得更快。",

@@ -5,8 +5,9 @@
  * here, with its price in usage in front of the button; anyone else sees what
  * it looks like (Lyra's, drawn from her real face set) and the way to the
  * plans. She can move in either way, and the face comes by itself when it is
- * done. While new faces are switched off it is one line and nothing is
- * offered. The proxy decides everything (shared/newFace.ts).
+ * done. While new faces are switched off it only says she comes as a still
+ * picture, and new faces are not mentioned (product call 270102). The proxy
+ * decides everything (shared/newFace.ts).
  */
 import React, { useEffect, useRef, useState } from 'react';
 import type { AnimaStatus } from '@shared/anima';
@@ -95,7 +96,7 @@ export function NewFaceView({ name, state, usesPct, resetsAt, nextAt, busy, orde
     late: t('The moving face is taking longer than usual. It comes by itself when it is done.'),
     limit: nextAt ? t('You have had a lot of new moving faces this week. The next one can be made on {day}.', { day: day(nextAt) }) : t('You have had a lot of new moving faces this week.'),
     used_up: t('{name} moves in with a still picture. New moving faces are back next month.', { name }),
-    off: t('{name} moves in with a still picture. New moving faces are paused for now.', { name }),
+    off: t('{name} moves in with a still picture.', { name }),
   };
   const fills = state === 'empty' ? fillsUpWords(resetsAt, Date.now()) : null;
   const again = state === 'failed' || state === 'retry';

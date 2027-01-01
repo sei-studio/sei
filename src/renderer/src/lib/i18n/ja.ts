@@ -3125,7 +3125,7 @@ export const JA: Record<string, string> = {
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "今週は新しい動く顔をたくさん作りました。次は{day}に作れます。",
   "You have had a lot of new moving faces this week.": "今週は新しい動く顔をたくさん作りました。",
   "{name} moves in with a still picture. New moving faces are back next month.": "{name}は動かない画像で引っ越します。新しい動く顔は来月また作れます。",
-  "{name} moves in with a still picture. New moving faces are paused for now.": "{name}は動かない画像で引っ越します。新しい動く顔は今お休み中です。",
+  "{name} moves in with a still picture.": "{name}は動かない画像で引っ越します。",
   "Moving faces already in Sei": "Seiにもうある動く顔",
   "New moving faces too": "新しい動く顔も",
   "Hours are estimates for every 3 days. Playing while on a call and new moving faces use them up faster.": "時間は3日ごとの目安です。通話しながら遊んだり、新しい動く顔を作ったりすると早く減ります。",

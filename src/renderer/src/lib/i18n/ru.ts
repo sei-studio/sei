@@ -3125,7 +3125,7 @@ export const RU: Record<string, string> = {
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "На этой неделе уже сделано много новых лиц. Следующее можно сделать с этого дня: {day}.",
   "You have had a lot of new moving faces this week.": "На этой неделе уже сделано много новых лиц.",
   "{name} moves in with a still picture. New moving faces are back next month.": "{name} переселяется с неподвижной картинкой. Новые живые лица вернутся в следующем месяце.",
-  "{name} moves in with a still picture. New moving faces are paused for now.": "{name} переселяется с неподвижной картинкой. Новые живые лица пока на паузе.",
+  "{name} moves in with a still picture.": "{name} переселяется с неподвижной картинкой.",
   "Moving faces already in Sei": "Живые лица, что уже в Sei",
   "New moving faces too": "И новые живые лица",
   "Hours are estimates for every 3 days. Playing while on a call and new moving faces use them up faster.": "Часы указаны примерно, на каждые 3 дня. Игра со звонком и новые живые лица расходуют их быстрее.",

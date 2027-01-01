@@ -3125,7 +3125,7 @@ export const PT_BR: Record<string, string> = {
   "You have had a lot of new moving faces this week. The next one can be made on {day}.": "Você já criou muitos rostos animados novos esta semana. O próximo pode ser criado em: {day}.",
   "You have had a lot of new moving faces this week.": "Você já criou muitos rostos animados novos esta semana.",
   "{name} moves in with a still picture. New moving faces are back next month.": "{name} se muda com uma imagem parada. Os rostos animados novos voltam no mês que vem.",
-  "{name} moves in with a still picture. New moving faces are paused for now.": "{name} se muda com uma imagem parada. Os rostos animados novos estão pausados por enquanto.",
+  "{name} moves in with a still picture.": "{name} se muda com uma imagem parada.",
   "Moving faces already in Sei": "Rostos animados já no Sei",
   "New moving faces too": "Rostos animados novos também",
   "Hours are estimates for every 3 days. Playing while on a call and new moving faces use them up faster.": "As horas são estimativas para cada 3 dias. Jogar em chamada e rostos animados novos gastam mais rápido.",

@@ -67,10 +67,10 @@ describe('NewFaceView', () => {
       expect(html, s).not.toMatch(/—|\{|undefined/);
     }
   });
-  it('off is one line that offers nothing', () => {
+  it('off does not mention new faces', () => {
     const html = view('off');
-    expect(html).toContain('Aria moves in with a still picture. New moving faces are paused for now.');
-    expect(html).not.toMatch(/Quest|Party|%/);
+    expect(html).toContain('>Aria moves in with a still picture.</p>');
+    expect(html).not.toMatch(/moving face|Quest|Party|%/i);
   });
   it('speaks of usage on a refused picture only after an order', () => {
     expect(view('refused')).toContain('it took none of your usage');
