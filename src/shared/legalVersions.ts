@@ -25,7 +25,8 @@
 // Effective Date moved to 2026-07-20. Accepting a version
 // used to clear analytics_opt_out; since 270101 (product call) it never does:
 // whoever switched "Usage analytics" off in Settings keeps it off.
-// TOS_VERSION unchanged — terms.html was not touched.
+// TOS_VERSION unchanged — terms.html was not touched. (270102: the tails are no
+// longer sent, only codes. Less is collected than the page allows: no bump.)
 // 260801: PRIVACY bumped for three additions, all in privacy.html §1 + §3 +
 // §10 with the Effective Date moved to 2026-08-01. (1) A new "Companion
 // library (cloud)" bullet — the signed-in client now mirrors which

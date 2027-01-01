@@ -1,9 +1,8 @@
 /**
  * 260720 P0 failed-summon diagnostics — redaction, assembly, and log pruning.
  *
- * redact() is the load-bearing privacy gate for everything that leaves a user
- * machine through captureDiagnostic, so it is tested against the real leak
- * shapes: home paths inside stack traces, keys mid-line, JWT-shaped tokens,
+ * redact() cleans the local crash log, which a player may send us by hand, so
+ * it is tested against the real leak shapes: home paths inside stack traces, keys mid-line, JWT-shaped tokens,
  * and multi-line stdout tails carrying chat/prompt log blocks (including
  * blocks truncated at either edge of the rolling tail buffer).
  */
@@ -393,7 +392,6 @@ describe('buildSummonDiagnostic', () => {
     );
     expect(diag).toMatchObject({
       error_class: 'BOT_CRASH',
-      error_message: 'nope',
       summon_phase: 'connect',
       exit_code: 1,
       duration_ms: 1234,
@@ -408,21 +406,20 @@ describe('buildSummonDiagnostic', () => {
     expect(diag.node_version).toBe(process.versions.node);
   });
 
-  it('carries the game and scrubs the player names out of the tails (261031)', () => {
-    const diag = buildSummonDiagnostic(
-      baseInfo({
-        phase: 'connect',
-        errorClass: 'BOT_CRASH',
-        errorMessage: 'kicked while following Notchy',
-        stderrTail: 'Error near Notchy at farm',
-        game: 'stardew',
-        playerNames: ['Notchy'],
-      }),
-      { lan: null, signedIn: false, packaged: true },
-    );
+  it('carries the game (261031)', () => {
+    const diag = buildSummonDiagnostic(baseInfo({ game: 'stardew' }), { lan: null, signedIn: false, packaged: true });
     expect(diag.game).toBe('stardew');
-    expect(JSON.stringify(diag)).not.toContain('Notchy');
-    expect(String(diag.error_message)).toContain('[player]');
+  });
+
+  it('takes only the number from the version name a server writes (270102)', () => {
+    const at = (versionName: string): unknown =>
+      buildSummonDiagnostic(baseInfo(), { lan: { ...openLan, versionName } as LanState, signedIn: false, packaged: true }).mc_version;
+    expect(at('Paper 1.21.4')).toBe('1.21.4');
+    expect(at('26.2')).toBe('26.2');
+    expect(at('Our World 1.21.4 by Jane')).toBe('1.21.4');
+    expect(at('Jane and friends')).toBeNull();
+    expect(at('192.168.1.23')).toBeNull();
+    expect(at('')).toBeNull();
   });
 
   it('tags Minecraft failures with the Fabric registry sync outcome (261203)', () => {
@@ -445,60 +442,6 @@ describe('buildSummonDiagnostic', () => {
     expect(diag.forge_mod_count).toBeNull();
     const diag2 = buildSummonDiagnostic(baseInfo(), { lan: null, signedIn: false, packaged: false });
     expect(diag2.mc_version).toBeNull();
-  });
-
-  it('caps error_message at ~2KB and tails at 2KB keeping the tail END', () => {
-    const diag = buildSummonDiagnostic(
-      baseInfo({
-        errorMessage: 'M'.repeat(5000),
-        stderrTail: 'A'.repeat(10_000) + 'THE-CRASH-LINE',
-        stdoutTail: 'B'.repeat(9_000) + 'LAST-STDOUT',
-      }),
-      { lan: null, signedIn: false, packaged: false },
-    );
-    expect((diag.error_message as string).length).toBe(2048);
-    expect((diag.stderr_tail as string).length).toBe(2048);
-    expect(diag.stderr_tail as string).toMatch(/THE-CRASH-LINE$/);
-    expect(diag.stdout_tail as string).toMatch(/LAST-STDOUT$/);
-  });
-
-  it('redacts message and tails (keys, home paths) before capping', () => {
-    const diag = buildSummonDiagnostic(
-      baseInfo({
-        errorMessage: `invalid key sk-ant-oops at ${HOME}/x.js`,
-        stderrTail: `crash in ${HOME}/y.js with sk-ant-tail-key`,
-      }),
-      { lan: null, signedIn: false, packaged: false },
-    );
-    expect(diag.error_message as string).not.toContain('sk-ant');
-    expect(diag.error_message as string).not.toContain(HOME);
-    expect(diag.stderr_tail as string).not.toContain('sk-ant');
-    expect(diag.stderr_tail as string).not.toContain(HOME);
-    expect(diag.exit_code).toBe(1);
-  });
-
-  it('scrubs names, IPs and keys from a realistic mid-session crash, keeps the crash line (261031)', () => {
-    const stdout = [
-      '[12:00:01.000] [log] [sei/session] start uuid=069a79f4-44e9-4726-a5be-fca90e38aaf5 username=Notch_2011 session_count=4',
-      '[12:00:01.100] [log] [sei] Connected to 192.168.1.23:52817 as Lyra',
-      '[12:00:05.000] [log] Notch_2011 joined the game',
-      ...Array.from({ length: 60 }, (_, i) => `[12:00:${String(10 + (i % 50)).padStart(2, '0')}.000] [act!] goto(x=${i}, y=64, z=-${i})`),
-      'TypeError: Cannot read properties of undefined (reading \'position\') at C:\\Users\\Jane Doe\\AppData\\Local\\Programs\\Sei\\bot.js:1:1',
-    ].join('\n');
-    const diag = buildSummonDiagnostic(
-      baseInfo({
-        phase: 'mid_session',
-        botName: 'Lyra',
-        errorMessage: 'Bot exited (code=1) groq said: invalid key gsk_aBcDeFgHiJkLmNoPqRsTuVwXyZaBcDeFgHiJ',
-        stdoutTail: stdout,
-      }),
-      { lan: null, signedIn: false, packaged: true },
-    );
-    const tail = diag.stdout_tail as string;
-    expect(tail.length).toBeLessThanOrEqual(2048);
-    expect(tail).not.toMatch(/Notch_2011|Lyra|192\.168|Jane/);
-    expect(tail).toMatch(/TypeError: Cannot read properties of undefined \(reading 'position'\) at ~\\AppData/);
-    expect(diag.error_message).toBe('Bot exited (code=1) groq said: invalid key [redacted]');
   });
 
   it('defaults exit_code to null when absent', () => {
@@ -535,7 +478,7 @@ describe('buildSummonDiagnostic — reclassified_from (260929)', () => {
   });
 });
 
-describe('buildSummonDiagnostic — phase-aware user-environment slimming', () => {
+describe('buildSummonDiagnostic — no text at any class or phase (270102)', () => {
   const openLan: LanState = {
     kind: 'open',
     port: 55555,
@@ -545,109 +488,43 @@ describe('buildSummonDiagnostic — phase-aware user-environment slimming', () =
     versionName: '1.22.1',
     protocol: 900,
   };
-
-  const heavyInfo = (over: Partial<SummonFailureInfo>): SummonFailureInfo =>
-    baseInfo({
-      errorMessage: 'heavy human-readable text',
-      stderrTail: 'stderr noise from the child process',
-      stdoutTail: 'stdout noise from the child process',
-      ...over,
-    });
-
-  const expectSlim = (diag: Record<string, unknown>): void => {
-    // Heavy text payload absent entirely (not just empty).
-    expect('error_message' in diag).toBe(false);
-    expect('stderr_tail' in diag).toBe(false);
-    expect('stdout_tail' in diag).toBe(false);
-  };
-
-  const expectFull = (diag: Record<string, unknown>): void => {
-    expect(diag.error_message).toBe('heavy human-readable text');
-    expect(diag.stderr_tail).toBe('stderr noise from the child process');
-    expect(diag.stdout_tail).toBe('stdout noise from the child process');
-  };
-
-  it('LAN_NOT_OPEN at pre_gate (no world detected) is slim, cheap context intact', () => {
-    const diag = buildSummonDiagnostic(
-      heavyInfo({ phase: 'pre_gate', errorClass: 'LAN_NOT_OPEN' }),
-      { lan: { kind: 'closed' }, signedIn: true, packaged: true },
-    );
-    expectSlim(diag);
-    // Cheap context intact for funnel counting.
-    expect(diag).toMatchObject({
-      error_class: 'LAN_NOT_OPEN',
-      summon_phase: 'pre_gate',
-      duration_ms: 1234,
-      backend: 'local',
-      packaged: true,
-    });
-    expect(diag.node_version).toBe(process.versions.node);
-  });
-
-  it('LAN_NOT_OPEN at connect (world announced but unjoinable) ships the full payload', () => {
-    const diag = buildSummonDiagnostic(
-      heavyInfo({ phase: 'connect', errorClass: 'LAN_NOT_OPEN' }),
-      { lan: openLan, signedIn: true, packaged: true },
-    );
-    expectFull(diag);
-    expect(diag.mc_version).toBe('1.22.1');
-  });
-
-  it('LAN_NOT_OPEN at mid_session ships the full payload', () => {
-    const diag = buildSummonDiagnostic(
-      heavyInfo({ phase: 'mid_session', errorClass: 'LAN_NOT_OPEN' }),
-      { lan: openLan, signedIn: true, packaged: true },
-    );
-    expectFull(diag);
-  });
-
-  for (const phase of ['fork', 'ready_timeout'] as const) {
-    it(`LAN_NOT_OPEN at ${phase} ships the full payload`, () => {
+  const CASES: ReadonlyArray<[SummonFailureInfo['phase'], string]> = [
+    ['pre_gate', 'LAN_NOT_OPEN'],
+    ['connect', 'LAN_NOT_OPEN'],
+    ['ready_timeout', 'BOT_START_TIMEOUT'],
+    ['boot_timeout', 'BOT_START_TIMEOUT'],
+    ['connect', 'UNSUPPORTED_MC_VERSION'],
+    ['fork', 'BOT_CRASH'],
+    ['mid_session', 'BOT_CRASH'],
+  ];
+  for (const [phase, errorClass] of CASES) {
+    it(`${errorClass} at ${phase}`, () => {
       const diag = buildSummonDiagnostic(
-        heavyInfo({ phase, errorClass: 'LAN_NOT_OPEN' }),
+        baseInfo({
+          phase,
+          errorClass,
+          errorMessage: 'readable text',
+          stderrTail: 'readable text',
+          stdoutTail: 'readable text',
+          crash: { crash_code: 'other', crash_class: 'Error', crash_stage: 'start' },
+        }),
         { lan: openLan, signedIn: true, packaged: true },
       );
-      expectFull(diag);
+      expect(JSON.stringify(diag)).not.toMatch(/readable|My World/);
+      // The context that counts stays.
+      expect(diag).toMatchObject({
+        error_class: errorClass,
+        summon_phase: phase,
+        exit_code: 1,
+        duration_ms: 1234,
+        backend: 'local',
+        mc_version: '1.22.1',
+        mc_protocol: 900,
+        host_client: 'vanilla',
+      });
+      expect(diag.node_version).toBe(process.versions.node);
     });
   }
-
-  it('UNSUPPORTED_MC_VERSION at connect stays slim (slim at every phase)', () => {
-    const diag = buildSummonDiagnostic(
-      heavyInfo({ phase: 'connect', errorClass: 'UNSUPPORTED_MC_VERSION' }),
-      { lan: openLan, signedIn: true, packaged: true },
-    );
-    expectSlim(diag);
-    expect(diag).toMatchObject({
-      error_class: 'UNSUPPORTED_MC_VERSION',
-      summon_phase: 'connect',
-      mc_version: '1.22.1',
-      mc_protocol: 900,
-      host_client: 'vanilla',
-    });
-  });
-
-  it('UNSUPPORTED_MC_VERSION at pre_gate stays slim', () => {
-    const diag = buildSummonDiagnostic(
-      heavyInfo({ phase: 'pre_gate', errorClass: 'UNSUPPORTED_MC_VERSION' }),
-      { lan: openLan, signedIn: false, packaged: false },
-    );
-    expectSlim(diag);
-  });
-
-  it('BOT_CRASH ships error_message and both tails', () => {
-    const diag = buildSummonDiagnostic(
-      baseInfo({
-        errorClass: 'BOT_CRASH',
-        errorMessage: 'crash detail',
-        stderrTail: 'stderr crash line',
-        stdoutTail: 'stdout crash line',
-      }),
-      { lan: null, signedIn: false, packaged: false },
-    );
-    expect(diag.error_message).toBe('crash detail');
-    expect(diag.stderr_tail).toBe('stderr crash line');
-    expect(diag.stdout_tail).toBe('stdout crash line');
-  });
 });
 
 describe('pruneLogsDir', () => {

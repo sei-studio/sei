@@ -244,7 +244,9 @@ export function kickReasonCode(reason) {
     if (!/^(multiplayer\.)?disconnect\.[a-z0-9_.]+$/i.test(key)) return null
     const code = key.toLowerCase().replace(/^(multiplayer\.)?disconnect\./, '').slice(0, 40)
     if (!code) return null
-    return trusted || VANILLA_KICK_KEYS.has(code) ? code : null
+    if (VANILLA_KICK_KEYS.has(code)) return code
+    // A server can send any key of its own, so only the known ones are named.
+    return trusted ? 'other_key' : null
   }
   // Pre-1.20.3 servers send the reason as a JSON string; newer ones as an NBT
   // compound ({type, value: {translate: {value}}}). Read either shape.

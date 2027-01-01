@@ -21,13 +21,7 @@
  * code and the end of its output.
  */
 import { BOOT_PHASE_ORDER } from './diagnostics';
-
-const ERRNO_CODES = [
-  'EBUSY', 'EPERM', 'EACCES', 'ENOENT', 'EEXIST', 'ENOTEMPTY', 'ENOTDIR', 'EISDIR', 'EMFILE', 'ENFILE',
-  'ENOSPC', 'EROFS', 'EIO', 'ENOMEM', 'EINVAL', 'ENAMETOOLONG', 'EXDEV', 'UNKNOWN',
-  'EADDRINUSE', 'EADDRNOTAVAIL', 'ECONNREFUSED', 'ECONNRESET', 'ECONNABORTED', 'ETIMEDOUT', 'EPIPE',
-  'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH',
-] as const;
+import { ERRNO_CODES, OWN_CRASH_RE, STACK_LINE_RE, systemErrorCode } from './errorFacts';
 
 const KIND_CODES = [
   'module_load', //      a file or native module could not be loaded
@@ -66,11 +60,8 @@ const MODULE_CODES: ReadonlySet<string> = new Set([
 const OOM_RE = /heap out of memory|ERR_WORKER_OUT_OF_MEMORY|Array buffer allocation failed|Allocation failed/i;
 const JSON_RE = /\bin JSON\b|JSON input|is not valid JSON|JSON\.parse/i;
 
-/** The bot's own last words: `[sei-bot unhandledRejection] TypeError: ...`. */
-const OWN_CRASH_RE = /^\[sei-bot [\w .-]{1,40}\] (.*)$/;
 /** Node's print of an error nobody caught: `TypeError [CODE]: message`. */
 const FATAL_RE = /^(?:Uncaught )?(?:[A-Za-z]{0,40}Error|DOMException)(?: \[[A-Z0-9_]+\])?(?::|$)/;
-const STACK_LINE_RE = /^\s+at\s/;
 
 /**
  * The one line of a dead bot's output that names the error, or null. Only the
@@ -136,7 +127,7 @@ export function crashCause(src: {
     name = /^(?:Uncaught )?([A-Za-z]+)/.exec(headline)?.[1] ?? '';
     code = /^(?:Uncaught )?[A-Za-z]+ \[([A-Z0-9_]+)\]/.exec(headline)?.[1] ?? '';
     // System errors: "EBUSY: resource busy...", "connect ECONNREFUSED 127.0.0.1".
-    if (!code) code = (headline.match(/\bE[A-Z_]{3,}\b/g) ?? []).find((c) => ERRNO_SET.has(c)) ?? '';
+    if (!code) code = systemErrorCode(headline) ?? '';
   }
   const sawError = facts !== null || headline !== '';
 

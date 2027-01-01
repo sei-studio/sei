@@ -90,7 +90,7 @@ gets the same three values as its last line.
 - `error_class` of a dead process is decided on the line that names the error.
   The whole tail used to be matched: a bug thrown from a timer became
   BOT_START_TIMEOUT (`Timeout.run` in its stack) until T915, so do not read older
-  `mid_session` / `fork` classes as what happened; read `stderr_tail`.
+  `mid_session` / `fork` classes as what happened.
 - A throw inside a timer or event callback of the body ends the whole bot. New
   watchers catch and log, as `startAutoArmor` does.
 
@@ -1087,8 +1087,29 @@ read). Rules in `src/main/analyticsContext.ts` (pure, tested):
   They also carry `clip_that` / `clip_fps` (the Clip That setting), `_ended`
   `clips_saved`; `backseat_perf` (phase `first_minute` / `end`) is the
   share's CPU, memory and frame-rate health (`shared/backseatPerf.ts`).
-- `summon_failed` carries `game`, and redact() also scrubs the player's own
-  `mc_username` / `preferred_name` (`RedactOptions.playerNames`).
+- `summon_failed` carries `game`.
+
+**No text in any event (270102).** The privacy page says analytics never receive
+world names, chats or other content. Before 0.7.6 `summon_failed` sent the error
+message and the end of the bot's log after `redact()`. The log prints the LAN
+title (`<player> - <world>`) at every join, and no cleaning can recognize a world
+name. Now:
+
+- Every string passes `src/main/analyticsText.ts` right before the PostHog
+  client. It leaves only when it looks like one of our codes: ASCII, no space or
+  slash, no address, mail address or key. Otherwise it is sent as `text_removed`.
+  If that value shows up on a dashboard, a caller sends text: fix the caller, or
+  add the prop's own pattern to `SHAPES` when its values come from a closed list.
+- Props named like text (`error_message`, `stderr_tail`, `motd`, `world_name`,
+  `query`, ...) are dropped whatever they hold.
+- The check can not tell a one-word world name from a code. Send values from a
+  closed list; never "the message when it is short".
+- For a dead bot read `crash_code`, `crash_class`, `crash_stage`, and
+  `crash_frames`: up to six `file:line` of the stack, innermost first, only files
+  of the app (`src/bot/...`, `package/file.js`). `error_code` is the system error
+  of a failure that was not a crash. All from `src/main/errorFacts.ts`.
+- The text is still in the player's own bot log and in the crash popup. To get
+  it, ask the player for the log.
 
 **Launch timing (261108, `src/main/index.ts` noteStartupWindowShown).**
 `app_window_shown {startup_ms, update_screen}` once per process at the first

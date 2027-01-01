@@ -235,7 +235,9 @@ describe('installVelopack: starting Setup', () => {
     expect(h.capture).toHaveBeenCalledWith('velopack_migration', {
       phase: 'failed',
       attempt: 1,
-      error: 'setup: spawn EBUSY',
+      error: 'setup_start',
+      error_code: 'EBUSY',
+      exit_code: undefined,
       stage: 'setup',
       download_ms: expect.any(Number),
       total_ms: expect.any(Number),
@@ -441,7 +443,7 @@ describe('installVelopack: keeping the Setup across attempts (261211)', () => {
     expect(failedEvents()).toEqual([
       expect.objectContaining({
         stage: 'signature',
-        error: 'setup signature: the signature check did not run (timeout)',
+        error: 'signature_not_run',
         sig_class: 'timeout',
         check_ms: 180_000,
         cached: false,

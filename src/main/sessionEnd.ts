@@ -14,6 +14,7 @@
  */
 import type { BotStatus, SessionEndReason } from '../shared/ipc';
 import type { CrashCause } from './crashCause';
+import { reportableErrorClass } from './errorFacts';
 
 const REASONS: ReadonlySet<SessionEndReason> = new Set<SessionEndReason>([
   'user_stop',
@@ -97,7 +98,7 @@ export function sessionEndProps(
   ctx: { accountTeardown?: boolean } = {},
 ): SessionEndProps {
   if (status.kind === 'error') {
-    const props: SessionEndProps = { reason: errorEndReason(status), error_class: status.error };
+    const props: SessionEndProps = { reason: errorEndReason(status), error_class: reportableErrorClass(status.error) };
     const kick =
       typeof status.kickCode === 'string' && KICK_CODE_RE.test(status.kickCode)
         ? status.kickCode
