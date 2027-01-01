@@ -5,7 +5,7 @@
  * the same dialogs from a companion's own chat, so there it draws nothing.
  */
 import React from 'react';
-import { byJoining } from '@shared/town';
+import { byJoining } from '@shared/townLight';
 import { useT } from '../lib/i18n';
 import { pickPalette } from '../lib/portraitPalettes';
 import { useIslandOn } from '../lib/stores/useIslandStore';
