@@ -21,7 +21,7 @@ import chatOn from './art/chat-on.png?url&no-inline';
 import key from './art/key.png?url&no-inline';
 import keyOn from './art/key-on.png?url&no-inline';
 import quest from './art/quest.png?url&no-inline';
-import { useUsageLeft } from './left';
+import { LOW, useUsageLeft } from './left';
 import styles from './PlanPage.module.css';
 import { SeiPlans } from './SeiPlans';
 import { YouInArch } from './YouInArch';
@@ -63,7 +63,7 @@ function InUse(): React.ReactElement {
 export function PlanPage(): React.ReactElement {
   const t = useT();
   const p = usePlaytime();
-  const { plan, cells } = useUsageLeft();
+  const { plan, cells, extra } = useUsageLeft();
   const { week, month } = useOwnKeySpend();
   const replies = useUsageStore((s) => s.summary?.chatgptRepliesWeek ?? 0);
   const [ref, size] = useSize();
@@ -90,7 +90,7 @@ export function PlanPage(): React.ReactElement {
         </div>
       </PageBar>
       <div ref={ref} className={`${page.under} ${styles.room}`} style={{ '--star': star, '--dot': dot, '--you': `${you}px` } as React.CSSProperties}>
-        {you ? <YouInArch plan={own && p.tab === 'sei' ? plan : 'free'} cells={cells} /> : null}
+        {you ? <YouInArch plan={own && p.tab === 'sei' ? plan : 'free'} cells={extra ? LOW : cells} /> : null}
         <div ref={right} className={styles.right} role="tabpanel">
           {p.error ? (
             <p className={styles.error} role="alert">

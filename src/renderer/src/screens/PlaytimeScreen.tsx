@@ -24,6 +24,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { UserConfig } from '@shared/characterSchema';
 import type { OwnKeyVerdict } from '@shared/ipc';
 import { sei } from '../lib/ipcClient';
+import { saveChanged } from '../lib/saveChanged';
 import { useT } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
@@ -80,7 +81,7 @@ export function usePlaytime() {
     void reloadCfg();
   }, [reloadCfg, backend]);
 
-  /** Read-modify-write of the whole config from the latest copy; false on failure. */
+  /** Changes the page's copy and saves the fields that changed; false on failure. */
   const persist = useCallback(
     async (fn: (c: UserConfig) => UserConfig): Promise<boolean> => {
       const base = cfgRef.current ?? (await reloadCfg());
@@ -89,7 +90,7 @@ export function usePlaytime() {
       cfgRef.current = next;
       setCfg(next);
       try {
-        await sei.saveConfig(next);
+        await saveChanged(base, next);
         setError(null);
         return true;
       } catch (err) {

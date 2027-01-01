@@ -386,7 +386,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
           {box?.kind === 'card' ? <Card name={playerName} party={party} /> : null}
           {box?.kind === 'letters' ? <Letters /> : null}
           {placeBox && place ? (
-            <PlaceBox key={place} box={placeBox} party={party} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} />
+            <PlaceBox key={place} box={placeBox} party={party} partyFull={partyFull} quest={quest} anchor={anchor} drawn={drawn} roofs={roofs} />
           ) : null}
           {note && !idle ? (
             <p className={styles.toast} role="status">

@@ -2991,6 +2991,7 @@ export const PT_BR: Record<string, string> = {
   "New ones for your own companions": "Novos para seus próprios companheiros",
   "Empty": "Vazio",
   "Almost out": "Quase acabando",
+  "Using extra credits": "Usando créditos extras",
   "About a third left": "Resta cerca de um terço",
   "About half left": "Resta cerca da metade",
   "About two thirds left": "Restam cerca de dois terços",

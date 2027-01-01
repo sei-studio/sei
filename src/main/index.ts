@@ -44,7 +44,7 @@ import { initSeilinkHost, restoreSeilinkHost, stopSeilinkHostForQuit } from './s
 import { initStageFlow, openDesktopEditor } from './seilink/stageFlow';
 import { closeDecorateOffer, initDecorateOffer, onDecorateOfferAnswer } from './seilink/decorateOffer';
 import { registerSeilinkProtocol, seilinkDevEnabled, SEILINK_SCHEME_PRIVILEGES } from './seilink/packs';
-import { townRefresh, townWindowGone } from './town/town';
+import { townRefresh, townWindowGone } from './town/door';
 import { islandAccountShown } from './islandAccount/current';
 import { devRoomSource, setGameSurfaceProbe, setRoomSource } from './seilink/roomContext';
 import { seilinkAvailability } from './seilink/gate';

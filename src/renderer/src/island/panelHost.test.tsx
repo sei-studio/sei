@@ -267,6 +267,24 @@ describe('the line under a clicked companion', () => {
     await page.key('Escape');
     expect([panel(), focused()]).toEqual([null, 'face:a']);
   });
+  it('with the playtime used up, the line over her has the way to the plans under it; any other line has none', async () => {
+    const s = await open();
+    const { useChatStore } = await import('../lib/stores/useChatStore');
+    const { useCreditsStore } = await import('../lib/stores/useCreditsStore');
+    const line = (id: string): Promise<void> => page.act(() => useChatStore.setState({ messages: { a: [{ id, role: 'system', text: 'Used up.', ts: 1 }] } } as never));
+    const up = (): MiniElement | null => page.find('[data-quick-upgrade]');
+    await page.click(page.button('Ann'));
+    await line('local-err-net-1');
+    expect(up()).toBeNull();
+    await line('local-err-allowance-1');
+    expect(up()?.textContent).toBe('Upgrade');
+    await page.act(() => useCreditsStore.setState({ plan: 'party' } as never));
+    expect(up()?.textContent).toBe('Top up');
+    await page.act(() => useCreditsStore.setState({ plan: 'free' } as never));
+    await page.click(up());
+    expect([panel(), s.ui.getState().view]).toEqual(['credits', { kind: 'credits', from: 'cap_popup' }]);
+    expect(page.find('[data-island-quick-chat]')).toBeNull();
+  });
   it('send sleeps until there is something to send', async () => {
     const s = await open();
     const { useChatStore } = await import('../lib/stores/useChatStore');
@@ -807,6 +825,17 @@ describe('the way to everybody', () => {
     await page.act(() => scenes.hit({ kind: 'building', id: 'terminal' }));
     expect(s.ui.getState().homeTab).toBe('world');
     expect(track.mock.calls.filter(([e]) => e === 'world_browsed')).toHaveLength(1);
+  });
+  // Companions of Sei, so nobody of their own is in the workshop. Four live in houses 2 to 5, two in 2 and 3.
+  it.each([['workshop', 4], ['house1', 4], ['workshop', 2], ['house1', 2]] as const)('from the %s with %i companions: World when there is no room, or a new one', async (id, n) => {
+    const theirs = [...PARTY, who('ccc', 'Cat'), who('dddd', 'Dan')].slice(0, n).map((c) => ({ ...c, is_default: true }));
+    const { useLibraryStateStore } = await import('../lib/stores/useLibraryStateStore');
+    useLibraryStateStore.setState({ addedDefaultIds: new Set(theirs.map((c) => (c as Record<string, unknown>).id as string)) } as never);
+    const s = await open({}, theirs);
+    await page.act(() => scenes.hit({ kind: 'building', id }));
+    await page.click(page.find('[data-island-box]')!.querySelectorAll('button').find((b) => /(^|[\s_-])main([\s_-]|$)/.test(b.className))!);
+    expect(n === 4 ? s.ui.getState().homeTab : s.ui.getState().view.kind).toBe(n === 4 ? 'world' : 'awaken');
+    expect(s.ui.getState().view.kind === 'awaken').toBe(n === 2);
   });
   it('a companion that is only in the cloud is shown, takes a place, and opens', async () => {
     merged.mockResolvedValue({ characters: [{ id: 'far', name: 'Far', source: 'cloud' }, { id: 'a', name: 'Ann', source: 'both' }, { id: 'gone', name: 'Gone', source: 'cloud' }] });

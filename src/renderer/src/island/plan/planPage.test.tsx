@@ -28,6 +28,11 @@ async function open(account: Partial<Record<keyof typeof ACCOUNT, unknown>>, cfg
   await page.mount(<PlanPage />);
   await page.act();
 }
+const star = async (): Promise<void> => {
+  const { UsageButton } = await import('../UsageButton');
+  await page.mount(<UsageButton onClick={() => {}} />);
+  await page.act();
+};
 const text = (): string => page.find('[data-plan-page]')?.textContent ?? '';
 const card = (tier: string): string => page.find(`[data-plan="${tier}"]`)?.textContent ?? '';
 /** The words on the yellow buttons. */
@@ -71,8 +76,23 @@ describe('the Sei tab', () => {
   it('empty, with extra credits that are still there', async () => {
     await open({ usage_pct: 100, extra_credits_total: 700, extra_credits_used: 80 });
     expect(page.find('[data-cells]')?.getAttribute('data-cells')).toBe('0');
-    expect(text()).toContain('Empty');
+    // They go on with what they bought, so nothing looks empty.
+    expect(text()).toContain('Using extra credits');
+    expect(text()).not.toContain('Empty');
     expect(text()).toContain('620 extra credits');
+    expect(page.find('[data-plan-wall]')).toBeNull();
+    await star();
+    expect(page.find('[data-star]')).toBeNull();
+    expect(page.find('[data-key="star"]')?.getAttribute('aria-label')).toBe('Playtime, Using extra credits');
+  });
+  it('nothing left at all: it says so, when it comes back, and what can be done before', async () => {
+    await open({ usage_pct: 100, over_limit: true, resets_at: later(2) });
+    expect(page.find('[data-plan-wall]')?.getAttribute('role')).toBe('status');
+    expect(page.find('[data-plan-wall] b')?.textContent).toMatch(/\w/);
+    expect(page.find('[data-plan-wall] span')?.textContent).toBe('To keep playing before then, top up or pick a plan below.');
+    expect(text()).toContain('Empty');
+    await star();
+    expect(page.find('[data-star]')?.getAttribute('data-star')).toBe('empty');
   });
 });
 

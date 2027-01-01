@@ -159,7 +159,7 @@ const api: RendererApi = {
 
   getConfig: () => ipcRenderer.invoke(IpcChannel.config.get),
   configProfileState: () => ipcRenderer.invoke(IpcChannel.config.profileState),
-  saveConfig: (c) => ipcRenderer.invoke(IpcChannel.config.save, c),
+  saveConfig: (c, only) => ipcRenderer.invoke(IpcChannel.config.save, c, only),
   saveApiKey: (plaintext, provider) => ipcRenderer.invoke(IpcChannel.config.saveApiKey, plaintext, provider),
   hasApiKey: () => ipcRenderer.invoke(IpcChannel.config.hasApiKey),
   apiKeyProvider: () => ipcRenderer.invoke(IpcChannel.config.apiKeyProvider),

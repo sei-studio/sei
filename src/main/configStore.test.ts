@@ -101,6 +101,19 @@ describe('saveConfigFromRenderer', () => {
     expect(cfg.preferred_name).toBe('Ann');
     expect(cfg.island_look).not.toBe('Afro');
   });
+  it('T904: with the fields that changed, nothing else of an old copy is written', async () => {
+    await saveConfigFromRenderer({ ...(await loadConfig()), island_look: { hair: 'Bob' }, avatar_prefs: { sui: 'pixel' } as never });
+    const old = await loadConfig();
+    await saveConfigFromRenderer({ ...old, island_look: { hair: 'Afro' } }, ['island_look']);
+    // The page that read `old` saves its own switch now.
+    const saved = await saveConfigFromRenderer({ ...old, preferred_name: 'Ann', tts_engine_auto: true, avatar_prefs: {} as never }, ['preferred_name', 'tts_engine_auto']);
+    expect(saved).toMatchObject({ preferred_name: 'Ann', island_look: { hair: 'Afro' }, avatar_prefs: old.avatar_prefs });
+    expect(saved.tts_engine_auto).toBeUndefined();
+    expect(await loadConfig()).toMatchObject({ preferred_name: 'Ann', island_look: { hair: 'Afro' } });
+    // A field that is emptied goes, one that is not named stays.
+    await saveConfigFromRenderer({ ...old, preferred_name: undefined } as never, ['preferred_name']);
+    expect((await loadConfig()).preferred_name ?? '').toBe('');
+  });
   it("tts_engine_auto (main's on-device default) survives unrelated saves and ends at a player's voice pick (261221)", async () => {
     await updateConfig((c) => ({ ...c, tts_engine: 'local', tts_engine_auto: true }));
     const snapshot = await loadConfig();

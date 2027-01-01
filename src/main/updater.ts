@@ -73,6 +73,7 @@ import { noteNeutralExit } from './bootContext';
 import { createVelopackAutoUpdater } from './velopackUpdater';
 import { noteVelopackLoadFailed, velopackLayoutBroken } from './velopackRepair';
 import { velopackLoadProps } from './startupMarks';
+import { isTestBuild } from './testBuild';
 import { noteQuitReason } from './quitReason';
 
 // Tees to the console AND <userData>/logs/updater.log. Was console-only until
@@ -650,6 +651,10 @@ export function flushUpdatePushes(): void {
 function ensureAutoUpdater(): AutoUpdater | null {
   if (!app.isPackaged) {
     logger.info('updater disabled in dev (autoUpdater not loaded — unpackaged)');
+    return null;
+  }
+  if (isTestBuild(app.getVersion())) {
+    logger.info('updater disabled in a test build (testBuild.ts)');
     return null;
   }
   if (migrationRestart || repairRestart) return null;

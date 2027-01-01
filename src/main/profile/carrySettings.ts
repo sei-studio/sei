@@ -2,7 +2,7 @@
  * 261226 (T816): the few settings a profile switch must not drop.
  *
  * config.json is per profile, so signing in moves to a config that has none of
- * what the player set before. For most settings the default is fine. Two are
+ * what the player set before. For most settings the default is fine. These are
  * not:
  *
  *   - `ui_language`. Boot detection (localeDetect.ts) writes it only into the
@@ -11,6 +11,9 @@
  *     the next launch; a language picked by hand on the globe never came back.
  *   - `analytics_opt_out`. A privacy choice made signed out was gone after
  *     signing in.
+ *   - The island home (T845): `home_view`, its side rail, and how far its tour
+ *     and first hints are. Signing in from the island put the player back in
+ *     Classic.
  *
  * profileScope.ts reads the profile being left, then calls this before it
  * tells the renderer to reload.
@@ -21,7 +24,13 @@ import type { UiLanguage } from '../../shared/uiLanguage';
 
 type Settings = Pick<
   UserConfig,
-  'ui_language' | 'analytics_opt_out' | 'analytics_choice_at' | 'analytics_opt_out_left_behind'
+  | 'ui_language'
+  | 'analytics_opt_out'
+  | 'analytics_choice_at'
+  | 'analytics_opt_out_left_behind'
+  | 'home_view'
+  | 'island_rail'
+  | 'island_seen'
 >;
 
 /**
@@ -50,6 +59,11 @@ type Settings = Pick<
  *     device's signed-out events count towards the last account (analytics.ts
  *     identifyUser).
  *   - Account to account it stays with its owner.
+ *
+ * Home view: only when signing in, and only into a profile that never had one
+ * (a 'classic' it has is a choice). The rail comes with it. Of what the island
+ * has shown, the tour and the hints come along, unless the account has its
+ * own; the rest of `island_seen` names companions and stays.
  */
 export function carriedSettings(
   current: Settings,
@@ -61,6 +75,14 @@ export function carriedSettings(
   if (current.ui_language === undefined) {
     const language = (reason === 'sign-in' ? leaving.ui_language : undefined) ?? systemLanguage;
     if (language) out.ui_language = language;
+  }
+  if (reason === 'sign-in' && current.home_view === undefined && leaving.home_view !== undefined) {
+    out.home_view = leaving.home_view;
+    if (current.island_rail === undefined && leaving.island_rail !== undefined) out.island_rail = leaving.island_rail;
+    const { tour, hints } = leaving.island_seen ?? {};
+    if (current.island_seen === undefined && (tour !== undefined || hints !== undefined)) {
+      out.island_seen = { ...(tour !== undefined ? { tour } : {}), ...(hints !== undefined ? { hints } : {}) };
+    }
   }
   if (leaving.analytics_opt_out === true && current.analytics_opt_out !== true) {
     const ownNo = leaving.analytics_opt_out_left_behind !== true;
@@ -90,6 +112,9 @@ export async function readLeavingSettings(): Promise<Settings> {
       analytics_opt_out: cfg.analytics_opt_out,
       analytics_choice_at: cfg.analytics_choice_at,
       analytics_opt_out_left_behind: cfg.analytics_opt_out_left_behind,
+      home_view: cfg.home_view,
+      island_rail: cfg.island_rail,
+      island_seen: cfg.island_seen,
     };
   } catch (err) {
     console.warn(`[sei] carrySettings: reading the old profile failed: ${(err as Error).message}`);

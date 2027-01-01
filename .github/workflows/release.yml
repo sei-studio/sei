@@ -97,7 +97,8 @@ jobs:
       # only skips the Velopack half, like a failed pack: it must not take the
       # NSIS installer and the electron-updater feed down with it.
       - name: Velopack tools (patched Update.exe + vpk)
-        if: runner.os == 'Windows'
+        # Not for an island test build: it is in no feed.
+        if: runner.os == 'Windows' && !(github.ref_type == 'tag' && contains(github.ref_name, '-island.'))
         id: velopack_tools
         continue-on-error: ${{ !inputs.dry_run }}
         uses: ./.github/actions/velopack-tools
@@ -156,6 +157,7 @@ jobs:
           AZURE_CERT_PROFILE: ${{ !inputs.dry_run && vars.AZURE_CERT_PROFILE || '' }}
           WIN_PUBLISHER_NAME: ${{ !inputs.dry_run && vars.WIN_PUBLISHER_NAME || '' }}
           DRY_RUN: ${{ inputs.dry_run || false }}
+          ISLAND: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-island.') }}
         shell: bash
         run: |
           # macOS code-signs every file in app.asar.unpacked; the prismarine-viewer
@@ -223,7 +225,39 @@ jobs:
             export SEI_RELEASE_CHANNEL=
           fi
 
+          # T904: a tag vX.Y.Z-island.N is a signed test build WITH the island
+          # home (docs/agents/island-test-build.md). No other tag has it. It
+          # publishes nothing itself and ships no update feed (collect step),
+          # the app looks for no updates (src/main/testBuild.ts), and
+          # mirror-release.yml refuses its tag.
+          export VITE_SEI_ISLAND=
+          pkg_island=$(node -p "/^\d+\.\d+\.\d+-island\.\d+$/.test(require('./package.json').version)")
+          ref_island=$ISLAND
+          if [ "$pkg_island" != "$ref_island" ]; then
+            echo "::error::$GITHUB_REF_NAME and the version in package.json disagree on -island.N"
+            exit 1
+          fi
+          if [ "$ref_island" = true ]; then
+            export VITE_SEI_ISLAND=1
+            # The game packs of a draft cannot be downloaded: it takes those of
+            # the newest published version (src/main/games/packs.ts).
+            VITE_SEI_PACKS_FROM=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --limit 1 --json tagName --jq '.[0].tagName | ltrimstr("v")')
+            [[ "$VITE_SEI_PACKS_FROM" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-beta\.[0-9]+)?$ ]] || { echo "::error::no published version to take the game packs from, got '$VITE_SEI_PACKS_FROM'"; exit 1; }
+            export VITE_SEI_PACKS_FROM
+            echo "::notice::game packs of v$VITE_SEI_PACKS_FROM"
+            extra+=( --publish never )
+            echo "::notice::test build WITH the island: no update feed, no mirror"
+          fi
+
           npm run ${{ matrix.build_cmd }} -- "${extra[@]}"
+
+          # The island's own chunk is there in a test build, and only there.
+          has_island=false
+          if compgen -G 'dist/renderer/assets/IslandRoot-*.js' > /dev/null; then has_island=true; fi
+          if [ "$has_island" != "$ref_island" ]; then
+            echo "::error::island in the bundle: $has_island, expected: $ref_island"
+            exit 1
+          fi
 
           if [ -n "$SEI_WIN_PUBLISHER" ]; then
             # The Velopack signature check is only as good as the publisher it
@@ -641,6 +675,7 @@ jobs:
           VELOPACK_PACK: ${{ steps.velopack.outcome }}
           VELOPACK_VERIFY: ${{ steps.velopack_verify.outcome }}
           VELOPACK_SMOKE: ${{ steps.velopack_smoke.outcome }}
+          ISLAND: ${{ github.ref_type == 'tag' && contains(github.ref_name, '-island.') }}
         # CRITICAL: electron-updater needs the *.yml feed files, the macOS *.zip
         # (the mac auto-update payload — the dmg is download-only), and *.blockmap
         # files. Uploading only the dmg/exe silently breaks auto-update. Grab
@@ -667,6 +702,9 @@ jobs:
           # builder-debug.yml is electron-builder's own debug dump, swept up by
           # the *.yml glob. It is not an update feed and must not ship.
           rm -f dist-release/builder-debug.yml
+          # T904: an island test build has no update feed. Without the yml no
+          # updater can find it, even if the draft were published by mistake.
+          if [ "$ISLAND" = true ]; then rm -f dist-release/*.yml dist-release/*.blockmap; fi
           # 261030 Velopack: packages, Setup(s), releases.<channel>.json and
           # setup.<channel>.json, flat beside the NSIS installer.
           # Only a pack whose signature check and smoke launch passed ships: a
@@ -678,7 +716,7 @@ jobs:
             n=$(find "$VELOPACK_UPLOAD" -maxdepth 1 -type f | wc -l)
             echo "Velopack files: $n ($(cd "$VELOPACK_UPLOAD" && ls | tr '\n' ' '))"
             echo "Velopack files in this release: $n" >> "$GITHUB_STEP_SUMMARY"
-          elif [ "$RUNNER_OS" = "Windows" ]; then
+          elif [ "$RUNNER_OS" = "Windows" ] && [ "$ISLAND" != true ]; then
             msg="Velopack pack=${VELOPACK_PACK:-skipped} verify=${VELOPACK_VERIFY:-skipped} smoke=${VELOPACK_SMOKE:-skipped}: this release ships WITHOUT Velopack files (no Velopack update, no migration to it)"
             echo "::warning::$msg"
             echo "### :warning: $msg" >> "$GITHUB_STEP_SUMMARY"

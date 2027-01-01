@@ -220,6 +220,16 @@
   padding: 12px 24px;
 }
 
+/* Used up, and when it comes back. */
+.right > .wall {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+  margin: 0;
+  padding: 14px 24px;
+  background: var(--lift);
+}
+
 .foot {
   display: grid;
   grid-template-columns: minmax(0, 0.9fr) minmax(312px, 0.9fr) minmax(0, 1fr);

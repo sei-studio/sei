@@ -78,8 +78,8 @@ import { LOOK_TOOL_NAME, lookAtRoom, lookResultContent, lookToolResult, roomForS
 import type { RoomImage } from '../seilink/roomRender';
 import type { ChatPhaseKey } from '../replyLatency';
 import { roomChangeTurnNote } from '../seilink/roomChangeNote';
-import { townForTurn, type TownTurn } from '../town/town';
-import { TOWN_TOOL_NAME } from '../../shared/town';
+import { townForTurn, type TownTurn } from '../town/door';
+import { TOWN_TOOL_NAME } from '../../shared/townLight';
 import { callPictureDecision, DECORATE_TOOL_NAME, decorateToolFor, editorTurnNote, notePictureSent, runDecorate } from '../seilink/editorTogether';
 import { DECORATE_MAX_CHANGES } from '../../shared/seilinkDecorate';
 import * as chatStore from './chatStore';

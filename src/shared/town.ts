@@ -12,6 +12,9 @@ import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
 import type { Find } from './grow/parts';
 import { houseLine, type HousePlace } from './grow/words';
 import { atWhere, sayAct, toWhere, type ActSpot, type TownChoice, type Where } from './townActs';
+import { byJoining, TOWN_TOOL_NAME, type TownMember } from './townLight';
+
+export { byJoining, TOWN_TOOL_NAME, type TownMember };
 
 export const TOWN_HOUSES = ['house1', 'house2', 'house3', 'house4', 'house5'] as const;
 export type TownHouse = (typeof TOWN_HOUSES)[number];
@@ -36,20 +39,10 @@ export function placeKind(p: TownPlace | null): string {
 
 // ── who lives here ──────────────────────────────────────────────────────
 
-export interface TownMember {
-  id: string;
-  name: string;
-  created?: string | null;
-}
-
 /** House 1 is drawn as Sui's: her cloak is the roof. */
 const SUI_HOUSE: TownHouse = 'house1';
 /** The order the others move in; hers comes last, so nobody has to leave it when she joins later. */
 const FREE_HOUSES: readonly TownHouse[] = ['house2', 'house3', 'house4', 'house5', SUI_HOUSE];
-
-export function byJoining<T extends TownMember>(party: readonly T[]): T[] {
-  return party.slice().sort((a, b) => (a.created ?? '').localeCompare(b.created ?? '') || a.id.localeCompare(b.id));
-}
 
 /**
  * Whose house is whose. Follows who joined first, so nobody moves when
@@ -429,7 +422,6 @@ const residentAt = (r: Roster, p: TownPlace): string | null => (isHouse(p) ? res
 // ── the tool ────────────────────────────────────────────────────────────
 
 /** Said aloud now and then on a call, so it is the word she knows the place by. */
-export const TOWN_TOOL_NAME = 'island';
 export const TOWN_DOES = ['go', 'follow', 'stay', 'sit', 'gesture', 'look'] as const;
 export type TownDo = (typeof TOWN_DOES)[number];
 export const TOWN_GESTURES = ['wave', 'dance', 'laugh', 'hug'] as const;

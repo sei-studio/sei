@@ -781,6 +781,11 @@ img.youFace {
   user-select: text;
 }
 
+.town .say .main {
+  display: block;
+  margin: 10px 0 2px auto;
+}
+
 .dots {
   display: flex;
   align-items: center;

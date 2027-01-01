@@ -9,6 +9,7 @@ import { t } from '../lib/i18n';
 import { isGameSurfaceOpen, startOrOpenCall } from '../lib/callLaunch';
 import { launchBackseat } from '../lib/gameLaunch';
 import { visionBlocked, visionGateReason } from '../lib/visionGate';
+import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
@@ -33,6 +34,13 @@ export function openChat(id: string): void {
   closeBox();
   ui().navigate({ kind: 'chat', characterId: id });
   prepare(id);
+}
+
+/** The plan page, from the words that the playtime is used up. `topUp`: there is no plan above theirs. */
+export function openPlans(topUp: boolean): void {
+  closeBox();
+  if (topUp) useCreditsStore.getState().requestTopUp();
+  ui().navigate({ kind: 'credits', from: 'cap_popup' });
 }
 
 export function openPage(id: string): void {

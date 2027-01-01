@@ -35,7 +35,7 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
   const p = useSeiPlan();
   // What each plan says about new moving faces, only while they can be had (T905).
   const movingFaces = useNewFacesOn();
-  const { cells } = useUsageLeft();
+  const { cells, extra } = useUsageLeft();
   const resetsAt = useCreditsStore((s) => s.resets_at);
   const packages = useCreditsStore((s) => s.topUpPackages);
   const failed = p.subscriptionStatusRaw === 'past_due';
@@ -52,7 +52,7 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
         ? t('Renews on {date}', { date: renews })
         : t('Billing');
   const after = !p.isSubscribed ? t('Receipts and card') : failed ? t('Your plan stays on for now') : p.cancelScheduled ? t('Then you are on Free') : t('Cancel anytime');
-  const left = p.snapshotFailed ? t("Couldn't check your account.") : cells === null ? '\u00a0' : leftWords(cells);
+  const left = p.snapshotFailed ? t("Couldn't check your account.") : cells === null ? '\u00a0' : leftWords(cells, extra);
 
   const button = (tier: PlanTier, name: string): React.ReactElement => {
     if (tier === p.plan && !p.cancelScheduled) {
@@ -80,6 +80,13 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
         <div className={styles.extra}>
           <FeedbackRewardCard onDone={p.claimReward} />
         </div>
+      ) : null}
+      {/* Only when nothing answers any more: with extra credits left the player goes on. */}
+      {p.showResetCallout ? (
+        <p className={styles.wall} role="status" data-plan-wall>
+          <b>{p.resetLine}</b>
+          <span>{t('To keep playing before then, top up or pick a plan below.')}</span>
+        </p>
       ) : null}
       {p.changeError ? (
         <p className={styles.error} role="alert">

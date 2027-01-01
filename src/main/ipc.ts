@@ -59,13 +59,7 @@ import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION
 import { SHOWN_PROVIDERS, GRANDFATHERED_PROVIDERS, type ProviderKind } from '../shared/llmCatalog';
 import { loadConfig } from './configStore';
 import { DEFAULT_CHARACTER_UUIDS } from './defaultCharacters';
-import { TOWN_PLACES, type TownPlace } from '../shared/town';
-import { playerActionSchema } from '../shared/islandAccount';
-import { islandAccountShowing, islandAccountShown } from './islandAccount/current';
-import { growAct, growBeforeWipe, growLook } from './town/grow';
-import { quests, questsShown } from './quests/current';
-import { growActionSchema } from './town/growAction';
-import { townArrived, townAttend, townForget, townIsOn, townOrder, townShown, townView } from './town/town';
+import { growBeforeWipe, TOWN_ASKED, TOWN_SENT, townCalls, townForget } from './town/door';
 import { listCharacters, getCharacter, expandAndSaveCharacter, saveCharacter, deleteCharacter, resetMemoryForCharacter, checkCreateQuota, recordCreation } from './characterStore';
 import {
   addKnowledgeEntry,
@@ -3589,88 +3583,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       .parse(arg);
     return islandDesktop()?.set(c) ?? null;
   });
-  // T845: the town of the island home. Every call is a no-op while it is off.
-  {
-    const placeOrNull = z.enum(TOWN_PLACES as [TownPlace, ...TownPlace[]]).nullable();
-    ipcMain.on(IpcChannel.town.shown, (_event, arg: unknown) => {
-      if (typeof arg !== 'boolean') return;
-      void townShown(arg).catch(() => {});
-      islandAccountShown(arg);
-      questsShown(arg);
-    });
-    ipcMain.handle(IpcChannel.town.view, (_event, arg: unknown) =>
-      townView(z.object({ seen: z.enum(['open', 'covered', 'closed']), playerAt: placeOrNull }).parse(arg)),
-    );
-    ipcMain.handle(IpcChannel.town.order, (_event, arg: unknown) =>
-      townOrder(z.object({ characterId: IdSchema, do: z.enum(['go', 'follow', 'stay']), place: placeOrNull.unwrap().optional() }).parse(arg)),
-    );
-    ipcMain.on(IpcChannel.town.arrived, (_event, arg: unknown) => {
-      const a = z.object({ characterId: IdSchema, walk: z.number().int(), outcome: z.enum(['arrived', 'stuck']), at: placeOrNull }).safeParse(arg);
-      if (a.success) townArrived(a.data);
-    });
-    ipcMain.on(IpcChannel.town.attend, (_event, arg: unknown) => {
-      const id = IdSchema.safeParse(arg);
-      if (id.success) townAttend(id.data);
-    });
-    ipcMain.handle(IpcChannel.town.growLook, async () => ((await townIsOn()) ? growLook() : null));
-    ipcMain.handle(IpcChannel.town.growAct, async (_event, arg: unknown) => {
-      const a = growActionSchema.parse(arg);
-      if (!(await townIsOn())) return null;
-      const r = await growAct(a);
-      if (r.code === 'ok' && a.do === 'give') void quests()?.gave(a.who).catch(() => {});
-      return r;
-    });
+  // T845/T904: the town of the island home, its account and its quest book (town/townIpc.ts). Loaded when the window first asks, which it
+  // only does in a build with the island. Every call is a no-op while the island is not the home.
+  for (const channel of TOWN_SENT) {
+    ipcMain.on(channel, (_event, arg: unknown) => void townCalls()?.then((m) => m.SENT[channel]?.(arg)).catch(() => {}));
   }
-
-  // T845: what the account remembers of the island, and the inbox. The same: nothing while it is off.
-  {
-    const account = async () => ((await townIsOn()) ? islandAccountShowing() : null);
-    const letterId = z.string().uuid();
-    ipcMain.handle(IpcChannel.islandAccount.look, async () => (await account())?.look() ?? null);
-    ipcMain.handle(IpcChannel.islandAccount.act, async (_event, arg: unknown) => {
-      const a = playerActionSchema.parse(arg);
-      const mine = await account();
-      if (!mine) return null;
-      // The quest book knows more about these two than the book itself.
-      const q = quests();
-      if (q && (a.do === 'reset' || a.do === 'wear')) {
-        const r = await (a.do === 'reset' ? q.reset(a.quest) : q.wear(a.title)), view = r && (await mine.look());
-        return r && view && { code: r.code, view };
-      }
-      return mine.act(a);
-    });
-    ipcMain.handle(IpcChannel.islandAccount.letters, async () => (await account())?.letters() ?? null);
-    ipcMain.handle(IpcChannel.islandAccount.read, async (_event, arg: unknown) => {
-      const id = letterId.parse(arg);
-      await (await account())?.read(id);
-    });
-    ipcMain.handle(IpcChannel.islandAccount.take, async (_event, arg: unknown) => {
-      const id = letterId.parse(arg);
-      return (await account())?.take(id) ?? false;
-    });
-    ipcMain.handle(IpcChannel.islandAccount.answer, async (_event, arg: unknown, text: unknown) => {
-      const id = letterId.parse(arg), body = z.string().max(20_000).parse(text);
-      return (await account())?.answer(id, body) ?? null;
-    });
-  }
-
-  // T904: the quest book. The window asks and chooses; what is done only the main process finds out.
-  {
-    const book = async () => ((await townIsOn()) ? quests() : null);
-    const id = z.string().min(1).max(96);
-    ipcMain.handle(IpcChannel.quests.look, async () => (await book())?.look() ?? null);
-    ipcMain.handle(IpcChannel.quests.reset, async (_event, arg: unknown) => {
-      const quest = id.parse(arg);
-      return (await book())?.reset(quest) ?? null;
-    });
-    ipcMain.handle(IpcChannel.quests.wear, async (_event, arg: unknown) => {
-      const title = id.nullable().parse(arg);
-      return (await book())?.wear(title) ?? null;
-    });
-    ipcMain.handle(IpcChannel.quests.iAm, async (_event, arg: unknown) => {
-      const name = z.string().max(32).nullable().parse(arg);
-      return (await book())?.iAm(name) ?? null;
-    });
+  for (const channel of TOWN_ASKED) {
+    ipcMain.handle(channel, async (_event, ...args: unknown[]) => (await (await townCalls())?.ASKED[channel]?.(...args)) ?? null);
   }
 
   // 260705: chat:clear removed — no UI ever invoked it, and the product wipe
@@ -4103,13 +4022,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { readProfileSetupState } = await import('./profileSetupState');
     return await readProfileSetupState();
   });
-  ipcMain.handle(IpcChannel.config.save, async (_event, cfgArg: unknown): Promise<void> => {
-    const cfg = UserConfigSchema.parse(cfgArg);
+  ipcMain.handle(IpcChannel.config.save, async (_event, cfgArg: unknown, onlyArg: unknown): Promise<void> => {
+    const incoming = UserConfigSchema.parse(cfgArg);
+    const only = Array.isArray(onlyArg) ? onlyArg.filter((k): k is string => typeof k === 'string') : undefined;
     // 260725: renderer saves are wholesale (stale-copy hazard) and must never
     // carry ai_backend_kind — the persisted value wins. See
     // configStore.saveConfigFromRenderer.
     const { saveConfigFromRenderer } = await import('./configStore');
-    await saveConfigFromRenderer(cfg);
+    // What is on the disk now: with `only`, the rest of `incoming` can be old.
+    const cfg = await saveConfigFromRenderer(incoming, only);
     // 261102: switching away from Kokoro frees its engines (~250 MB each)
     // now instead of at the idle timeout.
     if (cfg.tts_engine !== 'local' || localTtsModel(cfg) !== 'kokoro') {
@@ -4133,8 +4054,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       setProfileOnboarded(cfg.preferred_name);
     }
     // 261031 (T278): ai_provider / model_family on every event, and the
-    // player's own names for the crash-log scrub. Renderer saves are
-    // wholesale, so cfg is the whole profile config.
+    // player's own names for the crash-log scrub. cfg is the whole profile
+    // config.
     {
       const { noteAnalyticsConfig } = await import('./analytics');
       noteAnalyticsConfig(cfg);

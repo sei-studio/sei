@@ -18,7 +18,9 @@ export function cellsLeft(usedPct: number): number {
   return Math.max(1, Math.min(CELLS - 1, Math.round((left / 100) * CELLS)));
 }
 
-export function leftWords(cells: number): string {
+/** `extra`: the plan itself is used up, and credits that were bought answer now. */
+export function leftWords(cells: number, extra = false): string {
+  if (extra) return t('Using extra credits');
   if (cells <= 0) return t('Empty');
   if (cells <= LOW) return t('Almost out');
   if (cells <= 4) return t('About a third left');
@@ -42,9 +44,10 @@ export function dayWords(iso: string | null): string | null {
   return at && !Number.isNaN(at.getTime()) ? new Intl.DateTimeFormat(uiLocale(), { month: 'long', day: 'numeric' }).format(at) : null;
 }
 
-/** The plan and what is left of it; `cells` is null while the account is not known, and without a Sei account. */
-export function useUsageLeft(): { plan: PlanTier; cells: number | null } {
+/** The plan and what is left of it; `cells` is null while the account is not known, and without a Sei account. `extra`: see leftWords. */
+export function useUsageLeft(): { plan: PlanTier; cells: number | null; extra: boolean } {
   const plan = useCreditsStore((s) => s.plan);
   const cells = useCreditsStore((s) => (s.initialized && !s.snapshotFailed && s.ai_backend_kind === 'cloud-proxy' ? cellsLeft(s.usage_pct) : null));
-  return { plan, cells };
+  const more = useCreditsStore((s) => !s.over_limit && s.extra_credits_total > s.extra_credits_used);
+  return { plan, cells, extra: cells === 0 && more };
 }

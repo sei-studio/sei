@@ -81,7 +81,7 @@ async function save(patch: Partial<UserConfig>, still: () => boolean = () => tru
   try {
     const cfg = await sei.getConfig();
     if (!still()) return;
-    await sei.saveConfig({ ...cfg, ...patch });
+    await sei.saveConfig({ ...cfg, ...patch }, Object.keys(patch) as (keyof UserConfig)[]);
   } catch {
     /* the choice still holds for this session */
   }

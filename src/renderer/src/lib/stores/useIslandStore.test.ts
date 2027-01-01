@@ -55,7 +55,7 @@ describe('the setting', () => {
       return undefined;
     });
     await useIslandStore.getState().setHomeView('island');
-    expect(saveConfig).toHaveBeenCalledWith({ theme_mode: 'ice', home_view: 'island' });
+    expect(saveConfig).toHaveBeenCalledWith({ theme_mode: 'ice', home_view: 'island' }, ['home_view']);
     expect(isIslandOn()).toBe(true);
     expect(track).toHaveBeenCalledWith('home_view_changed', { to: 'island' });
   });
@@ -90,9 +90,9 @@ describe('your look', () => {
   it('is saved on top of the current config, with the name only when that changed', async () => {
     const { useIslandStore } = await import('./useIslandStore');
     await useIslandStore.getState().setLook(look);
-    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look });
+    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look }, ['island_look']);
     await useIslandStore.getState().setLook(look, 'Ann');
-    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look, preferred_name: 'Ann' });
+    expect(saveConfig).toHaveBeenLastCalledWith({ theme_mode: 'ice', island_look: look, preferred_name: 'Ann' }, ['island_look', 'preferred_name']);
     expect(useIslandStore.getState().look).toEqual(look);
     expect(track).not.toHaveBeenCalled();
   });
