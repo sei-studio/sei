@@ -18,10 +18,12 @@
  *     &banner=1                         the spend alert line above the page
  *     &signedout=1                      no Sei account
  *     &lang=zh                          the Chinese copy
+ *     &home=island                      the island's plan page instead (270102)
+ *     &face=plan                        new moving faces can be had (T905)
  *
  * window.sei is stubbed by devHarnessStubs.ts. Deliberately no real IPC.
  */
-import React, { useEffect } from 'react';
+import React, { Suspense, lazy, useEffect } from 'react';
 import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
 import { useChatgptStore } from '../lib/stores/useChatgptStore';
@@ -65,10 +67,30 @@ function seed(): void {
 // DevDashShot imports every harness eagerly: seed only for our own mode.
 if (params.get('dashshot') === 'playtime') seed();
 
+/** The island's page in its panel, without the town. */
+const IslandPlan = lazy(async () => {
+  document.documentElement.dataset.homeView = 'island';
+  const [{ PlanPage }, { default: isl }] = await Promise.all([import('../island/plan/PlanPage'), import('../island/Island.module.css'), import('../island/look.css')]);
+  return {
+    default: () => (
+      <section className={isl.panel} data-layout="window" data-island-panel="credits">
+        <PlanPage />
+      </section>
+    ),
+  };
+});
+
 export function DevPlaytimeShot(): React.ReactElement {
   useEffect(() => {
     void useChatgptStore.getState().load();
   }, []);
+  if (params.get('home') === 'island') {
+    return (
+      <Suspense fallback={null}>
+        <IslandPlan />
+      </Suspense>
+    );
+  }
   // The real shell (MacosWindow with the field backdrop, the rail), like
   // DevScreenShot, so the page is judged against the restyled screens.
   return (

@@ -26,6 +26,7 @@ import type { OLLAMA_ANSWERED, OllamaGameReason, OllamaPickProblem } from './oll
 import type { OpenAtLoginState, OpenAtLoginUiSurface } from './openAtLogin';
 import type { RoomDisplayChoices } from './seilinkDisplay';
 import type { AnimaCutout, AnimaShownKind, AnimaStatus, AnimaTrigger } from './anima';
+import type { NewFaceAnswer, NewFaceInfo } from './newFace';
 import type { AvatarLibraryResult, AvatarLibraryView } from './avatarLibrary';
 import type { Live2DParamMap, Live2DParamOverrides } from './live2dParams';
 import { z } from 'zod';
@@ -2376,9 +2377,10 @@ export const CreditsCheckoutArgsSchema = z.object({
 /**
  * 261122: where a checkout started, i.e. how the user reached the plan page
  * (or its top up packages): the usage-limit popup, Settings, the rail, or
- * anything else ('pricing_page').
+ * anything else ('pricing_page'). 270102: the new-face offer on WorldLink's
+ * move-in page.
  */
-export type CheckoutSource = 'cap_popup' | 'settings' | 'nav' | 'pricing_page';
+export type CheckoutSource = 'cap_popup' | 'new_face' | 'settings' | 'nav' | 'pricing_page';
 /**
  * 260724: change the tier of an EXISTING subscription (a Polar subscription
  * update, not a fresh checkout). Upgrades additionally reset weekly usage
@@ -2900,6 +2902,10 @@ export interface RendererApi {
   seilinkAnimaShown?(characterId: string, kind: AnimaShownKind): void;
   /** 261118: the cloud's clean cut-out of her picture (no face to animate), or null. Any build, like facepackForCharacter. */
   seilinkAnimaCutout?(characterId: string): Promise<AnimaCutout | null>;
+  /** 270102 (T905): can new moving faces be had, and what does she have (null: only the first). Asks for nothing. */
+  seilinkNewFace?(characterId: string | null): Promise<NewFaceInfo>;
+  /** 270102: have a new moving face made for her, at the offer's price. Her AnimaStatus pushes follow. */
+  seilinkNewFaceOrder?(characterId: string, priceUnits: number): Promise<NewFaceAnswer>;
   /** 261110: a companion's voice (TTS) started or stopped here; main relays it to her desktop room when she is the one there. */
   seilinkVoice?(characterId: string, speaking: boolean): void;
   /** 261105: the companion room editor opened or closed (one token per session); she may react to the edits. */
@@ -5407,6 +5413,10 @@ export const IpcChannel = {
     animaShown: 'seilink:anima-shown',
     /** Invoke (261118): characterId → AnimaCutout | null, her cloud cut-out PNG while it matches her picture. */
     animaCutout: 'seilink:anima-cutout',
+    /** Invoke (270102): characterId or null → NewFaceInfo. */
+    newFace: 'seilink:new-face',
+    /** Invoke (270102): ({characterId, priceUnits}) → NewFaceAnswer. */
+    newFaceOrder: 'seilink:new-face-order',
     /** Send (261110): a companion's voice started or stopped in this window ({characterId, speaking}); her mouth moves on the desktop. */
     voice: 'seilink:voice',
     /** Send: the companion editor opened or closed ({phase, token, characterId}); main diffs her room for her reaction line (roomReaction.ts). */

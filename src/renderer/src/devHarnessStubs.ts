@@ -278,6 +278,9 @@ if (import.meta.env.DEV && w && w.sei == null && new URLSearchParams(w.location.
     // `&launcherquit=1`: the launcher is gone by the first check, so the
     // hint under Start Minecraft changes after 20 seconds.
     minecraftRunning: async () => !params.has('launcherquit'),
+    // 270102 (T905): a new moving face. &face=offer|plans|empty|limit|used_up|off|making|refused|plan, and
+    // &order=<NewFaceAnswer or failed|late|ready> = what pressing the button comes to.
+    ...(params.has('face') ? devNewFaceAnswers(params, now) : {}),
     platform: params.get('platform') ?? 'darwin',
     worldCheckNow: async () => null,
     lanCheckNow: async () => ({ kind: 'closed' }),
@@ -833,4 +836,32 @@ if (import.meta.env.DEV && w && harnessParams?.has('dashshot') && Number(harness
       },
     });
   }
+}
+
+function devNewFaceAnswers(params: URLSearchParams, now: number): Record<string, unknown> {
+  return {
+    seilinkNewFace: async () => devNewFace(params.get('face'), now),
+    seilinkNewFaceOrder: async () => {
+      const o = params.get('order') ?? 'making';
+      return o === 'failed' || o === 'late' || o === 'ready' ? 'making' : o;
+    },
+    seilinkAnimaStatus: async (characterId: string) => {
+      const o = params.get('order');
+      if (o === 'ready') return { characterId, state: 'ready', stage: 'ready' };
+      if (o === 'failed' || o === 'late') return { characterId, state: 'idle', stage: 'failed', failure: o === 'failed' ? 'bake_failed' : 'timeout' };
+      return { characterId, state: 'preparing', stage: 'running' };
+    },
+  };
+}
+
+function devNewFace(face: string | null, now: number): unknown {
+  const day = (n: number): string => new Date(now + n * 86_400_000).toISOString();
+  const on = face !== null && face !== 'off' && face !== 'used_up';
+  return {
+    offer: {
+      on, monthUsedUp: face === 'used_up', subscribed: face !== 'plans', priceUnits: on ? 1 : 0, usesPct: 7, enough: face !== 'empty',
+      resetsAt: day(2), mayOrder: face !== 'limit', nextAt: face === 'limit' ? day(3) : null,
+    },
+    look: face === 'making' || face === 'refused' ? face : face === null || face === 'plan' ? 'other' : 'none',
+  };
 }

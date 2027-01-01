@@ -576,6 +576,29 @@ nobody else moved in skips the sheet as before. Analytics:
 `custom_image_notice: true` on every `seilink_movein_sheet` action of that
 sheet (`confirmed` = moved in anyway).
 
+## New moving faces (270102, T905)
+
+Product call: everyone keeps WorldLink and every face there is. Having a NEW
+face made for an own companion is for subscribers, out of their usage.
+sei-proxy decides and charges; the app shows what it says.
+
+- `POST /anima/v1/request` (the host, the editor) hands out what exists and
+  makes no new face for an own companion. `AnimaClient.order()` asks for one
+  (`POST /anima/v1/faces` with the price that was on screen; another price is
+  answered `price_changed` and shown first), then follows it like any bake.
+  `AnimaClient.look()` only reads (`GET /anima/v1/status`). Types and answers:
+  `src/shared/newFace.ts`. IPC `seilink:new-face`, `seilink:new-face-order`.
+- The offer: `components/seilink/newFace/NewFaceOffer.tsx` on the move-in
+  page, for an own companion without a face and without a model of her own.
+  The sample is Lyra's real face set (`lyra-faces.webp`). Move in never waits
+  for it. While new faces are off it is one line, and nothing is offered.
+- The page is skipped for a companion whose room is saved. Someone who can
+  have a face made right now gets it once per companion
+  (`newFaceToOffer`, reason `new_face`).
+- Plan cards of both homes mention new faces only while the proxy says they
+  can be had (`useNewFacesOn`), so a switched-off feature is never sold.
+- Pictures of every state: `scripts/new-face-shots.mjs`.
+
 ## On/off, persistence, account switch
 
 - Start, stop, restore, the account-switch stop and the removal cleanup run

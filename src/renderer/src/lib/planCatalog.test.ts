@@ -16,6 +16,7 @@ import {
   planChargeUsd,
   planDetails,
   planHoursNote,
+  planFaces,
   type PlanCard,
   planBlurb,
   planLabel,
@@ -187,5 +188,14 @@ describe('plan card lines (261231): the same amount of text on every card', () =
     expect(own.map((l) => l.join(' ').match(/\d+/g))).toEqual([null, ['7', '20'], ['20', '60']]);
     expect(planHoursNote()).toMatch(/3/);
     expect(planHoursNote()).not.toContain('Hours are');
+    expect(planHoursNote(true)).toMatch(/3/);
+    expect(planHoursNote(true)).not.toContain('Hours are');
+    for (const tier of ['free', 'quest', 'party'] as const) {
+      const own = planFaces(tier);
+      expect(own.length).toBeLessThanOrEqual(30);
+      useLangStore.getState().setLang('en');
+      expect(own).not.toBe(planFaces(tier));
+      useLangStore.getState().setLang(lang);
+    }
   });
 });

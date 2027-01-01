@@ -15,6 +15,11 @@ describe('seilink move-in (M4)', () => {
     expect(needsMoveInSheet({ saved: true, movedInId: null, characterId: 'a', lookBlocked: false })).toBe(false);
   });
 
+  it('270102: shows the sheet on a plain return when a new face can be had for her', () => {
+    expect(needsMoveInSheet({ saved: true, movedInId: null, characterId: 'a', newFace: true })).toBe(true);
+    expect(needsMoveInSheet({ saved: true, movedInId: null, characterId: 'a', newFace: false })).toBe(false);
+  });
+
   it('treats failed, unsupported and off as a start that did not take', () => {
     expect(moveInFailed({ ...SEILINK_HOST_OFF })).toBe(true);
     expect(moveInFailed({ ...SEILINK_HOST_OFF, state: 'unsupported' })).toBe(true);

@@ -14,6 +14,7 @@ import { noteSeilinkAvatarChanged } from '../seilink/host/hostSignals';
 import { avatarLibrary } from '../avatarLibrary/avatarLibraryRuntime';
 import { AnimaClient, AnimaNoSession } from './animaClient';
 import { ANIMA_CUTOUT_MAX_BYTES } from './animaPacks';
+import { NEW_FACE_OFF, parseOffer, type NewFaceInfo } from '../../shared/newFace';
 import { animaStore } from './animaStore';
 import { paths } from '../paths';
 
@@ -125,6 +126,23 @@ export async function readAnimaCutout(characterId: string): Promise<AnimaCutout 
   } catch {
     return null;
   }
+}
+
+/**
+ * 270102 (T905): can new moving faces be had, and what does she have?
+ * characterId null: only the first (the plan cards). Asked fresh each time;
+ * signed out, offline or an older proxy is off.
+ */
+export async function newFaceInfo(characterId: string | null): Promise<NewFaceInfo> {
+  const offer = await api('GET', '/anima/v1/offer').then(
+    (r) => parseOffer(r.status, r.body),
+    () => NEW_FACE_OFF,
+  );
+  if (characterId === null) return { offer, look: 'other' };
+  // Her own model moves already.
+  const { getAvatarManifest } = await import('../avatar/avatarStore');
+  if (await getAvatarManifest(characterId).catch(() => null)) return { offer, look: 'other' };
+  return { offer, look: await anima.look(characterId) };
 }
 
 // Her portrait may have changed: re-check her face set (only characters that went through SeiLink).

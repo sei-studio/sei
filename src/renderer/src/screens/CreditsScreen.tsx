@@ -53,6 +53,7 @@
 
 import React, { useEffect, useRef, useState } from 'react';
 import type { CheckoutSource, PlanTier } from '@shared/ipc';
+import { useNewFacesOn } from '../lib/seilink/newFaces';
 import { useCreditsStore, type CheckoutKind } from '../lib/stores/useCreditsStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { Button } from '../components/Button';
@@ -71,6 +72,7 @@ import {
   planCard,
   planDisplayName,
   planDetails,
+  planFaces,
   planHoursNote,
   planLabel,
   planName,
@@ -417,6 +419,7 @@ export function useSeiPlan() {
 
 export function SeiPlanTab(): React.ReactElement {
   const t = useT();
+  const newFaces = useNewFacesOn();
   const {
     plan,
     planCards,
@@ -561,6 +564,7 @@ export function SeiPlanTab(): React.ReactElement {
                   {planDetails(card.tier).map((line) => (
                     <span key={line} className={styles.planDetail}>{line}</span>
                   ))}
+                  {newFaces ? <span className={styles.planDetail} data-plan-faces>{planFaces(card.tier)}</span> : null}
                   {/* 261023: one big button per card. The primary (accent,
                       48px) is the upgrade; everything else is the quiet
                       secondary at the same height so the cards line up. */}
@@ -611,7 +615,7 @@ export function SeiPlanTab(): React.ReactElement {
               );
             })}
           </div>
-          <p className={styles.planNote}>{planHoursNote()}</p>
+          <p className={styles.planNote}>{planHoursNote(newFaces)}</p>
 
           {/*
             Renewal note under the cards for subscribers: the renewal date while

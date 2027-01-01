@@ -69,7 +69,10 @@ export function PlanPage(): React.ReactElement {
   const [ref, size] = useSize();
   const { star, dot, you, tight } = fit(size.w, size.h);
   const right = useRef<HTMLDivElement | null>(null);
-  useLayoutEffect(() => right.current?.scrollTo?.(0, 0), [p.tab]);
+  // Braces: scrollTo answers a promise in newer Chromium, which is no cleanup.
+  useLayoutEffect(() => {
+    right.current?.scrollTo?.(0, 0);
+  }, [p.tab]);
 
   const own = p.activeHere;
   const cfg = p.ready ? p.cfg : null;

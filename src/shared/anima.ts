@@ -62,10 +62,12 @@ export interface AnimaStatus {
 /**
  * What needs her look (analytics only). 261227: the move-in sheet is not one
  * any more (`move_in_sheet` in older builds): a bake is paid for, and she may
- * never move in.
+ * never move in. 270102: `new_face`, a new face was ordered for her on that
+ * sheet (shared/newFace.ts); only main sets it.
  */
-export type AnimaTrigger = 'editor' | 'host_start' | 'host_restore' | 'portrait_changed';
+export type AnimaTrigger = 'editor' | 'host_start' | 'host_restore' | 'portrait_changed' | 'new_face';
 
+/** What a window may ask for. */
 export const ANIMA_TRIGGERS: readonly AnimaTrigger[] = ['editor', 'host_start', 'host_restore', 'portrait_changed'];
 
 /**

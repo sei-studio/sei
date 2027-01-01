@@ -14,6 +14,10 @@
  *  - worldlink_custom_image_notice_shown {character_id} (261118): the sheet
  *    showed the custom-image line (once per sheet).
  *
+ *  - seilink_new_face {action: shown|upgrade|asked|ready|failed} (270102,
+ *    T905): the new-moving-face offer on the move-in sheet (shown, upgrade),
+ *    and from main what came of an order (animaClient.ts).
+ *
  *  - seilink_widget {action: added|removed|edited, kind, changed} and
  *    seilink_lighting {brightness, dim, warmth (to the nearest 10), character}
  *    (261119): what a SAVE changed in the wallpaper widgets and the lighting,
@@ -42,6 +46,11 @@ export const SEILINK_EDITOR_ERROR_EVENT = 'seilink_editor_error';
 export const SEILINK_MOVEIN_SHEET_EVENT = 'seilink_movein_sheet';
 /** 261118: the move-in sheet showed the custom-image line (her look is an uploaded picture). */
 export const WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT = 'worldlink_custom_image_notice_shown';
+/** 270102: the new-moving-face offer, and what came of an order. */
+export const SEILINK_NEW_FACE_EVENT = 'seilink_new_face';
+/** What the sheet said about a new face (the renderer's `state` on `shown`). */
+export const NEW_FACE_STATES = ['offer', 'plans', 'making', 'ready', 'failed', 'refused', 'empty', 'limit', 'used_up', 'off', 'retry', 'late'] as const;
+export type NewFaceState = (typeof NEW_FACE_STATES)[number];
 /** 261119: a save added, removed or edited a wallpaper widget (one event per widget changed). */
 export const SEILINK_WIDGET_EVENT = 'seilink_widget';
 /** 261119: a save changed the room lighting. */
@@ -107,7 +116,8 @@ export type EditorOutcome = (typeof EDITOR_OUTCOMES)[number];
 export const MOVEIN_ACTIONS = ['shown', 'confirmed', 'dismissed', 'failed'] as const;
 export type MoveInAction = (typeof MOVEIN_ACTIONS)[number];
 // 261116: 'look' = WORLDLINK_UPLOADED_LOOKS kept her out (lib/seilink/uploadedLooks.ts).
-export const MOVEIN_REASONS = ['first_room', 'swap', 'retry', 'look'] as const;
+/** 270102 `new_face`: her room is saved, and a new moving face can be had for her (once per companion). */
+export const MOVEIN_REASONS = ['first_room', 'swap', 'retry', 'look', 'new_face'] as const;
 export const MOVEIN_FAILS = ['start_failed', 'save_failed', 'unsupported', 'error'] as const;
 export type MoveInReason = (typeof MOVEIN_REASONS)[number];
 export type MoveInFail = (typeof MOVEIN_FAILS)[number];
@@ -549,6 +559,7 @@ export function isSeilinkRendererEvent(event: string): boolean {
     event === SEILINK_EDITOR_SESSION_EVENT ||
     event === SEILINK_EDITOR_ERROR_EVENT ||
     event === SEILINK_MOVEIN_SHEET_EVENT ||
+    event === SEILINK_NEW_FACE_EVENT ||
     event === WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT ||
     event === SEILINK_EDITOR_TALK_EVENT ||
     event === SEILINK_HER_EDIT_EVENT ||
@@ -562,6 +573,16 @@ export function sanitizeSeilinkTrack(event: string, raw: Record<string, unknown>
   const p = raw ?? {};
   if (event === SEILINK_EDITOR_SESSION_EVENT) return editorSessionProps(p);
   if (event === SEILINK_MOVEIN_SHEET_EVENT) return moveInProps(p);
+  if (event === SEILINK_NEW_FACE_EVENT) {
+    // From the sheet only these two; main sends the rest itself.
+    return {
+      character_id: charId(p.character_id),
+      action: p.action === 'upgrade' ? 'upgrade' : 'shown',
+      state: oneOf(NEW_FACE_STATES, p.state),
+      subscribed: p.subscribed === true,
+      uses_pct: count(p.uses_pct) ?? 0,
+    };
+  }
   if (event === WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT) return { character_id: charId(p.character_id) };
   if (event === SEILINK_EDITOR_TALK_EVENT) {
     return { character_id: charId(p.character_id), outcome: oneOf(EDITOR_TALK_OUTCOMES, p.outcome) ?? 'error' };

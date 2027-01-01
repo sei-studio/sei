@@ -41,6 +41,7 @@ import { useDataStore } from '../stores/useDataStore';
 import { WORLDLINK_UPLOADED_LOOKS, worldlinkLookBlock } from './uploadedLooks';
 import { dismissWorldlinkTip } from '../worldlinkTipPref';
 import { askRoomDisplay } from './displayPick';
+import { newFaceToOffer } from './newFaces';
 
 /** Every WorldLink entry runs through here, so it also retires the chat header's one-time WorldLink tip (261119). */
 export function trackEntry(characterId: string, source: SeilinkEntrySource, action: EntryAction): void {
@@ -132,9 +133,12 @@ async function moveIn(characterId: string, source: SeilinkEntrySource): Promise<
   // 261116: her uploaded look may keep her out (WORLDLINK_UPLOADED_LOOKS, default 'all' = never, no reads).
   const character = WORLDLINK_UPLOADED_LOOKS === 'all' ? undefined : useDataStore.getState().characters.find((c) => c.id === characterId);
   const lookBlocked = character ? (await worldlinkLookBlock(character).catch(() => 'none' as const)) !== 'none' : false;
-  if (needsMoveInSheet({ saved: room?.saved === true, movedInId: living, characterId, lookBlocked })) {
+  // 270102: only when nothing else opens the page, so the move never waits for it otherwise.
+  const plain = { saved: room?.saved === true, movedInId: living, characterId, lookBlocked };
+  const newFace = !needsMoveInSheet(plain) && (await newFaceToOffer(characterId));
+  if (needsMoveInSheet({ ...plain, newFace })) {
     trackEntry(characterId, source, 'sheet');
-    store.openFlow({ kind: 'sheet', characterId, reason: lookBlocked ? 'look' : room?.saved === true ? 'swap' : 'first_room', entry: source });
+    store.openFlow({ kind: 'sheet', characterId, reason: lookBlocked ? 'look' : newFace ? 'new_face' : room?.saved === true ? 'swap' : 'first_room', entry: source });
     return;
   }
   // 261206: which display, before the host and her entrance (only with more than one display).

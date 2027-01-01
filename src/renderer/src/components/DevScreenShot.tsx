@@ -26,6 +26,7 @@
  *     movein: &pack=<url of a pack dir> (its thumbnail), &swap=1 (Lyra lives there now)
  *     display (261206): the WorldLink display picker, &displays=2|3 (DEV_FAKE_DISPLAYS),
  *              &remembered=102 (that display id preselected)
+ *     &home=island (dialogs in the island home's look; scripts/new-face-shots.mjs adds its text sizes)
  *     &theme=light|dark  &lang=zh  &backdrop=1 (call: the character-art view)
  *     &nosignal=1|check  (call; &share=1 the share view; or screen=chat&game=1)
  *                    no sound comes from the mic: the line / the check (261228)
@@ -109,6 +110,7 @@ import { FactoryResetConfirmModal } from './FactoryResetConfirmModal';
 import { DeleteAccountModal } from './DeleteAccountModal';
 import { SignInModal } from './SignInModal';
 import { MoveInSheetView } from './seilink/MoveInSheet';
+import { NewFaceOffer } from './seilink/newFace/NewFaceOffer';
 import { DisplayPickerView } from './seilink/DisplayPicker';
 import { DEV_FAKE_DISPLAYS, PRIMARY_PREF, displayChoices, type RoomDisplayPref } from '@shared/seilinkDisplay';
 import { TutorialOverlay } from './tutorial/TutorialOverlay';
@@ -301,6 +303,11 @@ function seed(): void {
   if (isUiLanguage(shotLang)) useLangStore.getState().setLang(shotLang);
   const theme = params.get('theme');
   if (theme === 'light' || theme === 'dark') applyTheme(theme === 'light' ? 'ice' : 'midnight');
+  // 270102: dialogs in the look of the island home (island/look.css).
+  if (params.get('home') === 'island') {
+    document.documentElement.dataset.homeView = 'island';
+    void import('../island/look.css');
+  }
   const sei = window.sei as unknown as Record<string, unknown>;
   // The stub Proxy forwards writes to its target, so these replace answers.
   Object.assign(sei, {
@@ -558,6 +565,7 @@ function PartyFullLine(): React.ReactElement {
  * The move-in sheet (261106: a first room starts blank; &saved=1 = she has a room already).
  * 261116: &look=busy_background|uploaded = her uploaded look keeps her out (uploadedLooks.ts).
  * 261118: &custom=1 = her look is a custom uploaded picture (the custom-image line).
+ * 270102: &face=... = the new-moving-face offer (devHarnessStubs.ts).
  */
 function MoveInShot(): React.ReactElement {
   const look = params.get('look');
@@ -570,6 +578,7 @@ function MoveInShot(): React.ReactElement {
       lookBlocked={look === 'busy_background' || look === 'uploaded' ? look : null}
       customImage={params.get('custom') === '1'}
       error={null}
+      newFace={params.has('face') ? <NewFaceOffer characterId={SUI} name={params.get('name') ?? 'Sui'} onPlans={noop} /> : null}
       onCancel={() => useSeilinkStore.getState().closeFlow()}
       onConfirm={noop}
     />

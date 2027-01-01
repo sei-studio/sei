@@ -4,6 +4,7 @@ import type { PlanTier } from '@shared/ipc';
 import { FeedbackRewardCard } from '../../components/FeedbackRewardCard';
 import { useT } from '../../lib/i18n';
 import { TIER_ORDER, planBlurb, planDetails, planDisplayName, planHoursNote, topUpCreditsLine } from '../../lib/planCatalog';
+import { useNewFacesOn } from '../../lib/seilink/newFaces';
 import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { useSeiPlan } from '../../screens/CreditsScreen';
 import { IslandIcon } from '../IslandIcon';
@@ -17,9 +18,6 @@ import quest from './art/quest.png?url&no-inline';
 import questOn from './art/quest-on.png?url&no-inline';
 import { CELLS, dayWords, fillsUpWords, leftWords, useUsageLeft } from './left';
 import styles from './PlanPage.module.css';
-
-/** What each plan says about new moving faces. Off until players can have new ones made. */
-const MOVING_FACES = false;
 
 const STAR: Record<PlanTier, readonly [string, string]> = { free: [free, freeOn], quest: [quest, questOn], party: [party, partyOn] };
 /** The plan one step up from each. */
@@ -35,6 +33,8 @@ export function creditCount(line: string, locale: string): string {
 export function SeiPlans({ locale, children }: { locale: string; children?: React.ReactNode }): React.ReactElement {
   const t = useT();
   const p = useSeiPlan();
+  // What each plan says about new moving faces, only while they can be had (T905).
+  const movingFaces = useNewFacesOn();
   const { cells } = useUsageLeft();
   const resetsAt = useCreditsStore((s) => s.resets_at);
   const packages = useCreditsStore((s) => s.topUpPackages);
@@ -87,7 +87,7 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
         </p>
       ) : null}
       {p.planCards.map((card) => (
-        <section key={card.tier} className={styles.plan} data-plan={card.tier} data-on={card.tier === p.plan || undefined} data-faces={MOVING_FACES || undefined}>
+        <section key={card.tier} className={styles.plan} data-plan={card.tier} data-on={card.tier === p.plan || undefined} data-faces={movingFaces || undefined}>
           <img className={styles.px} src={STAR[card.tier][card.tier === p.plan ? 1 : 0]} alt="" draggable={false} />
           <div>
             <h2>{planDisplayName(card)}</h2>
@@ -96,7 +96,7 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
               <p key={line}>{line}</p>
             ))}
           </div>
-          {MOVING_FACES ? (
+          {movingFaces ? (
             <div className={styles.faces}>
               <p>{t('Moving faces')}</p>
               <p>{card.tier === 'free' ? t('The ones that are already in Sei') : t('New ones for your own companions')}</p>
@@ -110,7 +110,7 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
           </div>
         </section>
       ))}
-      <p className={styles.note}>{planHoursNote()}</p>
+      <p className={styles.note}>{planHoursNote(movingFaces)}</p>
       <div className={styles.foot}>
         <div>
           <span>{left}</span>

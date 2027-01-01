@@ -34,6 +34,9 @@
  * (worldlinkCustomImage, the same rule as 'sei_looks') and nothing keeps her
  * out, the sheet says in one line that it may not look as good and that
  * characters made in Sei work best. Move in stays on.
+ *
+ * 270102 (T905): a new moving face for an own companion without one
+ * (newFace/NewFaceOffer.tsx). Opening the page still asks for no bake.
  */
 import React, { useEffect, useRef, useState } from 'react';
 import { plainRoomState, type RoomPresetId, type RoomState } from '@shared/seilinkRoom';
@@ -47,9 +50,11 @@ import { SEILINK_MOVEIN_SHEET_EVENT, WORLDLINK_CUSTOM_IMAGE_NOTICE_EVENT, type M
 import type { SeilinkEntrySource } from '@shared/seilinkIntroTelemetry';
 import { startSeilinkHost } from '../../lib/seilink/seilinkFlow';
 import { askRoomDisplay } from '../../lib/seilink/displayPick';
+import { NewFaceOffer } from './newFace/NewFaceOffer';
 import styles from './MoveInSheet.module.css';
 import { cardImageOrigin } from '@shared/characterSchema';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useUiStore } from '../../lib/stores/useUiStore';
 import { worldlinkCustomImage, worldlinkLookBlock, type LookBlock } from '../../lib/seilink/uploadedLooks';
 
 /**
@@ -76,6 +81,8 @@ export interface MoveInSheetViewProps {
   /** 261118: her look is a custom uploaded picture: one line saying so (Move in stays on). Ignored when lookBlocked. */
   customImage?: boolean;
   error: string | null;
+  /** 270102: the new-moving-face offer (NewFaceOffer); left out when her look keeps her out. */
+  newFace?: React.ReactNode;
   onCancel: () => void;
   onConfirm: () => void;
 }
@@ -109,6 +116,7 @@ export function MoveInSheetView(p: MoveInSheetViewProps): React.ReactElement {
           {t('{name} uses a custom image, which may not look as good here. Characters made in Sei work best.', { name: p.name })}
         </p>
       ) : null}
+      {p.lookBlocked ? null : p.newFace}
       <ModalFooter>
         <Button kind="quiet" size="md" disabled={p.busy} onClick={p.onCancel}>
           {t('Not now')}
@@ -264,6 +272,17 @@ export function MoveInSheet({ characterId, name, otherName, reason, entry, onClo
       lookBlocked={lookBlock && lookBlock !== 'none' ? lookBlock : null}
       customImage={customImage}
       error={error}
+      newFace={
+        <NewFaceOffer
+          characterId={characterId}
+          name={name}
+          onPlans={() => {
+            report('dismissed');
+            onClose();
+            useUiStore.getState().navigate({ kind: 'credits', tab: 'sei', from: 'new_face' });
+          }}
+        />
+      }
       onCancel={() => {
         report('dismissed');
         onClose();

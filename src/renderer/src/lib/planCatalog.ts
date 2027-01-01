@@ -242,8 +242,14 @@ export function planDetails(tier: PlanTier): [string, string] {
   return [t('{n}h of gaming', { n: games }), t('or {n}h of calls', { n: calls })];
 }
 
+/** The plan card's line on new moving faces (270102, T905). Only while the proxy says they can be had (useNewFacesOn). */
+export function planFaces(tier: PlanTier): string {
+  return tier === 'free' ? t('Moving faces already in Sei') : t('New moving faces too');
+}
+
 /** The one note under the plan cards: what the hours on them mean. */
-export function planHoursNote(): string {
+export function planHoursNote(newFaces = false): string {
+  if (newFaces) return t('Hours are estimates for every 3 days. Playing while on a call and new moving faces use them up faster.');
   return t('Hours are estimates for every 3 days. Playing while on a call uses them up faster.');
 }
 

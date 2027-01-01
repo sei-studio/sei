@@ -11,10 +11,11 @@ export const ROOM_PRESET_LABEL: Record<RoomPresetId, string> = { cozy: 'Cozy', g
 /**
  * Does moving her in need the sheet? Her first room, someone else moves out,
  * or (261116) her uploaded look keeps her out (lib/seilink/uploadedLooks.ts):
- * the sheet then says why and Move in is off.
+ * the sheet then says why and Move in is off. 270102: or a new moving face
+ * can be had for her (newFaceToOffer, once per companion).
  */
-export function needsMoveInSheet(opts: { saved: boolean; movedInId: string | null; characterId: string; lookBlocked?: boolean }): boolean {
-  if (!opts.saved || opts.lookBlocked) return true;
+export function needsMoveInSheet(opts: { saved: boolean; movedInId: string | null; characterId: string; lookBlocked?: boolean; newFace?: boolean }): boolean {
+  if (!opts.saved || opts.lookBlocked || opts.newFace) return true;
   return opts.movedInId !== null && opts.movedInId !== opts.characterId;
 }
 

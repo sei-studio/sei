@@ -2,7 +2,7 @@ import { mkdtemp, readdir, rm, writeFile, mkdir } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ANIMA_TRIGGERS, animaPackId, isAnimaPackId } from '../../shared/anima';
 import { lookPending } from '../../shared/seilinkEntrance';
 import { AnimaPackError, AnimaPackStore, sha256Hex, type SparePolicy } from './animaPacks';
@@ -494,6 +494,129 @@ const PNG2 = new Uint8Array([...PNG, 4]);
 function cutoutReply(png: Uint8Array, portrait = 'p1'): ProxyReply {
   return { state: 'no_pack', portrait_hash: portrait, cutout: { url: 'https://x.supabase.co/sign/cutout.png', sha256: sha256Hex(png), bytes: png.byteLength, expires_in: 3600 } };
 }
+
+describe('AnimaClient new faces (270102)', () => {
+  const PATH = `/anima/v1/status/${CHAR}?pack_format=2`;
+  const refused = (status: number, body: unknown): { status: number; body: unknown } => ({ status, body });
+  const faceEvents = (h: Harness): unknown[] => h.events.filter((e) => 'action' in e);
+
+  it('orders at the price on screen, follows the bake and says when it is ready', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip, avatar: { avatarId: '11111111-2222-4333-8444-555555555555', rev: 'a'.repeat(32) } });
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true, own: true });
+    expect(await h.client.order(CHAR, 1234)).toBe('making');
+    expect(h.calls).toEqual([{ method: 'POST', path: '/anima/v1/faces' }]);
+    expect(h.bodies[0]).toEqual({ character_id: CHAR, price_units: 1234, avatar_id: '11111111-2222-4333-8444-555555555555', pack_format: 2 });
+    expect(h.client.status(CHAR).stage).toBe('queued');
+    expect(await h.client.look(CHAR)).toBe('making');
+
+    h.replies.push(readyReply(zip));
+    await h.tick();
+    expect(h.client.status(CHAR).state).toBe('ready');
+    expect(h.ready).toEqual([CHAR]);
+    expect(faceEvents(h)).toEqual([
+      { character_id: CHAR, action: 'asked', answer: 'making' },
+      { character_id: CHAR, action: 'ready', wait_ms: 4_000 },
+    ]);
+    // Nothing went through the request that hands out what exists.
+    expect(h.calls.map((c) => c.method)).toEqual(['POST', 'GET']);
+  });
+
+  it('takes the place of a run that was only looking, and that run ends quietly', async () => {
+    const h = await harness();
+    h.replies.push({ state: 'queued', portrait_hash: 'p1' });
+    await h.client.prepare(CHAR, 'host_start');
+    h.replies.push({ state: 'running', portrait_hash: 'p1' });
+    expect(await h.client.order(CHAR, 5)).toBe('making');
+    expect(h.timers).toHaveLength(1);
+  });
+
+  it('a refusal starts nothing and keeps the look she has', async () => {
+    const h = await harness();
+    const cases: Array<[{ status: number; body: unknown }, string]> = [
+      [refused(403, { error: 'not_subscribed' }), 'not_subscribed'],
+      [refused(402, { error: 'usage_empty', resets_at: '2027-01-04T00:00:00Z' }), 'usage_empty'],
+      [refused(429, { error: 'limit', scope: 'person' }), 'limit_person'],
+      [refused(429, { error: 'limit', scope: 'service' }), 'limit_service'],
+      [refused(429, { error: 'rate_limited' }), 'error'],
+      [refused(409, { error: 'price_changed', price_units: 9 }), 'price_changed'],
+      [refused(503, { error: 'off' }), 'off'],
+      [refused(404, null), 'error'],
+    ];
+    for (const [reply, answer] of cases) {
+      h.replies.push(reply);
+      expect(await h.client.order(CHAR, 5)).toBe(answer);
+    }
+    h.replies.push(new Error('ECONNRESET'));
+    expect(await h.client.order(CHAR, 5)).toBe('network');
+    h.replies.push({ state: 'no_pack', portrait_hash: 'p1', own: true });
+    expect(await h.client.order(CHAR, 5)).toBe('refused');
+    expect(await h.client.order('sui', 5)).toBe('error');
+    expect(h.timers).toEqual([]);
+    expect(h.stages).toEqual([]);
+    expect(faceEvents(h)).toHaveLength(cases.length + 3);
+  });
+
+  it('says how an ordered face failed', async () => {
+    const h = await harness();
+    const queued: ProxyReply = { state: 'queued', portrait_hash: 'p1', own: true };
+    for (const end of [{ state: 'failed', portrait_hash: 'p1' }, { state: 'no_pack', portrait_hash: 'p1' }, refused(500, null)] as Array<ProxyReply | { status: number; body: unknown }>) {
+      h.replies.push(queued);
+      await h.client.order(CHAR, 5);
+      h.replies.push(end);
+      await h.tick();
+    }
+    expect(h.events.filter((e) => e.action === 'failed').map((e) => e.error_class)).toEqual(['bake_failed', 'refused', 'http']);
+  });
+
+  it('looks without asking for anything', async () => {
+    const h = await harness();
+    const cases: Array<[ProxyReply | { status: number; body: unknown } | Error, string]> = [
+      [{ state: 'none', own: true }, 'none'],
+      [{ state: 'failed', own: true }, 'none'],
+      [{ state: 'no_pack', own: true }, 'refused'],
+      [readyReply(await packZip()), 'has'],
+      // Someone else's companion, an older proxy, no answer.
+      [{ state: 'none', own: false }, 'other'],
+      [{ state: 'none' }, 'other'],
+      [refused(404, null), 'other'],
+      [new Error('offline'), 'other'],
+    ];
+    for (const [reply, look] of cases) {
+      h.replies.push(reply);
+      expect(await h.client.look(CHAR)).toBe(look);
+    }
+    expect(h.calls.every((c) => c.method === 'GET' && c.path === PATH)).toBe(true);
+    expect(h.stages).toEqual([]);
+    expect(h.events).toEqual([]);
+    expect(await h.client.look('sui')).toBe('other');
+    h.set({ ref: undefined });
+    expect(await h.client.look(CHAR)).toBe('other');
+  });
+
+  it('a face on disk for this picture needs no network; for an older picture it does', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip });
+    h.replies.push(readyReply(zip));
+    await h.client.prepare(CHAR, 'host_start');
+    const calls = h.calls.length;
+    expect(await h.client.look(CHAR)).toBe('has');
+    expect(h.calls).toHaveLength(calls);
+    h.set({ ref: 'sui.png|t2|9' });
+    h.replies.push({ state: 'none', own: true });
+    expect(await h.client.look(CHAR)).toBe('none');
+  });
+
+  it('picks up a face that was ordered before this start', async () => {
+    const h = await harness();
+    h.replies.push({ state: 'running', portrait_hash: 'p1', own: true }, { state: 'running', portrait_hash: 'p1', own: true });
+    expect(await h.client.look(CHAR)).toBe('making');
+    await vi.waitFor(() => expect(h.client.status(CHAR).stage).toBe('running'));
+    expect(h.timers).toHaveLength(1);
+  });
+});
 
 describe('AnimaPackStore cut-outs (261118)', () => {
   it('stores a verified PNG, keeps its own index map, and prunes unused ones', async () => {

@@ -172,6 +172,25 @@ the stage. Desktop editor opened = `seilink_desktop_stage` entered with
 purpose `editor` (by opened_from); closed = exited; saved = the session's
 `saves` with surface `desktop`.
 
+## A new moving face (270102, T905)
+
+`seilink_new_face {character_id, action, ...}`: the offer on the move-in page
+(what it is: `seilink-host.md`, "New moving faces").
+
+| action | From | When | Props |
+|---|---|---|---|
+| `shown` | sheet | once per state and sheet | state `offer` (can order) / `plans` (no plan) / `empty` (not enough usage) / `limit` (their weekly limit) / `used_up` (this month's are gone for everyone) / `off` / `making` / `ready` / `refused` (no face in the picture) / `failed` / `retry` (the order did not go through) / `late`; subscribed, uses_pct |
+| `upgrade` | sheet | "See the plans" pressed | the same; a checkout after it has source `new_face` |
+| `asked` | main | an order was answered | answer (`NEW_FACE_ANSWERS`, shared/newFace.ts) |
+| `ready` | main | the ordered face is on disk | wait_ms |
+| `failed` | main | it will not come in this run | error_class `refused` / `bake_failed` (both took no usage) / `network` / `timeout` / `install` / `http` / `auth` / `error`, wait_ms |
+
+`ready` and `failed` are sent by the app run that ordered: an app closed in
+between sends neither (the face then counts as `ready` in `seilink_anima`).
+Her `seilink_anima` events for an ordered face carry trigger `new_face`.
+`seilink_movein_sheet` has reason `new_face` when the page opened only for
+this offer.
+
 ## Her look (anima face sets, 261105)
 
 One event, `seilink_anima`, from main (`src/main/anima/animaClient.ts`), with

@@ -11,7 +11,8 @@ import { getRoomPayload, isRoomCharacterId, onRoomChange, setRoomState } from '.
 import { seilinkHostStatus, sendSeilinkVoice, setSeilinkIdleLines, startSeilinkHost, stopSeilinkHost } from './host/seilinkHost';
 import { ANIMA_TRIGGERS, isAnimaShownKind, type AnimaTrigger } from '../../shared/anima';
 import { live2dManifestShape } from '../../shared/live2dParams';
-import { anima, readAnimaCutout } from '../anima/animaRuntime';
+import { NEW_FACE_OFF, type NewFaceAnswer, type NewFaceInfo } from '../../shared/newFace';
+import { anima, newFaceInfo, readAnimaCutout } from '../anima/animaRuntime';
 import { isEditorSessionToken, onRoomEditorClosed, onRoomEditorOpened } from './roomReaction';
 import { onTogetherClosed, onTogetherOpened, onTogetherSync } from './decorateTogether';
 import { setTogetherSink } from './editorTogether';
@@ -100,6 +101,16 @@ export function registerSeilinkIpc(opts: { preloadPath: string; rendererTarget: 
   ipcMain.handle(IpcChannel.seilink.animaStatus, async (_e, characterId: unknown) => {
     if (!isRoomCharacterId(characterId)) throw new Error('SEILINK_BAD_ID');
     return anima.status(characterId);
+  });
+  // 270102 (T905): a new moving face, for subscribers. Off wherever WorldLink is.
+  ipcMain.handle(IpcChannel.seilink.newFace, async (_e, characterId: unknown): Promise<NewFaceInfo> => {
+    if (characterId !== null && !isRoomCharacterId(characterId)) throw new Error('SEILINK_BAD_ID');
+    return seilinkEnabled() ? newFaceInfo(characterId) : { offer: NEW_FACE_OFF, look: 'other' };
+  });
+  ipcMain.handle(IpcChannel.seilink.newFaceOrder, async (_e, args: unknown): Promise<NewFaceAnswer> => {
+    const a = args as { characterId?: unknown; priceUnits?: unknown } | null;
+    if (!isRoomCharacterId(a?.characterId) || typeof a.priceUnits !== 'number') throw new Error('SEILINK_BAD_ARGS');
+    return seilinkEnabled() ? anima.order(a.characterId, a.priceUnits) : 'off';
   });
   // 261110: her voice in this window started or stopped; her mouth moves on the desktop too.
   ipcMain.on(IpcChannel.seilink.voice, (_e, args: unknown) => {

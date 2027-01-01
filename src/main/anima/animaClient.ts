@@ -39,6 +39,12 @@
  * face set, deduped server-side by portrait hash. Without one (old proxy,
  * no library, a model avatar) the request is the old per-character one.
  *
+ * New faces (270102, T905): the request hands out what exists; the proxy
+ * makes no new face for it. order(characterId, priceUnits) asks for one
+ * (POST /anima/v1/faces, for a subscriber's own companion, paid from their
+ * usage) and then follows it like any bake. look(characterId) says what she
+ * has without asking for anything. See shared/newFace.ts.
+ *
  * Stages (261106, the WorldLink first-link intro): besides the ui state,
  * each run reports where it stands (`AnimaStage`: checking, requesting,
  * queued, running, downloading, ready, or how it ended) through onProgress,
@@ -66,6 +72,8 @@
  */
 import type { AnimaFailure, AnimaShownKind, AnimaStage, AnimaStatus, AnimaTrigger, AnimaUiState } from '../../shared/anima';
 import { animaPackId } from '../../shared/anima';
+import { orderRefusal, type NewFaceAnswer, type NewFaceFailure, type NewFaceLook } from '../../shared/newFace';
+import { SEILINK_NEW_FACE_EVENT } from '../../shared/seilinkTelemetry';
 import { ANIMA_CUTOUT_MAX_BYTES, AnimaPackError, type AnimaCutoutEntry, type AnimaIndexEntry, type AnimaPackStore } from './animaPacks';
 
 export const CHECK_TTL_MS = 12 * 60 * 60 * 1000;
@@ -97,6 +105,8 @@ export interface ProxyReply {
   /** no_pack only (261118): a clean cut-out of her figure, a PNG. */
   cutout?: { url: string; sha256: string; bytes: number | null; expires_in: number };
   created?: boolean;
+  /** 270102: she is theirs (only the owner can have a new face made). */
+  own?: boolean;
 }
 
 export class AnimaNoSession extends Error {
@@ -142,6 +152,8 @@ interface Run {
   polls: number;
   /** A bake was waited on (not ready at the first answer). */
   waited: boolean;
+  /** 270102: the last answer was that her picture has no face to animate. */
+  noFace?: boolean;
   busy: boolean;
   /** portrait_changed: the hash the old pack was baked from, to spot a cloud row that has not caught up. */
   oldPortraitHash: string | null;
@@ -422,7 +434,101 @@ export class AnimaClient {
   }
 
   private finish(characterId: string, run: Run): void {
-    if (this.runs.get(characterId) === run) this.runs.delete(characterId);
+    if (this.runs.get(characterId) !== run) return;
+    this.runs.delete(characterId);
+    if (run.trigger !== 'new_face') return;
+    // 270102: how an ordered face ended.
+    const end = this.stages.get(characterId);
+    const wait_ms = this.d.now() - run.startedAt;
+    if (end?.stage === 'ready') this.noteNewFace(characterId, { action: 'ready', wait_ms });
+    else {
+      const error_class: NewFaceFailure = run.noFace ? 'refused' : (end?.failure ?? 'error');
+      this.noteNewFace(characterId, { action: 'failed', error_class, wait_ms });
+    }
+  }
+
+  private noteNewFace(characterId: string, props: Record<string, unknown>): void {
+    try {
+      this.d.capture(SEILINK_NEW_FACE_EVENT, { character_id: characterId, ...props });
+    } catch {
+      /* analytics is optional */
+    }
+  }
+
+  /** 270102: what she has, asking for nothing new. */
+  async look(characterId: string): Promise<NewFaceLook> {
+    if (!UUID_RE.test(characterId)) return 'other';
+    if (this.runs.get(characterId)?.waited) return 'making';
+    const found = await this.refFor(characterId).catch(() => null);
+    if (!found) return 'other';
+    const entry = await this.d.store.entry(characterId).catch(() => null);
+    if (entry && entry.portrait_ref === found.ref && (await this.d.store.packIdFor(characterId).catch(() => null))) return 'has';
+    const res = await this.d.api('GET', this.statusPath(characterId, found.avatarId)).catch(() => null);
+    const reply = res?.status === 200 ? asReply(res.body) : null;
+    switch (reply?.state) {
+      case 'ready':
+        return 'has';
+      case 'queued':
+      case 'running':
+        // Ordered before this app run: follow it, so the views hear how it goes.
+        void this.prepare(characterId, 'editor');
+        return 'making';
+      case 'no_pack':
+        return reply.own ? 'refused' : 'other';
+      case 'none':
+      case 'failed':
+        return reply.own ? 'none' : 'other';
+      default:
+        return 'other';
+    }
+  }
+
+  /** 270102: have a new face made for her at the price on screen. Never throws. */
+  async order(characterId: string, priceUnits: number): Promise<NewFaceAnswer> {
+    const answer = await this.place(characterId, priceUnits).catch((err): NewFaceAnswer => {
+      this.d.log?.(`[anima] order failed (${(err as Error).message})`);
+      return err instanceof AnimaNoSession ? 'error' : 'network';
+    });
+    this.noteNewFace(characterId, { action: 'asked', answer });
+    return answer;
+  }
+
+  private async place(characterId: string, priceUnits: number): Promise<NewFaceAnswer> {
+    if (!UUID_RE.test(characterId)) return 'error';
+    const found = await this.refFor(characterId);
+    if (!found) return 'error';
+    const { gen } = this;
+    const startedAt = this.d.now();
+    const res = await this.d.api('POST', '/anima/v1/faces', {
+      character_id: characterId,
+      price_units: priceUnits,
+      ...(found.avatarId ? { avatar_id: found.avatarId } : {}),
+      pack_format: ANIMA_PACK_FORMAT,
+    });
+    const reply = res.status === 200 ? asReply(res.body) : null;
+    if (!reply) return orderRefusal(res.status, res.body);
+    if (reply.state !== 'queued' && reply.state !== 'running' && reply.state !== 'ready') {
+      // `failed` here: this picture was tried as often as it may be.
+      return reply.state === 'no_pack' || reply.state === 'failed' ? 'refused' : 'error';
+    }
+    if (gen !== this.gen) return 'error'; // another account since
+    // From here on it is a bake like any other. A run that was just looking gives way to it.
+    this.stop(characterId);
+    const run: Run = {
+      gen, trigger: 'new_face', startedAt, ui: 'idle', timer: null, polls: 0, waited: false, busy: false,
+      oldPortraitHash: null, recheck: 0, avatarId: found.avatarId, answeredAt: this.d.now(), landedAt: null,
+    };
+    this.runs.set(characterId, run);
+    const ready = reply.state === 'ready';
+    const settled = this.onReply(characterId, run, reply, found.ref);
+    // A download can take a while: the views hear about it from the stages.
+    if (ready) void settled.catch(() => this.finish(characterId, run));
+    else await settled;
+    return ready ? 'has' : 'making';
+  }
+
+  private statusPath(characterId: string, avatarId: string | null): string {
+    return `/anima/v1/status/${encodeURIComponent(characterId)}?${avatarId ? `avatar_id=${encodeURIComponent(avatarId)}&` : ''}pack_format=${ANIMA_PACK_FORMAT}`;
   }
 
   private async ask(characterId: string, run: Run, kind: 'request' | 'status', ref: string | null): Promise<void> {
@@ -437,10 +543,7 @@ export class AnimaClient {
               ...(run.avatarId ? { avatar_id: run.avatarId } : {}),
               pack_format: ANIMA_PACK_FORMAT,
             })
-          : await this.d.api(
-              'GET',
-              `/anima/v1/status/${encodeURIComponent(characterId)}?${run.avatarId ? `avatar_id=${encodeURIComponent(run.avatarId)}&` : ''}pack_format=${ANIMA_PACK_FORMAT}`,
-            );
+          : await this.d.api('GET', this.statusPath(characterId, run.avatarId));
     } catch (err) {
       run.busy = false;
       if (err instanceof AnimaNoSession) {
@@ -491,6 +594,11 @@ export class AnimaClient {
       });
     }
 
+    await this.onReply(characterId, run, reply, ref);
+  }
+
+  private async onReply(characterId: string, run: Run, reply: ProxyReply, ref: string | null): Promise<void> {
+    run.noFace = reply.state === 'no_pack';
     switch (reply.state) {
       case 'queued':
       case 'running': {

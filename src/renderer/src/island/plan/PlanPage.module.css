@@ -99,7 +99,8 @@
 }
 
 .plan[data-faces] {
-  grid-template-columns: calc(80px * var(--star)) minmax(0, 1fr) minmax(0, 1fr) auto;
+  /* The end has one width for the prices and buttons, so the faces stand under each other. */
+  grid-template-columns: calc(80px * var(--star)) minmax(0, 1fr) minmax(0, 1fr) minmax(302px, auto);
 }
 
 .plan[data-on] {
