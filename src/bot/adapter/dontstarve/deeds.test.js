@@ -12,6 +12,8 @@ function obs(world, things = [], who = you) {
   link.events.emit('obs')
 }
 const deeds = () => posts.map((p) => p.deed)
+/** Without the days, which she tells anyway. */
+const things = () => posts.filter((p) => p.deed !== 'day')
 
 beforeEach(() => {
   at = 0
@@ -27,16 +29,16 @@ describe('what happens in the wild', () => {
     obs({ phase: 'night' }, camp, { ...you, x: 40 })
     obs({ phase: 'night' }, camp, { ...you, flags: ['player', 'companion'] })
     obs({ phase: 'night' }, camp, { ...you, name: 'Tom' })
-    expect(posts).toEqual([])
+    expect(things()).toEqual([])
     obs({ phase: 'night' }, camp)
     obs({ phase: 'night' }, camp)
-    expect(deeds()).toEqual(['fire', 'machine', 'meal'])
-    expect(posts[0]).toEqual({ type: 'deed', game: 'dontstarve', deed: 'fire', world: 'w1', day: 5 })
+    expect(things().map((p) => p.deed)).toEqual(['fire', 'machine', 'meal'])
+    expect(things()[0]).toEqual({ type: 'deed', game: 'dontstarve', deed: 'fire', world: 'w1', day: 5 })
   })
   it('is no fire by day, no meal while it cooks or when it went wrong', () => {
     obs({ phase: 'day' }, [thing(3, 'campfire', ['fire', 'burning']), thing(5, 'cookpot', ['stewer', 'cooking'])])
     obs({ phase: 'night' }, [thing(3, 'evergreen', ['burning']), thing(5, 'cookpot', ['stewer'], { product: 'wetgoop' })])
-    expect(posts).toEqual([])
+    expect(things()).toEqual([])
   })
   it('sees the seasons turn and the hundredth morning, not what was so already', () => {
     for (const [season, day] of [['winter', 30], ['spring', 36], ['autumn', 80], ['winter', 92], ['winter', 100]]) for (let i = 0; i < 3; i++) obs({ season, day })

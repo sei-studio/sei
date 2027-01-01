@@ -51,8 +51,8 @@ describe('dontstarve GameModule', () => {
     expect(jt!.defaultBrief).toMatch(/You are playing as Wilson/);
     expect(mod.getWorldState()).toMatchObject({ kind: 'open', worldName: 'Sunny' });
     // T904: the host is in the caves, which have an id of their own. The world keeps the one of the forest.
-    watcher.handleHello({ session: 'FOREST', shard: '1', mastershard: true, caves: false, players: [] });
-    watcher.handleHello({ session: 'CAVES', shard: '2', mastershard: false, caves: true, players: [{ userid: 'KU_1', name: 'Steve' }] });
+    watcher.handleHello({ session: 'FOREST', mastershard: true, caves: false, players: [] });
+    watcher.handleHello({ session: 'CAVES', mastershard: false, caves: true, players: [{ userid: 'KU_1', name: 'Steve' }] });
     expect(mod.getJoinTarget({ userConfig: cfg, skinServerBaseUrl: null })).toMatchObject({ session: 'CAVES', worldSession: 'FOREST' });
   });
 

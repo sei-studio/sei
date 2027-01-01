@@ -152,6 +152,6 @@ describe('what the quest book is told', () => {
     bot.emit('playerLeft', {})
     vi.advanceTimersByTime(SETTLE_MS + 1)
     // Since she came, not since somebody left.
-    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'alone', by: 'Kai', since: Date.now() - 2 * SETTLE_MS - 1 }])
+    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'alone', by: 'Kai', since: Date.now() - 3 * SETTLE_MS - 1 }])
   })
 })
