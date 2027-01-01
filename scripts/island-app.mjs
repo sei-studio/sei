@@ -206,7 +206,7 @@ const STAGE = '[data-island-paused]';
 
 /** Waits until the town has drawn, stands still, and shows its people. */
 export async function townReady(page) {
-  await page.waitForSelector(`${STAGE} canvas`, { timeout: 60_000 });
+  await page.waitForSelector(`${STAGE} canvas[data-seen]`, { timeout: 90_000 });
   await page.waitForFunction(() => {
     const s = document.querySelector('[data-island-paused]').islandScene;
     if (!s) return false;

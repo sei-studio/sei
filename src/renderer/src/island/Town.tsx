@@ -123,6 +123,8 @@ function useScene(host: React.RefObject<HTMLDivElement | null>, onGone: (reason:
       .then((s) => {
         if (gone) return s.dispose();
         live = s;
+        s.setTime(timeOfDay()); // before the first picture, so that it is the right one
+        void s.firstPicture().then(() => canvas.setAttribute('data-seen', ''));
         onStill(); // it may have changed while this one loaded
         since = performance.now();
         // For scripts/island-shots.mjs: where things are, and how many pictures were drawn.
@@ -347,6 +349,7 @@ export function Town({ layout, sideWidth, onGone }: TownProps): React.ReactEleme
         ref={hostRef}
         className={idle ? `${styles.stage} ${idleStyles.idle}` : `${styles.stage} ${idleStyles.stage}`}
         data-island-paused={paused}
+        data-sky={`${seasonAt(season)}-${timeOfDay()}`}
         // A press anywhere in the town puts a building's box away; the
         // quick chat stays until the click lands on something.
         onPointerDown={() => {

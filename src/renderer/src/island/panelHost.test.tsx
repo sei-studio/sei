@@ -10,7 +10,7 @@ import { openPage, MiniEvent, type MiniElement, type Page } from '../lib/miniDom
 
 /** The scene the town talks to: it draws nothing and says what was asked of it. */
 const scenes = vi.hoisted(() => ({
-  made: 0, fail: false, hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {}, over: (_: unknown): void => {}, walks: [] as string[],
+  made: 0, fail: false, first: Promise.resolve(), hit: (_: unknown): void => {}, rest: (_id: string, _r: 'arrived' | 'stuck'): void => {}, over: (_: unknown): void => {}, walks: [] as string[],
   people: [] as { id: string; at?: string | null; follows?: string }[], where: {} as Record<string, { place: string | null; moving: boolean }>, did: [] as string[], view: 'diagonal', grown: [] as unknown[],
 }));
 vi.mock('./sceneFactory', () => ({
@@ -24,7 +24,7 @@ vi.mock('./sceneFactory', () => ({
       where: (id: string) => scenes.where[id] ?? null,
       placeAt: () => null,
       gesture: (id: string, g: string) => { scenes.did.push(`${id} ${g}`); },
-      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, dispose: none,
+      setView: (v: string) => { scenes.view = v; }, focus: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, dispose: none, firstPicture: () => scenes.first,
       walk: async (id: string, to: unknown) => { scenes.walks.push(`${id} ${JSON.stringify(to)}`); return 'arrived'; },
       view: () => scenes.view,
       screenPos: () => ({ x: 640, y: 300 }),
@@ -62,6 +62,7 @@ beforeEach(async () => {
   merged.mockResolvedValue({ characters: [] });
   scenes.made = 0;
   scenes.fail = false;
+  scenes.first = Promise.resolve();
   Object.assign(scenes, { people: [], where: {}, did: [], view: 'diagonal', grown: [], walks: [] });
   page = await openPage(vi.stubGlobal, { track, town: undefined, islandAccount: undefined, charsListMerged: merged, getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {} });
 });
@@ -643,6 +644,18 @@ describe('where the companions are', () => {
     await t.gesture(sui, 'dance');
     expect(scenes.did).toEqual([`${sui} dance`]);
     expect(page.find('[data-island-icon="note"]')).not.toBeNull();
+  });
+});
+
+describe('the first moments', () => {
+  it('shows the sky of the hour and the season, and the town only when its first picture is done', async () => {
+    let done = (): void => {};
+    scenes.first = new Promise((ok) => { done = ok; });
+    await open();
+    expect(page.find('[data-sky]')!.getAttribute('data-sky')).toMatch(/^(winter|green)-(day|night)$/);
+    expect(page.find('canvas')!.getAttribute('data-seen')).toBeNull();
+    await page.act(() => done());
+    expect(page.find('canvas')!.getAttribute('data-seen')).toBe('');
   });
 });
 

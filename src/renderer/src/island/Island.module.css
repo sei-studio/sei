@@ -39,16 +39,36 @@
   isolation: isolate;
 }
 
+/* What is there until the town is: its sky, without a cloud. The colors are the edges of the real pictures. */
 .stage {
   position: absolute;
   inset: 0;
+  background: linear-gradient(#a4e8db, #d5ebd4 25%, #f5f0d2 45%, #eef5db 65%, #c9dfcd);
+}
+
+.stage[data-sky='winter-day'] {
+  background: linear-gradient(#9bc0e3, #c9dcf0 25%, #eceaf1 45%, #e4e8f3 65%, #bfd3ea);
+}
+
+.stage[data-sky='green-night'] {
+  background: linear-gradient(#522570, #753082 25%, #b2448f 45%, #b34492 65%, #7b3381);
+}
+
+.stage[data-sky='winter-night'] {
+  background: linear-gradient(#314883, #435ca1 25%, #677fd5 45%, #6780d6 65%, #4760a7);
 }
 
 .canvas {
   display: block;
   width: 100%;
   height: 100%;
-  /* People, night and the first figures arrive in the first moments. */
+  /* Black until the graphics card has done a picture, and a slow one takes its time. */
+  opacity: 0;
+}
+
+.canvas[data-seen] {
+  opacity: 1;
+  /* People and the first figures arrive in the first moments. */
   animation: arrive 0.35s 0.25s both;
 }
 

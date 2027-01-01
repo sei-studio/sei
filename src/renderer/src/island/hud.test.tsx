@@ -14,7 +14,7 @@ vi.mock('./sceneFactory', () => ({
     const none = (): void => {};
     return {
       setPeople: (p: typeof scenes.people) => { scenes.people = p; },
-      setGrowth: async () => {}, where: () => null, placeAt: () => null, gesture: none, setView: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, setIdle: none, dispose: none,
+      setGrowth: async () => {}, firstPicture: async () => {}, where: () => null, placeAt: () => null, gesture: none, setView: none, setTime: none, setWinter: none, setPaused: none, setReducedMotion: none, setIdle: none, dispose: none,
       focus: (id: unknown) => { scenes.focus.push(id); },
       walk: async (id: string, to: unknown) => { scenes.walks.push(`${id} ${JSON.stringify(to)}`); return 'arrived'; },
       view: () => 'diagonal',

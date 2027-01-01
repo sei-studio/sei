@@ -85,6 +85,8 @@ export interface IslandScene {
   on(ev: 'over', f: (h: Hit | null) => void): () => void;
   /** Right after each picture, so what hangs on screenPos moves with it. */
   on(ev: 'drawn', f: () => void): () => void;
+  /** When the first picture in the right light is done, not only asked for: a slow graphics card can need seconds, and until then the canvas is black. */
+  firstPicture(): Promise<void>;
   /** Somebody came to the end of a walk of any kind, or found no way there. */
   on(ev: 'rest', f: (id: string, r: 'arrived' | 'stuck') => void): () => void;
   dispose(): void;
