@@ -372,6 +372,19 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
     };
   }, [id, haveCharacter, shared, refreshKey]);
 
+  // The picture is being looked at (seconds): ask again until it is done.
+  const shareWaiting = info?.share?.state === 'waiting';
+  useEffect(() => {
+    if (!shareWaiting) return;
+    const timer = setInterval(() => {
+      void sei
+        .charsOverviewInfo(id)
+        .then((next) => setOverview((o) => (o?.id === id ? { id, info: next } : o)))
+        .catch(() => undefined);
+    }, 10_000);
+    return () => clearInterval(timer);
+  }, [id, shareWaiting]);
+
   // profile_viewed: once per opened companion.
   useEffect(() => {
     if (!character) return;
@@ -764,6 +777,7 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
     openFloating: () => setFloatingOpen(true),
     onToggleShared,
     shareToggleDisabled: shareConfirm !== null || (authState.kind !== 'signed_in' && character.shared),
+    share: info?.share ?? null,
     onResetMemory: onResetMemoryClick,
     onUnbind: () => setReleaseConfirmOpen(true),
     refreshKey,

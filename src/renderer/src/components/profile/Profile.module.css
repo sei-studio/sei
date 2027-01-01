@@ -127,6 +127,11 @@
   line-height: 1.35;
 }
 
+.valFull {
+  min-width: 0;
+  line-height: 1.35;
+}
+
 .mono {
   font-family: var(--mono);
   font-size: 12.5px;

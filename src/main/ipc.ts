@@ -1503,6 +1503,11 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         if (c.metadata?.voiceId === NO_VOICE_ID) return null;
         return bundledSampleVoiceId(previewVoiceIdFor(c));
       },
+      // An error (older server, offline) reads as "nothing to say".
+      pictureState: async (characterId) => {
+        const { data, error } = await getClient().rpc('my_picture_states', { character_ids: [characterId] });
+        return error ? null : ((data as { state: string; reason: string | null }[] | null)?.[0] ?? null);
+      },
     });
   });
   ipcMain.handle(IpcChannel.chars.portraitSelect, async (_event, argsRaw: unknown): Promise<PortraitVersionsState> => {

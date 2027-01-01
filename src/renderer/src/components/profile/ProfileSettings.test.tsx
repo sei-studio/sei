@@ -9,6 +9,7 @@
 import { describe, expect, it } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { SHARE_BLOCK_REASONS, type ShareState } from '@shared/ipc';
 
 (globalThis as unknown as { window: unknown }).window = {
   sei: {},
@@ -21,7 +22,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
   }),
 };
 
-const { ProfileSettings } = await import('./ProfileSettings');
+const { ProfileSettings, shareLine } = await import('./ProfileSettings');
 const { profileAccess, profileTabs } = await import('../../lib/profileRows');
 type Tab = Parameters<typeof ProfileSettings>[0]['tab'];
 type Kind = Parameters<typeof profileAccess>[0]['kind'];
@@ -113,6 +114,43 @@ describe('ProfileSettings, your own companion', () => {
     expect(rows(more)).toEqual(['public', 'reset-memory', 'unbind']);
     const worldlink = render('custom', { seilinkOn: true }, undefined, 'worldlink');
     expect(rows(worldlink)).toEqual(['desktop-room', 'room', 'intro']);
+  });
+
+  it('Public says why others do not see the companion, and On / Off otherwise', () => {
+    const publicRow = (share: ShareState | null, shared = true): string => {
+      const access = profileAccess({ kind: 'custom', inLibrary: true, seilinkOn: false, movedInHere: false, ownVoice: false });
+      const html = renderToStaticMarkup(
+        React.createElement(ProfileSettings, {
+          character: { ...character, shared } as typeof character,
+          access,
+          tab: 'more',
+          onAction: noop,
+          onTipOpen: noop,
+          openTab: noop,
+          openCardImage: noop,
+          openKnowledge: noop,
+          openSkinEdit: noop,
+          openAvatars: noop,
+          openFloating: noop,
+          onToggleShared: noop,
+          shareToggleDisabled: false,
+          onResetMemory: noop,
+          onUnbind: noop,
+          refreshKey: 0,
+          share,
+        }),
+      );
+      return html.slice(html.indexOf('data-row="public"'), html.indexOf('data-row="reset-memory"'));
+    };
+    expect(publicRow(null)).toContain('>On<');
+    expect(publicRow({ state: 'waiting' })).toContain(`Checking the picture. Others will see ${character.name} in a moment.`);
+    const blocked = publicRow({ state: 'blocked', reason: 'childlike' }, false);
+    expect(blocked).toContain(`Others cannot see ${character.name}: the picture shows a young character in a suggestive way.`);
+    expect(blocked).not.toContain('>Off<');
+    expect(publicRow({ state: 'blocked', reason: null })).toContain(`Others cannot see ${character.name} with this picture.`);
+    // every reason has its own sentence
+    const lines = SHARE_BLOCK_REASONS.map((reason) => shareLine((en) => en, { state: 'blocked', reason }, 'x'));
+    expect(new Set(lines).size).toBe(SHARE_BLOCK_REASONS.length);
   });
 
   it("the description is the creator's words, boxed as user text; the placeholder is not", () => {
