@@ -62,6 +62,7 @@ beforeEach(async () => {
     track, town: undefined, charsListMerged: async () => ({ characters: [] }), charsOpenPrepare: async () => {},
     getConfig: async () => cfg, saveConfig: async (c: Record<string, unknown>) => { cfg = c; },
     userGetProfile: async () => ({ profilePicture: null }),
+    quests: undefined,
     islandAccount: { look: async () => account.view, letters: async () => account.letters, read: account.read, answer: account.answer, act: account.act, take: async () => true, onChanged: () => () => {} },
   });
 });

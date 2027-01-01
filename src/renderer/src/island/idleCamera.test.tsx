@@ -39,7 +39,7 @@ beforeEach(async () => {
   vi.stubEnv('VITE_SEI_ISLAND', '1');
   Object.assign(seen, { idle: [], still: [], moves: true, watch: null, shown: null });
   page = await openPage(vi.stubGlobal, {
-    track: vi.fn(), town: undefined, islandAccount: undefined, charsListMerged: async () => ({ characters: [] }), getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {},
+    track: vi.fn(), town: undefined, islandAccount: undefined, quests: undefined, charsListMerged: async () => ({ characters: [] }), getConfig: async () => ({ has_been_welcomed: true }), saveConfig: async () => {},
     onWindowShownChanged: (f: (v: boolean) => void) => { seen.shown = f; return () => {}; },
   });
 });

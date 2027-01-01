@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { doAllInBook, emptyBook, type GameAction } from '@shared/islandAccount';
 import { CHAPTER_NAMES, emptyLocal, QUEST_NAMES, QUESTS, questView, TITLE_NAMES, TITLES, type QuestBookView } from '@shared/quests';
 import { DICTIONARIES } from '../../lib/i18n';
@@ -11,6 +11,9 @@ import { countOf, GROUPS, groupOf, ladderOf, listOf, nextQuest, pointsFor, quest
 import { momentsOf, withDone } from './news';
 import { ideaText, questHint, questName, titleHow } from './texts';
 import { isShort, plateFiles } from './plates/Plate';
+
+// The bridge is looked up when the modules load.
+vi.hoisted(() => vi.stubGlobal('window', { sei: {} }));
 
 const T = Date.UTC(2027, 0, 2, 12);
 const en = (s: string, p: Record<string, string | number> = {}): string => s.replace(/\{(\w+)\}/g, (_, k: string) => String(p[k]));
@@ -64,7 +67,8 @@ describe('titles', () => {
     expect(first.title.id).toBe('chess.bronze');
     expect(open(chess(1)).left).toBe(first.left - 1);
     expect(titleAhead(chess(1), questIn(chess(1), 'chess.end')!)).toBeNull();
-    expect(titleAhead(NEW, questIn(NEW, 'first.write')!)?.title.id).toBeUndefined();
+    expect(titleAhead(NEW, questIn(NEW, 'first.write')!)!.title.id).toBe('island.bronze');
+    expect(titleAhead(NEW, questIn(NEW, 'stardew.farm')!)).toBeNull();
   });
   it('puts them on the way through a chapter, all pieces together', () => {
     for (const c of GROUPS.flatMap((g) => g.chapters)) {
