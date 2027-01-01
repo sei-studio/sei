@@ -260,7 +260,13 @@ export const buildingSpots = (page) =>
         if (!into.has(b)) into.set(b, []);
         into.get(b).push([r.x + x, r.y + y]);
       }
-    return Object.fromEntries([...pale, ...seen].map(([b, l]) => [b, l[l.length >> 1]]));
+    // Not one on the edge: a click is rounded to a pixel, and the next one may be the ground.
+    const inner = (l) => {
+      const all = new Set(l.map(String));
+      const i = l.filter(([x, y]) => [[x - 4, y], [x + 4, y], [x, y - 4], [x, y + 4]].every((q) => all.has(String(q))));
+      return i.length ? i : l;
+    };
+    return Object.fromEntries([...pale, ...seen].map(([b, l]) => [b, inner(l)]).map(([b, l]) => [b, l[l.length >> 1]]));
   }, STAGE);
 
 /** The middle of a figure, in page pixels. */
