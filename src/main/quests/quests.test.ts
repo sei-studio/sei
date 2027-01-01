@@ -291,7 +291,10 @@ describe('the only person in the world is another one than before (T904 review)'
 
 describe('a deed that cannot be written down now (T904 review)', () => {
   const at = async (id: string): Promise<number | undefined> => (await q.look())!.quests.find((x) => x.id === id)!.at;
-  beforeEach(async () => void (await q.look()));
+  beforeEach(async () => {
+    await q.look();
+    reports.length = 0;
+  });
   it('waits while the account is being opened, and keeps its time', async () => {
     switching = true;
     await deed('diamond', 'Kai', ['Kai']);
@@ -360,8 +363,10 @@ describe('a history that came later (T904 review)', () => {
     await play('marv', 'Chess', 9);
     await q.look();
     later(24 * HOUR);
-    await play('marv', 'Roblox', 9, { durationMs: 30 * MIN });
+    // Older than what is read again, and more of it than is read at once.
     await row('marv', { ts: T0 - 60 * 24 * HOUR, event: { kind: 'play', game: 'dontstarve', durationMs: 30 * MIN } });
+    for (let i = 0; i < 30; i++) await row('marv', { ts: T0 - 59 * 24 * HOUR + i, role: 'companion', text: 'x'.repeat(20_000) });
+    await play('marv', 'Roblox', 30);
     await q.look();
     later(24 * HOUR);
     expect(await state('dst.wild')).toBe('open');
