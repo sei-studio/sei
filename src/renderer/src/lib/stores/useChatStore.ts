@@ -474,10 +474,15 @@ export const useChatStore = create<ChatState>((set, get) => {
         const list = s.messages[characterId] ?? [];
         if (list.some((m) => m.id === message.id)) return {} as Partial<ChatState>;
         appended = true;
+        // A play row can be held back until the game's board has shown the end
+        // (Fleet Battle). It belongs above what the player typed since then,
+        // where the history has it.
+        let at = list.length;
+        if (message.event?.kind === 'play') while (at > 0 && list[at - 1].role === 'user' && list[at - 1].ts > message.ts) at--;
         return {
           messages: {
             ...s.messages,
-            [characterId]: [...(message.role === 'companion' ? withoutWaitingRows(list) : list), message],
+            [characterId]: message.role === 'companion' ? [...withoutWaitingRows(list), message] : [...list.slice(0, at), message, ...list.slice(at)],
           },
           // Stay "typing" while more of this burst is still queued behind us,
           // or while the turn that pushed it is still running (sei#62).
@@ -507,12 +512,18 @@ export const useChatStore = create<ChatState>((set, get) => {
         return;
       }
       // System rows ("joined your world", play/call records) are UI facts, not
-      // someone typing: they land at once and never sit behind the queue.
+      // someone typing: they land at once and never sit behind the queue. Only
+      // a play row lets her lines that came before it be typed first, so the
+      // screen has the order of the history.
+      const epoch = scopeEpoch;
       if (message.role !== 'companion') {
-        revealPushed(characterId, message);
+        if (message.event?.kind === 'play' && (pushPending[characterId] ?? 0) > 0) {
+          pushQueue[characterId] = pushQueue[characterId].then(() => {
+            if (epoch === scopeEpoch) revealPushed(characterId, message);
+          });
+        } else revealPushed(characterId, message);
         return;
       }
-      const epoch = scopeEpoch;
       const first = (pushPending[characterId] ?? 0) === 0;
       pushPending[characterId] = (pushPending[characterId] ?? 0) + 1;
       set((s) => ({ awaiting: { ...s.awaiting, [characterId]: true } }));

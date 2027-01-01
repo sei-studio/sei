@@ -31,17 +31,17 @@ say). An error answer is never stored, so the next interaction asks again.
 - Voice: call start (`voice:call-state` active), greet, companion turn and
   idle nudge (silent refusals). A flagged companion is removed from the call
   (`removeParticipant(id, 'persona_flagged')`); in a solo call that ends it.
-- Chess, Draw!, backseat starts throw `CLOUD_PERSONA_FLAGGED`.
+- Chess, Draw!, Four in a Row, Fleet Battle, backseat starts throw `CLOUD_PERSONA_FLAGGED`.
 - Game bots: `botSupervisor` pre-fork gate (`opts.personaAllowed`), and a
   mid-session proxy 403 turns into the orchestrator terminal error
   `CLOUD_PERSONA_FLAGGED`, then `onPersonaFlagged` + `_stop(..., 'persona_flagged')`.
 - `raiseUsageLimitPopup(err, surface, characterId)`: a proxy 403 on chat,
-  voice, chess, Draw! or backseat raises the persona popup, not the credit wall.
+  voice, chess, Draw!, Four in a Row, Fleet Battle or backseat raises the persona popup, not the credit wall.
 - Editor saves (create, manual persona, Regenerate) pre-check the draft on
   cloud and ask; `chars:save` never cloud-expands a flagged persona.
 
 When the popup is raised, `endPersonaFlaggedSessions` in `ipc.ts` stops that
-character's bot, chess, Draw! and backseat sessions.
+character's bot, chess, Draw!, Four in a Row, Fleet Battle and backseat sessions.
 
 - The voice TTS handlers (`voice:tts`, `voice:tts-stream`) refuse a character
   whose current persona is already flagged in the local verdict store, on

@@ -49,6 +49,49 @@ function errorResponse(status: number, payload: unknown): Response {
   } as unknown as Response;
 }
 
+describe('onProgress (T829: a slow local model against a stuck one)', () => {
+  const chunks = [
+    { message: { role: 'assistant', content: 'He' }, done: false },
+    { message: { role: 'assistant', content: 'llo', tool_calls: [{ function: { name: 'play', arguments: { column: 4 } } }] }, done: false },
+    { message: { role: 'assistant', content: '' }, done: true, done_reason: 'stop', prompt_eval_count: 7, eval_count: 3 },
+  ];
+  const call = (onProgress?: () => void) => {
+    const bodies: Array<Record<string, unknown>> = [];
+    vi.spyOn(globalThis, 'fetch').mockImplementation(async (_u, init) => {
+      bodies.push(JSON.parse(String((init as RequestInit).body)));
+      const enc = new TextEncoder();
+      return new Response(
+        new ReadableStream({
+          start(c) {
+            for (const x of chunks) c.enqueue(enc.encode(`${JSON.stringify(x)}\n`));
+            c.close();
+          },
+        }),
+        { status: 200 },
+      );
+    });
+    const llm = createOllamaProvider({ model: 'm' });
+    const tools = [{ name: 'play', description: 'd', input_schema: { type: 'object', properties: {} } }];
+    return llm
+      .call({ maxTokens: 10, system: 's', tools: tools as never, messages: [{ role: 'user', content: 'hi' }], ...(onProgress ? { onProgress } : {}) })
+      .then((r) => ({ r, bodies }));
+  };
+
+  it('asks for a stream, reports each piece, and returns the same reply', async () => {
+    const seen = vi.fn();
+    const { r, bodies } = await call(seen);
+    expect(bodies[0].stream).toBe(true);
+    expect(seen).toHaveBeenCalledTimes(3);
+    expect(r.text).toBe('Hello');
+    expect(r.toolUses.map((t) => [t.name, t.input])).toEqual([['play', { column: 4 }]]);
+    expect(r.usage).toMatchObject({ input_tokens: 7, output_tokens: 3 });
+  });
+
+  it('nobody else gets a stream', async () => {
+    expect((await call()).bodies[0].stream).toBe(false);
+  });
+});
+
 describe('effectiveTimeoutMs', () => {
   it('raises a cloud-sized caller timeout to the local floor', () => {
     expect(effectiveTimeoutMs(30_000)).toBe(LOCAL_TIMEOUT_FLOOR_MS);
@@ -203,8 +246,11 @@ describe('createOllamaProvider: images and tool-less vision models', () => {
       });
     const p = createOllamaProvider({ model: 'qwen2.5vl:3b', fetchImpl: fetchImpl as unknown as typeof fetch });
     const call = { maxTokens: 50, tools, messages: [{ role: 'user', content: [IMG] }] } as never;
+    expect(p.toolsRefused!()).toBe(false);
     const res = await p.call(call);
     expect(res.text).toBe('nice drawing');
+    // A caller that would ask for a tool call can see it is no use (T829).
+    expect(p.toolsRefused!()).toBe(true);
     expect(fetchImpl).toHaveBeenCalledTimes(2);
     expect(JSON.parse(fetchImpl.mock.calls[1][1].body).tools).toBeUndefined();
     expect(warn).toHaveBeenCalledTimes(1);
@@ -244,6 +290,18 @@ describe('createOllamaProvider: images and tool-less vision models', () => {
     const p = createOllamaProvider({ model: 'm', fetchImpl: fetchImpl as unknown as typeof fetch });
     const res = await p.call({ maxTokens: 50, tools, toolChoice: { type: 'tool', name: 'remember' }, messages: [{ role: 'user', content: 'go' }] } as never);
     expect(res.toolUses).toEqual([{ id: expect.any(String), name: 'remember', input: { guess: 'cat' } }]);
+  });
+
+  it('a call that needs its tools fails instead of being sent again without them (T829)', async () => {
+    const fetchImpl = vi.fn(async () => new Response('{"error":"registry.ollama.ai/library/mute:1b does not support tools"}', { status: 400 }));
+    const llm = createOllamaProvider({ model: 'mute:1b', fetchImpl: fetchImpl as unknown as typeof fetch });
+    const move = { maxTokens: 50, needsTools: true, tools: [{ name: 'fire', input_schema: { type: 'object' } }], messages: [{ role: 'user' as const, content: 'go' }] };
+    const chats = (): number => (fetchImpl.mock.calls as unknown[][]).filter((c) => String(c[0]).endsWith('/api/chat')).length;
+    await expect(llm.call(move)).rejects.toThrow('does not support tools');
+    expect(chats()).toBe(1);
+    expect(llm.toolsRefused?.()).toBe(true);
+    await expect(llm.call(move)).rejects.toThrow('does not support tools');
+    expect(chats()).toBe(1);
   });
 
   it('does not retry other 400s', async () => {

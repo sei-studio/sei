@@ -34,12 +34,16 @@ import {
 } from './chessUtil';
 import { Piece } from './pieces';
 import { ChessScene } from './three/ChessScene';
+import { watchWebglContext } from '../tabletop/SceneGuard';
 import styles from './ChessBoard3D.module.css';
+import { useWindowWatched } from '../tabletop/useWindowWatched';
 
 export interface ChessBoard3DProps {
   characterId: string;
   /** Companion display name, shown in the turn label ("{Name}'s move"). */
   companionName: string;
+  /** The WebGL context was lost (true) or came back (false). */
+  onSceneLost?: (lost: boolean) => void;
 }
 
 /** Pieces offered by the promotion picker, in lichess order. */
@@ -55,8 +59,10 @@ const PROMO_NAMES: Record<(typeof PROMO_PIECES)[number], string> = {
 export function ChessBoard3D({
   characterId,
   companionName,
+  onSceneLost,
 }: ChessBoard3DProps): React.ReactElement | null {
   const t = useT();
+  const watched = useWindowWatched();
   const game = useChessStore((s) => s.games[characterId]);
   const ui = useChessStore((s) => boardUiFor(s, characterId));
   const revealed = useChessStore((s) => s.revealed[characterId] ?? null);
@@ -140,7 +146,9 @@ export function ChessBoard3D({
   useEffect(() => {
     if (!pendingPromotion) return;
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setUi(characterId, { pendingPromotion: null });
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); // the press is used up: it does not also leave fullscreen
+      setUi(characterId, { pendingPromotion: null });
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -148,12 +156,19 @@ export function ChessBoard3D({
 
   // ── Scene lifecycle + pushes ─────────────────────────────────────────────
   const hasGame = !!game;
+  const lostRef = useRef(onSceneLost);
+  lostRef.current = onSceneLost;
   useEffect(() => {
     const el = containerRef.current;
     if (!el || !hasGame) return;
     const s = new ChessScene(el);
     setScene(s);
+    const unwatch = watchWebglContext(el, (lost) => {
+      lostRef.current?.(lost);
+      if (!lost) s.redraw();
+    });
     return () => {
+      unwatch();
       s.dispose();
       setScene(null);
     };
@@ -371,7 +386,11 @@ export function ChessBoard3D({
       <div className={styles.topCenter}>
         {game.status === 'active' ? (
           <div
-            className={game.aiThinking ? `${styles.turnChip} ${styles.thinking}` : styles.turnChip}
+            className={
+              game.aiThinking
+                ? `${styles.turnChip} ${styles.thinking}${watched ? '' : ` ${styles.unwatched}`}`
+                : styles.turnChip
+            }
             aria-live="polite"
           >
             {turnLabel}

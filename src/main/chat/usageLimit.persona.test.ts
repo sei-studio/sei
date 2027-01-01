@@ -30,12 +30,14 @@ describe('persona backstop', () => {
     expect(emitCreditsHardStop).not.toHaveBeenCalled();
   });
 
-  it('maps surfaces: chess/draw minigame, backseat, chat', async () => {
+  it('maps surfaces: every minigame, backseat, chat', async () => {
     await raiseUsageLimitPopup(refusal, 'chess', 'c1');
     await raiseUsageLimitPopup(refusal, 'draw', 'c1');
+    await raiseUsageLimitPopup(refusal, 'connect4', 'c1');
+    await raiseUsageLimitPopup(refusal, 'battleship', 'c1');
     await raiseUsageLimitPopup(refusal, 'backseat', 'c1');
     await raiseUsageLimitPopup(refusal, 'chat', 'c1');
-    expect(note.mock.calls.map((c) => (c as unknown[])[2])).toEqual(['minigame', 'minigame', 'backseat', 'chat']);
+    expect(note.mock.calls.map((c) => (c as unknown[])[2])).toEqual(['minigame', 'minigame', 'minigame', 'minigame', 'backseat', 'chat']);
   });
 
   it('a 402 still raises the credit wall', async () => {

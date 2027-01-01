@@ -53,6 +53,11 @@ describe('playSummaryText', () => {
 
 // 261113 (v0.7 consistency D1): what happened in a game session, on its row.
 describe('play story', () => {
+  it('a board game says how it ended (T829)', () => {
+    expect(playStoryText({ result: ' Sui gave up, so Mika won. ' })).toBe('How it ended: Sui gave up, so Mika won.');
+    expect(playStoryText({ result: '  ' })).toBe('');
+  });
+
   const lines = Array.from({ length: 12 }, (_, i) => ({ who: (i % 2 ? 'you' : 'player') as 'you' | 'player', text: ` line  ${i} ` }));
 
   it('keeps the recap when there is one, trimmed and capped', () => {

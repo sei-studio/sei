@@ -26,6 +26,7 @@ import type { ChessColor } from '@shared/chessIpc';
 import { FILES, RANKS, colOf, rowOf, squareAt, type Square } from '../chessUtil';
 import { createPieceLibrary, type PieceColor, type PieceLibrary, type PieceType } from './pieceGeometry';
 import { makeWoodTexture } from './woodTexture';
+import { textureContext } from '../../tabletop/textureCanvas';
 
 export interface SceneMarks {
   selected: string | null;
@@ -663,7 +664,7 @@ export class ChessScene {
   }
 
   private drawCoords(): void {
-    const ctx = this.coordCanvas.getContext('2d');
+    const ctx = textureContext(this.coordCanvas);
     if (!ctx) return;
     const size = this.coordCanvas.width;
     ctx.clearRect(0, 0, size, size);
@@ -713,6 +714,11 @@ export class ChessScene {
     );
     this.camera.lookAt(look);
     this.camera.updateProjectionMatrix();
+    this.invalidate();
+  }
+
+  /** Draw a fresh frame (after the WebGL context comes back). */
+  redraw(): void {
     this.invalidate();
   }
 

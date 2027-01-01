@@ -101,8 +101,9 @@ function speakerOf(who: PlayStoryLine['who']): string {
  * (toMessages), the fold and the next game's launch continuity. '' when the
  * row has none (older rows, chess, Draw!, backseat).
  */
-export function playStoryText(event: { recap?: unknown; lines?: unknown } | undefined): string {
+export function playStoryText(event: { recap?: unknown; lines?: unknown; result?: unknown } | undefined): string {
   if (!event) return '';
+  if (typeof event.result === 'string' && event.result.trim()) return `How it ended: ${event.result.trim()}`;
   if (typeof event.recap === 'string' && event.recap.trim()) {
     return `Your own recap of it afterwards: ${event.recap.trim()}`;
   }

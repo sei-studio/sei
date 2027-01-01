@@ -56,6 +56,7 @@ import { CallTyping } from './call/CallTyping';
 import { CallFailedNotice } from './call/CallFailedNotice';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { Button } from './Button';
+import { listenForEscape } from '../lib/escapeFullscreen';
 import { useT } from '../lib/i18n';
 import confirmStyles from './confirmModal.module.css';
 import styles from './GameSurface.module.css';
@@ -114,6 +115,10 @@ export function GameChromeRow({
   // surface (GameSurface / DrawScreen), which owns the flag's lifetime.
   const fullscreen = useUiStore((s) => s.gameFullscreen);
   const setFullscreen = useUiStore((s) => s.setGameFullscreen);
+  useEffect(() => {
+    if (!fullscreen) return;
+    return listenForEscape(window, () => setFullscreen(false));
+  }, [fullscreen, setFullscreen]);
 
   const toggleLabel = expand?.expanded
     ? expand.unread

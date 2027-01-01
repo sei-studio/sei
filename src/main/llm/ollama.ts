@@ -74,6 +74,10 @@ export function flattenToolTurns(messages: Array<Record<string, unknown>>): Arra
   });
 }
 
+/** A call that needs its tools (LlmCallParams.needsTools) went to a model without them. */
+class NoToolsError extends Error {}
+const noToolsError = (model: string): Error => new NoToolsError(`ollama ${model} does not support tools`);
+
 /**
  * sei#62: appended to the system prompt when the model cannot take tools, so a
  * prompt that describes search() and the other tools does not lead it to
@@ -140,6 +144,20 @@ export function ollamaContextLogLine(
   );
 }
 
+/** The whole body as text, reporting each chunk as it lands (NDJSON when streamed). */
+async function readWithProgress(resp: Response, onProgress: () => void): Promise<string> {
+  const reader = resp.body?.getReader?.();
+  if (!reader) return await resp.text();
+  const decoder = new TextDecoder();
+  let out = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) return out + decoder.decode();
+    out += decoder.decode(value, { stream: true });
+    onProgress();
+  }
+}
+
 export function createOllamaProvider(opts: {
   model: string;
   baseUrl?: string;
@@ -148,19 +166,21 @@ export function createOllamaProvider(opts: {
   const { model } = opts;
   const baseUrl = opts.baseUrl ?? OLLAMA_DEFAULT_BASE_URL;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const toolsKey = `${baseUrl}|${model}`;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
+    if (p.needsTools && NO_TOOLS_MODELS.has(toolsKey)) throw noToolsError(model);
     let systemText = flattenSystem(p.system);
     if (p.toolChoice) systemText += forcedToolPromptNote(p.toolChoice.name);
     const tools = anthropicToolsToOpenAITools(p.tools);
-    const toolsKey = `${baseUrl}|${model}`;
     // sei#62: a model already known to refuse tools gets none, but the prompt
     // above still describes search() and visit(). Say plainly that they are
     // not there, so the model does not answer as if it had used them.
     if (tools && NO_TOOLS_MODELS.has(toolsKey) && !p.toolChoice) systemText += NO_TOOLS_PROMPT_NOTE;
     const body: Record<string, unknown> = {
       model,
-      stream: false,
+      // T829: a caller that watches progress gets the same reply as a stream.
+      stream: p.onProgress !== undefined,
       // Thinking OFF (260915). Ollama turns thinking ON by default for every
       // model that supports it (qwen3, deepseek-r1, gemma4, ...) and the
       // reasoning is charged against num_predict. The chat surfaces run
@@ -212,6 +232,7 @@ export function createOllamaProvider(opts: {
     const deadline = requestDeadline(controller, timeoutMs);
     let resp: Response;
     let errText: string | null = null;
+    let streamed: string | null = null;
     try {
       resp = await send();
       // Many Ollama VISION models have no tool support (qwen2.5vl, gemma3,
@@ -226,6 +247,7 @@ export function createOllamaProvider(opts: {
         errText = await resp.text().catch(() => '');
         if (/does not support tools/i.test(errText)) {
           NO_TOOLS_MODELS.add(toolsKey);
+          if (p.needsTools) throw noToolsError(model);
           console.warn(`[sei] ollama ${model}: model does not support tools; retrying without them`);
           delete body.tools;
           body.messages = flattenToolTurns(
@@ -235,7 +257,9 @@ export function createOllamaProvider(opts: {
           resp = await send();
         }
       }
+      if (p.onProgress && resp.ok) streamed = await readWithProgress(resp, p.onProgress);
     } catch (err) {
+      if (err instanceof NoToolsError) throw err;
       const mapped = timeoutOr(err, deadline, p.signal, 'ollama', timeoutMs);
       // Connection refused / DNS / reset: say it is Ollama that is missing,
       // not a generic "couldn't reply" (261010).
@@ -258,7 +282,7 @@ export function createOllamaProvider(opts: {
     }
     // sei#62: read the body as text and merge NDJSON chunks when the server
     // streamed anyway (tool_calls ride an early chunk, done_reason the last).
-    const data = parseOllamaChatBody(await resp.text());
+    const data = parseOllamaChatBody(streamed ?? (await resp.text()));
     const msg = data.message;
     let text = msg.content;
     // Diagnostic for the failure mode `think: false` exists to prevent: if a
@@ -335,5 +359,6 @@ export function createOllamaProvider(opts: {
     model,
     vision: modelVision(KIND, model),
     streaming: false,
+    toolsRefused: () => NO_TOOLS_MODELS.has(toolsKey),
   };
 }
