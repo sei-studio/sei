@@ -683,6 +683,27 @@ describe('AnimaClient new faces (270102)', () => {
     expect(h.timers).toHaveLength(1);
   });
 
+  it('a run that began as a plain look follows an ordered face too, but not past a new picture', async () => {
+    const h = await harness();
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', own: true });
+    await h.client.prepare(CHAR, 'host_restore');
+    for (const odd of [refused(403, null), { state: 'none', portrait_hash: 'p1', own: true }, { state: 'ready', portrait_hash: 'p1' }] as Array<ProxyReply | { status: number; body: unknown }>) {
+      h.replies.push(odd);
+      await h.tick();
+      expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed' });
+      expect(h.timers).toHaveLength(1);
+    }
+    h.replies.push({ state: 'none', portrait_hash: 'p2', own: true });
+    await h.tick();
+    expect(h.timers).toEqual([]);
+    // Someone else's bake is not theirs to wait for.
+    const other = await harness();
+    other.replies.push({ state: 'queued', portrait_hash: 'p1', own: false }, refused(403, null));
+    await other.client.prepare(CHAR, 'host_start');
+    await other.tick();
+    expect(other.timers).toEqual([]);
+  });
+
   it('only no_pack says that the picture has no face', async () => {
     for (const cutout of [false, true]) {
       const h = await harness();

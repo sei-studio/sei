@@ -164,6 +164,8 @@ interface Run {
   noFace?: boolean;
   /** 270102: an own face is being made (ordered now or before this start). Only its real end ends the run. */
   ordered?: boolean;
+  /** 270102: the picture that face is made from. */
+  makingHash?: string | null;
   busy: boolean;
   /** portrait_changed: the hash the old pack was baked from, to spot a cloud row that has not caught up. */
   oldPortraitHash: string | null;
@@ -646,6 +648,9 @@ export class AnimaClient {
       case 'running': {
         // A portrait edit the cloud has not seen yet still answers for the old portrait.
         run.waited = true;
+        // An own face is only made when it was ordered: also by a run that began as a plain look (a restart, a save).
+        if (reply.own) run.ordered = true;
+        run.makingHash = reply.portrait_hash ?? run.makingHash;
         if (this.d.now() - run.startedAt >= POLL_MAX_MS && this.follow(characterId, run, ref, false)) return;
         if (this.ui.get(characterId) !== 'ready') this.setUi(characterId, 'preparing');
         if (this.d.now() - run.startedAt >= POLL_MAX_MS) {
@@ -685,7 +690,9 @@ export class AnimaClient {
           await this.installCutout(characterId, run, reply, ref);
           return;
         }
-        if (!run.noFace && reply.state !== 'failed' && this.follow(characterId, run, ref, true)) return;
+        // An answer about another picture (hers was changed) is not about the ordered face.
+        const samePicture = !reply.portrait_hash || !run.makingHash || reply.portrait_hash === run.makingHash;
+        if (!run.noFace && reply.state !== 'failed' && samePicture && this.follow(characterId, run, ref, true)) return;
         const phase = reply.state === 'none' ? 'failed' : reply.state;
         this.once(`${phase}|${characterId}|${reply.portrait_hash ?? ''}`, {
           phase,
@@ -751,6 +758,7 @@ export class AnimaClient {
   private async install(characterId: string, run: Run, reply: ProxyReply, ref: string | null): Promise<void> {
     const pack = reply.pack;
     if (!pack || !/^[0-9a-f]{64}$/.test(pack.sha256) || !/^https:\/\//i.test(pack.url)) {
+      if (this.follow(characterId, run, ref, true)) return;
       this.once(`failed|bad_reply|${characterId}`, { phase: 'failed', reason: 'bad_reply', trigger: run.trigger });
       this.setStage(characterId, 'failed', 'http');
       this.settleUi(characterId, run);
