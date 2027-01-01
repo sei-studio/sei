@@ -57,8 +57,8 @@ describe('words into places', () => {
 it('the Arcade is a place like the others, and our own games are played there', () => {
   for (const w of ['arcade', 'to the Arcade', 'the game hall', 'arcade machine']) expect(resolveTown(w, roster, SUI), w).toEqual({ place: 'arcade' });
   expect([atPlace('arcade', roster, SUI), toPlace('arcade', roster, SUI), placeKind('arcade')]).toEqual(['at the Arcade', 'to the Arcade', 'arcade']);
-  const doings: TownDoing[] = [{ kind: 'chess' }, { kind: 'draw' }, { kind: 'game', game: 'Minecraft' }, { kind: 'share' }, { kind: 'call' }];
-  expect(doings.map(placeOfDoing)).toEqual(['arcade', 'arcade', 'portal', 'tower', 'campfire']);
+  const doings: TownDoing[] = [{ kind: 'chess' }, { kind: 'draw' }, { kind: 'board', game: 'Fleet Battle' }, { kind: 'game', game: 'Minecraft' }, { kind: 'share' }, { kind: 'call' }];
+  expect(doings.map(placeOfDoing)).toEqual(['arcade', 'arcade', 'arcade', 'portal', 'tower', 'campfire']);
 });
 
 describe('the fixed text', () => {
@@ -137,6 +137,7 @@ describe('what look says', () => {
       [{ kind: 'game', game: 'Minecraft' }, 'Lyra is away playing Minecraft.'],
       [{ kind: 'game', game: 'Minecraft', waiting: true }, 'Lyra is waiting at the portal.'],
       [{ kind: 'chess' }, 'Lyra is playing chess with the player.'],
+      [{ kind: 'board', game: 'Four in a Row' }, 'Lyra is playing Four in a Row with the player.'],
       [{ kind: 'share' }, 'Lyra is watching the screen with the player.'],
     ];
     for (const [d, line] of doing) expect(around({ [SUI]: stand('house1'), lyra: stand('portal', { doing: d }) })).toBe(`You look around. You are at your house. ${line}`);

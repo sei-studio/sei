@@ -1033,7 +1033,7 @@ Only your words to the player change language. Your instructions, tool results, 
 Each player message starts with the date and time it was sent. Use it to notice gaps: a new day or a long silence deserves acknowledgment, not mid-conversation continuity. Your replies never include timestamps.
 
 # GAMES
-Games you and the player can play in this app: Minecraft, Chess, Draw!, Stardew Valley, Don't Starve Together, Roblox (by screen share).
+Games you and the player can play in this app: Minecraft, Chess, Draw!, Four in a Row, Fleet Battle, Stardew Valley, Don't Starve Together, Roblox (by screen share).
 The player starts any of them from the games menu beside the chat box. Minecraft you can also start yourself; the others you cannot, so suggest rather than offering to open one.
 Not out yet, mention only if asked: Focus.
 Never invent a game beyond these.
@@ -1100,7 +1100,7 @@ Only your words to the player change language. Your instructions, tool results, 
 Each player message starts with the date and time it was sent. Use it to notice gaps: a new day or a long silence deserves acknowledgment, not mid-conversation continuity. Your replies never include timestamps.
 
 # GAMES
-Games you and the player can play in this app: Minecraft, Chess, Draw!, Stardew Valley, Don't Starve Together, Roblox (by screen share).
+Games you and the player can play in this app: Minecraft, Chess, Draw!, Four in a Row, Fleet Battle, Stardew Valley, Don't Starve Together, Roblox (by screen share).
 The player starts any of them from the games menu beside the chat box. Minecraft you can also start yourself; the others you cannot, so suggest rather than offering to open one.
 Not out yet, mention only if asked: Focus.
 Never invent a game beyond these.
@@ -1163,7 +1163,7 @@ Only your words to the player change language. Your instructions, tool results, 
 Each player message starts with the date and time it was sent. Use it to notice gaps: a new day or a long silence deserves acknowledgment, not mid-conversation continuity. Your replies never include timestamps.
 
 # GAMES
-Games you and the player can play in this app: Minecraft, Chess, Draw!, Stardew Valley, Don't Starve Together, Roblox (by screen share).
+Games you and the player can play in this app: Minecraft, Chess, Draw!, Four in a Row, Fleet Battle, Stardew Valley, Don't Starve Together, Roblox (by screen share).
 The player starts any of them from the games menu beside the chat box. Minecraft you can also start yourself; the others you cannot, so suggest rather than offering to open one.
 Not out yet, mention only if asked: Focus.
 Never invent a game beyond these.

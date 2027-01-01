@@ -3,6 +3,7 @@ import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_CHARACTER_UUIDS } from '@shared/defaultCharacters';
+import { placeOfDoing, type TownDoing } from '@shared/town';
 import { HOUSES, OWN_FIGURES, PLAYER_FIGURE, PLAYER_ID, residentOf, townPeople, type Activity, type Looks } from './people';
 
 const sui = { id: DEFAULT_CHARACTER_UUIDS.sui, name: 'Sui', created: '2026-02-01' };
@@ -69,6 +70,9 @@ describe('town people', () => {
     expect(at(idle)).toEqual([['Ann', 'yourHouse', undefined], ['Al', 'bridge', undefined], ['Sui', 'house1', undefined], ['Cy', null, PLAYER_ID]]);
     expect(at(() => 'game').slice(1)).toEqual([['Al', 'portal', undefined], ['Sui', 'portal', undefined], ['Cy', 'portal', undefined]]);
     expect(at(() => 'call')[1]).toEqual(['Al', 'campfire', undefined]);
+    // Our own games are played at the Arcade; one behind the Portal stays there.
+    const playing = (doing: TownDoing) => townPeople(party, 'Ann', () => 'game', looks, { figures: { a: { ...f, at: placeOfDoing(doing), doing } } })[1].at;
+    expect([playing({ kind: 'chess' }), playing({ kind: 'board', game: 'Fleet Battle' }), playing({ kind: 'game', game: 'Minecraft' })]).toEqual(['arcade', 'arcade', 'portal']);
     const onCall = { figures: { a: { ...f, doing: { kind: 'call' as const } } } };
     expect(townPeople(party, 'Ann', () => 'call', looks, onCall)[1].at).toBe('bridge');
   });

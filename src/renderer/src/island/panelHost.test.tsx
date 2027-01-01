@@ -426,6 +426,24 @@ describe('the buildings with games', () => {
     await page.key('Escape');
     expect([panel(), pressed(), game('draw')?.getAttribute('aria-pressed')]).toEqual(['arcade', ['Ann'], 'true']);
   });
+  it.each(['CONNECT4', 'BATTLESHIP'])('%s opens at its own board, and while it runs the companion is in a game', async (id) => {
+    const s = await visit('arcade');
+    const { useConnect4Store } = await import('../lib/stores/useConnect4Store');
+    const { useBattleshipStore } = await import('../lib/stores/useBattleshipStore');
+    const store: { getState(): { panelIntent: Record<string, boolean | undefined> }; setState(s: object): void } = id === 'CONNECT4' ? useConnect4Store : useBattleshipStore;
+    await page.click(game(id));
+    await page.click(page.find('[data-place-play]'));
+    expect([s.ui.getState().view, store.getState().panelIntent.bb]).toEqual([{ kind: 'chat', characterId: 'bb' }, true]);
+    await page.key('Escape');
+    expect([panel(), pressed(), game(id)?.getAttribute('aria-pressed')]).toEqual(['arcade', ['Ben'], 'true']);
+    const ben = (): unknown => scenes.people.find((p) => (p as { id: string }).id === 'bb');
+    await page.key('Escape');
+    const home = (ben() as { at: string }).at;
+    await page.act(() => store.setState({ games: { bb: { characterId: 'bb', status: 'active' } } }));
+    expect(ben()).toMatchObject({ at: 'portal' }); // until the main process says which game it is (people.test.ts)
+    await page.act(() => store.setState({ games: { bb: { characterId: 'bb', status: 'ended' } } }));
+    expect(ben()).toMatchObject({ at: home });
+  });
   it('a game the model cannot see says so and has no Play', async () => {
     const s = await visit('arcade');
     await page.act(() => s.ui.setState({ llmVision: 'no', llmModel: 'tiny' }));

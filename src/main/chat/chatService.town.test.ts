@@ -316,7 +316,7 @@ describe('the tool in a turn', () => {
 describe('where there is no town', () => {
   it('in a game, at a board and with a shared screen', async () => {
     spies.create.mockImplementation(async () => text('ok'));
-    for (const d of [{ kind: 'game', game: 'Minecraft' }, { kind: 'chess' }, { kind: 'draw' }, { kind: 'share' }] as TownDoing[]) {
+    for (const d of [{ kind: 'game', game: 'Minecraft' }, { kind: 'chess' }, { kind: 'draw' }, { kind: 'board', game: 'Fleet Battle' }, { kind: 'share' }] as TownDoing[]) {
       doing[SUI] = d;
       await say(d.kind);
       expect(knowsTown(reqs().at(-1)!)).toBe(false);

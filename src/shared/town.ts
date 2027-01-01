@@ -243,14 +243,14 @@ export function townText(r: Roster, self: string): string {
   );
 }
 
-/** What keeps a companion from the town. `waiting`: at the portal, not in the world yet. */
-export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { kind: 'chess' } | { kind: 'draw' } | { kind: 'share' } | { kind: 'call' };
+/** What keeps a companion from the town. `waiting`: at the portal, not in the world yet. `board`: one of our own games besides chess and Draw!. */
+export type TownDoing = { kind: 'game'; game: string; waiting?: boolean } | { kind: 'chess' } | { kind: 'draw' } | { kind: 'board'; game: string } | { kind: 'share' } | { kind: 'call' };
 
 /** Where she stands while the two of them do something together. */
 export function placeOfDoing(d: TownDoing): TownPlace {
   if (d.kind === 'call') return 'campfire';
   if (d.kind === 'share') return 'tower';
-  return d.kind === 'chess' || d.kind === 'draw' ? 'arcade' : 'portal';
+  return d.kind === 'game' ? 'portal' : 'arcade';
 }
 
 export interface TownStand {
@@ -303,6 +303,7 @@ function busyLine(name: string, d: TownDoing | null, r: Roster): string | null {
   if (d === null || d.kind === 'call') return null;
   const p = PLAYER;
   if (d.kind === 'chess') return `${name} is playing chess with ${p}.`;
+  if (d.kind === 'board') return `${name} is playing ${d.game} with ${p}.`;
   if (d.kind === 'draw') return `${name} is drawing with ${p}.`;
   if (d.kind === 'share') return `${name} is watching the screen with ${p}.`;
   return d.waiting ? `${name} is waiting at the portal.` : `${name} is away playing ${d.game}.`;
