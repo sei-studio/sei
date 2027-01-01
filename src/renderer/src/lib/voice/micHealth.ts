@@ -61,8 +61,8 @@ export interface MicFrame {
   voicedMs: (bar: number) => number;
 }
 
-const levelClass = (db: number | null): MicLevel =>
-  db === null ? 'unknown' : db >= -18 ? 'loud' : db >= QUIET_DB ? 'normal' : db >= QUIET_DB - 10 ? 'quiet' : 'very_quiet';
+const levelClass = (db: unknown): MicLevel =>
+  typeof db !== 'number' ? 'unknown' : db >= -18 ? 'loud' : db >= QUIET_DB ? 'normal' : db >= QUIET_DB - 10 ? 'quiet' : 'very_quiet';
 
 interface Slice {
   since: number;
@@ -336,8 +336,8 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
         transcripts: s.transcripts,
         lines_sent: s.lines,
         no_words: s.noWords,
-        level: levelClass(gain?.level ?? null),
-        gain_db: gain?.gain ?? 0,
+        level: levelClass(gain?.level),
+        gain_db: typeof gain?.gain === 'number' ? gain.gain : 0,
         device,
         muted_pct: span > 0 ? Math.min(100, Math.round((100 * (mutedMs(now) - s.mutedBase)) / span)) : 0,
         in_app_mute: s.mutes,
