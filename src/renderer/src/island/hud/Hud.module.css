@@ -248,6 +248,15 @@
   }
 }
 
+/* Lower still: with the hint it also takes the place of the buttons below, or the hint would lie half behind the yellow button. */
+@media (max-height: 680px) {
+  .call:has(.help) {
+    bottom: var(--edge);
+    z-index: 1;
+    max-height: calc(100% - 2 * var(--edge));
+  }
+}
+
 /* ── The player's card ── */
 .card {
   left: var(--edge);
