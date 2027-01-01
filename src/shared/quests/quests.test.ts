@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dateOf, HOUR } from '../grow';
 import { doInBook, emptyBook, mergeBooks, pointsWith, readBook, stable, type Book } from '../islandAccount';
 import {
-  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, winterCame, winterWent, diedIn,
+  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, winterCame, winterDay, winterWent, diedIn, answered, drawDone, joinLocal,
   type Facts, type Local, type Proven, type Sit,
 } from '.';
 
@@ -170,20 +170,47 @@ describe('several at once', () => {
 describe('chess and Draw!', () => {
   const uci = (list: string): { san: string; uci: string }[] => list.split(' ').map((m) => ({ uci: m, san: m === 'e1g1' || m === 'e8g8' ? 'O-O' : m }));
   it('reads the moves', () => {
-    const c = chessDone({ moves: uci('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7 e8f7 g1f3 d8e7 e1g1 e7c5'), playerColor: 'w', result: { winner: 'w', reason: 'resignation' }, aiElo: 2100 });
+    const c = chessDone({ moves: uci('e2e4 e7e5 d1h5 b8c6 f1c4 g8f6 h5f7 e8f7 g1f3 d8e7 e1g1 e7c5'), playerColor: 'w', result: { winner: 'w', reason: 'checkmate' }, aiElo: 2100 });
     expect(c).toMatchObject({ finished: true, won: true, moves: 6, castled: true, queenLost: true, promoted: false, black: false, elo: 2100 });
     expect(chessDone({ moves: uci('a7a8q h7h6 a8b8 c7b8'), playerColor: 'w', result: null })).toMatchObject({ finished: false, won: null, promoted: true, queenLost: true });
-    expect(chessDone({ moves: uci('e2e4 d8h4 g2g3 h4e4'), playerColor: 'b', result: { winner: null, reason: 'draw' } })).toMatchObject({ black: true, won: null, queenLost: false, moves: 2 });
+    expect(chessDone({ moves: uci('e2e4 d8h4 g2g3 h4e4'), playerColor: 'b', result: { winner: null, reason: 'stalemate' } })).toMatchObject({ black: true, won: null, drawn: true, queenLost: false, moves: 2 });
   });
   it('counts each thing that was in the game', () => {
     const pc = new Pc();
-    const c = { finished: true, won: false as boolean | null, moves: 20, black: false, castled: false, promoted: false, queenLost: false, elo: 1200 };
+    const c = { finished: true, won: false as boolean | null, drawn: false, moves: 20, black: false, castled: false, promoted: false, queenLost: false, elo: 1200 };
     pc.look({ sits: [sit('a', 'chess', T, 10, { chess: c }), sit('a', 'chess', T + 12 * MIN, 1, { counts: false, chess: { ...c, finished: false, won: null, moves: 1 } })] }, T + HOUR);
     expect(Object.keys(pc.book.quests).filter((q) => q.startsWith('chess')).sort()).toEqual(['chess.again', 'chess.end']);
     pc.look({ sits: [sit('a', 'chess', T + DAY, 10, { chess: { ...c, won: true, black: true, castled: true, promoted: true, queenLost: true, elo: 2000 } })] }, T + DAY + HOUR);
-    pc.look({ sits: [sit('a', 'chess', T + 2 * DAY, 10, { chess: { ...c, won: null } })] }, T + 2 * DAY + HOUR);
+    pc.look({ sits: [sit('a', 'chess', T + 2 * DAY, 10, { chess: { ...c, won: null, drawn: true } })] }, T + 2 * DAY + HOUR);
     expect(QUESTS.filter((q) => q.chapter === 'chess').every((q) => pc.finished(q.id))).toBe(true);
     for (const t of ['chess.bronze', 'chess.silver', 'chess.gold', 'chess.star']) expect(pc.book.titles[t]).toBeGreaterThan(0);
+  });
+  it('takes nothing from a game the companion gave up, or stopped with the player, that the board does not say (T904 review)', () => {
+    const over = (winner: string | null, reason: string, clear = false) => chessDone({ moves: uci('e2e4'), playerColor: 'w', result: { winner, reason }, aiElo: 2200 }, clear);
+    expect(over('w', 'forfeit')).toMatchObject({ finished: true, won: null, drawn: false });
+    expect(over('w', 'forfeit', true)).toMatchObject({ finished: true, won: true });
+    expect(over(null, 'draw-agreed')).toMatchObject({ finished: true, won: null, drawn: false });
+    expect(['stalemate', 'draw-material', 'draw-repetition', 'draw-fifty'].every((r) => over(null, r)!.drawn)).toBe(true);
+    expect(over('b', 'resign')).toMatchObject({ won: false });
+    const pc = new Pc();
+    pc.look({ sits: ['forfeit', 'draw-agreed'].map((r, i) => sit('a', 'chess', T + i * HOUR, 10, { chess: over(r === 'forfeit' ? 'w' : null, r)! })) }, T + 3 * HOUR);
+    expect(pc.finished('chess.end')).toBe(true);
+    expect(['chess.win', 'chess.nobody'].some((q) => pc.finished(q))).toBe(false);
+  });
+  it('reads whatever is in a row without falling over it', () => {
+    for (const x of [null, 1, 'x', [], {}, { moves: {} , playerColor: 'w' }, { moves: [] }]) expect(chessDone(x)).toBeNull();
+    expect(chessDone({ moves: [null, 3, { uci: 7 }, { san: 'O-O', uci: 'e1g1' }], playerColor: 'b', result: 'x', aiElo: 'y' })).toMatchObject({ finished: false, moves: 1, elo: 0 });
+    for (const x of [null, 1, 'x', [], {}, { shown: 5, guess: {} }]) expect(drawDone(x)).toBeNull();
+    expect(drawDone({ shown: '1x0', guess: 4, done: 1, won: true })).toEqual({ done: false, won: true, shown: '10', guess: '' });
+  });
+  it('goes on counting the drawings after a clock that was far ahead', () => {
+    const pc = new Pc(), game = (at: number): Sit => sit('a', 'draw', at, 5, { draw: { done: true, won: false, guess: '111', shown: '111' } });
+    const ahead = game(T + 400 * DAY);
+    pc.local.draw.last = ahead.at;
+    pc.look({ sits: [] }, T);
+    pc.look({ sits: [ahead, game(T + HOUR)] }, T + 2 * HOUR);
+    expect([pc.finished('draw.guess3'), pc.finished('draw.shown3')]).toEqual([true, true]);
+    expect(pc.local.draw.last).toBeLessThan(T + 2 * HOUR);
   });
   it('adds the turns up over games, once each', () => {
     const pc = new Pc();
@@ -327,6 +354,20 @@ describe('which one is you', () => {
     // Both were alone there once (a computer two people use): it has to be asked.
     expect(whoIs(noteAlone(known, 'Tom'), 'Tom', ['Kai', 'Tom']).is).toBe('ask');
   });
+  it('is not simply whoever is alone there, when that was somebody else before (T904 review)', () => {
+    const known = noteAlone(emptyLocal(), 'Kai');
+    expect(whoIs(known, 'KAI', ['KAI'])).toEqual({ is: 'you' });
+    expect(whoIs(known, 'Tom', ['Tom'])).toEqual({ is: 'ask', names: ['Tom'] });
+    // The bot tells who was alone. That does not make the friend the player, with others there neither.
+    let both = noteAlone(known, 'Tom');
+    expect(whoIs(both, 'Tom', ['Tom'])).toEqual({ is: 'ask', names: ['Tom'] });
+    expect(whoIs(both, 'Tom', ['Tom', 'Ben']).is).toBe('ask');
+    for (let i = 0; i < 50; i++) both = noteAlone(both, `n${i}`);
+    expect(whoIs(readLocal(both), 'Kai', ['Kai'])).toEqual({ is: 'you' });
+    const asked = waitForName(known, ['Tom'], { by: 'Tom', id: 'minecraft.diamond', who: 'a', at: T });
+    expect(whoIs(answerName(asked, null)!.local, 'Tom', ['Tom'])).toEqual({ is: 'stranger' });
+    expect(answerName(asked, 'Tom')!.proven).toHaveLength(1);
+  });
   it('is asked once, and what waited counts for the right one', () => {
     let l = waitForName(emptyLocal(), ['Kai', 'Tom'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T });
     l = waitForName(l, ['Kai', 'Tom'], { by: 'Tom', id: 'minecraft.nether', who: 'a', at: T + 1 });
@@ -346,11 +387,45 @@ describe('which one is you', () => {
 
 describe('a winter', () => {
   it('is whole when it was seen from its beginning, without dying', () => {
-    const l = winterCame(emptyLocal(), 'w', 21, T);
+    let l = winterCame(emptyLocal(), 'w', 21, T);
+    // Nobody was there on those days: the player may have died and come back.
+    expect(winterWent(l, 'w', 36).whole).toBe(false);
+    for (let day = 21; day <= 35; day++) if (day !== 30) l = winterDay(l, 'w', day);
+    expect(winterWent(l, 'w', 36).whole).toBe(false);
+    l = winterCame(emptyLocal(), 'w', 21, T);
+    for (let day = 21; day <= 35; day++) l = winterDay(l, 'w', day);
     expect(winterWent(l, 'w', 36).whole).toBe(true);
     expect(winterWent(winterWent(l, 'w', 36).local, 'w', 36).whole).toBe(false);
     expect(winterWent(diedIn(l, 'w'), 'w', 36).whole).toBe(false);
     expect(winterWent(l, 'other', 36).whole).toBe(false);
     expect(winterWent(l, 'w', 106).whole).toBe(false);
+  });
+});
+
+describe('signing in', () => {
+  it('brings along what waits, the names and the winters, and can be done twice', () => {
+    const at = (x: Partial<Local>): Local => ({ ...utc(), ...x });
+    const old = at({
+      read: { a: T }, names: { me: [], alone: ['Kai'], others: ['Tom'] }, draw: { last: T, run: 4, guess3: { n: 2, since: 0 }, shown3: { n: 1, since: 0 } },
+      ask: { names: ['Kai', 'Ben'], deeds: [{ by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T }] },
+      winters: { w1: { at: T, day: 21, seen: 24, died: true }, w2: { at: T, day: 21, seen: 22 } },
+    });
+    const mine = at({ read: { b: T }, names: { me: ['Kai'], alone: [], others: [] }, winters: { w1: { at: T + 5, day: 22, seen: 23 } }, draw: { last: T - 5, run: 1, guess3: { n: 1, since: 0 }, shown3: { n: 2, since: 9 } } });
+    const r = joinLocal(mine, old);
+    expect(r).toMatchObject({
+      read: { b: T }, names: { me: ['Kai'], alone: ['Kai'], others: ['Tom'] }, ask: old.ask, draw: { last: T, run: 4, guess3: { n: 2 }, shown3: { n: 2, since: 9 } },
+      winters: { w1: { at: T, day: 21, seen: 24, died: true }, w2: { at: T, day: 21, seen: 22 } },
+    });
+    expect(joinLocal(r, old)).toEqual(r);
+    expect(joinLocal(mine, emptyLocal())).toEqual(mine);
+    // They said who they are in the account already.
+    expect(answered(r)).toMatchObject({ local: { ask: null }, proven: [{ id: 'minecraft.diamond', at: T }] });
+    expect(answered(joinLocal(utc(), old))).toBeNull();
+  });
+});
+
+describe('the words', () => {
+  it('say together where it may have been the companion', () => {
+    for (const id of ['dst.wild', 'dst.fire', 'dst.machine', 'dst.meal', 'dst.winter']) expect(QUEST_NAMES[id]).toMatch(/together/);
   });
 });

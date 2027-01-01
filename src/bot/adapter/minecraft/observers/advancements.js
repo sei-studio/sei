@@ -11,7 +11,7 @@
 const SAID = /^chat\.type\.(?:advancement\.(?:task|goal|challenge)|achievement)$/
 const TITLE = /^(?:advancements\.(.+)\.title|(achievement\.\w+))$/
 
-/** What each code is in the quest book (shared/quests). Every other advancement is only told to the companion. */
+/** What each code is in the quest book (shared/quests). Only the book is told; the companion hears nothing of it (behaviors/chat.js). */
 const DEEDS = {
   'adventure.sleep_in_bed': 'sleep',
   'story.iron_tools': 'iron_pick',
@@ -55,8 +55,7 @@ function nameOf(c, players) {
 /**
  * @param {any} jsonMsg  the message as mineflayer hands it to `messagestr`
  * @param {Record<string, any>} [players]  bot.players
- * @returns {{ who: string, code: string | null, deed: string | null, title: string | null } | null}
- *   `title` in English, null when the server sent its own.
+ * @returns {{ who: string, code: string | null, deed: string | null } | null}
  */
 export function parseAdvancement(jsonMsg, players) {
   const m = raw(jsonMsg)
@@ -68,10 +67,5 @@ export function parseAdvancement(jsonMsg, players) {
     const hit = TITLE.exec(typeof x?.translate === 'string' ? x.translate : '')
     if (hit) { code = hit[1] ?? hit[2]; break }
   }
-  let title = null
-  try {
-    const said = jsonMsg?.with?.[1]
-    title = (typeof said?.toString === 'function' && said.toString !== Object.prototype.toString ? String(said) : flat(raw(said))).replace(/^\s*\[|\]\s*$/g, '').trim() || null
-  } catch { /* the code is enough */ }
-  return { who, code, deed: code && Object.hasOwn(DEEDS, code) ? DEEDS[code] : null, title }
+  return { who, code, deed: code && Object.hasOwn(DEEDS, code) ? DEEDS[code] : null }
 }

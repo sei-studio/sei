@@ -1,7 +1,8 @@
-// The game's message about an advancement (T904): the quest book's proof and
-// the companion's fact. The shapes are what a real server sends; the whole way
+// The game's message about an advancement (T904): the quest book's proof. The
+// companion is told nothing of it. The shapes are what a real server sends; the whole way
 // from the server is in scripts/quest-deeds-live.vitest.ts.
 import { EventEmitter } from 'node:events'
+import { createRequire } from 'node:module'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { startChat } from '../behaviors/chat.js'
 import { parseAdvancement } from './advancements.js'
@@ -15,7 +16,7 @@ const made = (who, key, kind = 'task', shown = '[Diamonds!]') => msg({ translate
 
 describe('parseAdvancement', () => {
   it('reads who and what from the codes, in any language', () => {
-    expect(parseAdvancement(made('Kai', 'story.mine_diamond', 'task', '[Diamanten!]'))).toEqual({ who: 'Kai', code: 'story.mine_diamond', deed: 'diamond', title: 'Diamanten!' })
+    expect(parseAdvancement(made('Kai', 'story.mine_diamond', 'task', '[Diamanten!]'))).toEqual({ who: 'Kai', code: 'story.mine_diamond', deed: 'diamond' })
     expect(parseAdvancement(made('Kai', 'end.kill_dragon', 'goal')).deed).toBe('dragon')
     expect(parseAdvancement(made('Kai', 'end.elytra', 'goal')).deed).toBe('wings')
     expect(parseAdvancement(made('Kai', 'story.enter_the_end')).deed).toBe('end')
@@ -52,35 +53,40 @@ const say = (bot, m, position = 'system') => {
 }
 
 describe('what the companion is told', () => {
-  const heard = (o) => {
-    const { bot, config } = o ?? world()
+  const require = createRequire(import.meta.url)
+  const plugin = require('mineflayer/lib/plugins/chat.js')
+  const registry = require('prismarine-registry')('1.21.1')
+  const ChatMessage = require('prismarine-chat')(registry)
+  /** With Mineflayer's own chat patterns, which are what made something of such a line before. */
+  const heard = () => {
+    const { bot, config } = world()
     const events = []
+    bot.registry = registry
+    bot.supportFeature = () => false
+    bot._client = new EventEmitter()
+    plugin(bot, {})
     bot.on('sei:chat_received', (e) => events.push(e))
     startChat(bot, config, null)
-    return { bot, events }
+    const line = (json) => {
+      const m = new ChatMessage(json)
+      bot.emit('message', m, 'system', null)
+      bot.emit('messagestr', m.toString(), 'system', m, null)
+    }
+    return { events, line }
   }
-  it('is the fact, once, by name, and it is no turn of its own', () => {
-    const { bot, events } = heard()
-    say(bot, made('Kai', 'story.mine_diamond'))
-    expect(events).toEqual([expect.objectContaining({ gameEvent: true, suppressInterrupt: true, playerSpoke: false, eventFact: 'Kailee just got the advancement "Diamonds!"' })])
-    expect(JSON.stringify(events)).not.toContain('ran a command')
+  const json = (who, key, kind = 'task') => ({ translate: `chat.type.advancement.${kind}`, with: [person(who), title(key)] })
+  it('is nothing about an advancement, as before the quest book (T904 review)', () => {
+    const { events, line } = heard()
+    for (const who of ['Kai', 'Sui', 'Marv', 'Tom']) line(json(who, 'story.mine_diamond'))
+    line(json('Kai', 'end.kill_dragon', 'goal'))
+    expect(events).toEqual([])
   })
-  it('names herself, another companion and another person as who they are', () => {
-    const { bot, events } = heard(world(['Kai', 'Marv', 'Tom']))
-    for (const who of ['Sui', 'Marv', 'Tom']) say(bot, made(who, 'story.mine_diamond'))
-    expect(events.map((e) => e.eventFact.split(' just')[0])).toEqual(['you', 'Marv', 'Tom'])
-  })
-  it('does not fill her head when a cheat gives all of them', () => {
-    const { bot, events } = heard()
-    for (let i = 0; i < 100; i++) say(bot, made('Kai', 'story.mine_diamond'))
-    expect(events).toHaveLength(3)
-  })
-  it('still knows a command', () => {
-    const { bot, events } = heard()
-    bot.emit('messagestr', 'Set own game mode to Creative Mode', 'system', { translate: 'commands.gamemode.success.self', with: [] })
-    bot.emit('chat', 'Kai', 'Set own game mode to Creative Mode')
-    expect(events[0].message).toContain('ran a command')
-    expect(events[0].gameEvent).toBeUndefined()
+  it('still is a line of chat and a command', () => {
+    const { events, line } = heard()
+    line({ text: '<Kai> hello' })
+    expect(events).toHaveLength(1)
+    line({ text: '', extra: [{ text: '<Kai> ' }, { translate: 'commands.time.set', with: ['1000'] }], translate: 'commands.time.set', with: ['1000'] })
+    expect(JSON.stringify(events)).not.toMatch(/advancement/)
   })
 })
 

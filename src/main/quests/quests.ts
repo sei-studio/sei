@@ -5,7 +5,7 @@
  *
  * Two ways in. `look` reads the newest rows of the transcripts, where calls, games and typed lines are anyway; it may run as often as it
  * likes, and what a crash cut off is counted the next time. `deed` is told by a running game (a diamond, a season): that is in no
- * transcript, so it is written down at once. Connected in host.ts. On the classic home nothing here runs.
+ * transcript, so it is written down at once, and waits in memory while that is not possible. Connected in host.ts. On the classic home nothing here runs.
  */
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
@@ -13,7 +13,7 @@ import { dateOf, type Growth } from '../../shared/grow';
 import type { ChatMessage } from '../../shared/ipc';
 import { doInBook, isFinished, type BookCode } from '../../shared/islandAccount';
 import {
-  answerName, canDoAgain, diedIn, isGameName, LOOK_BACK, noteAlone, noteZone, offsetAt, questDef, questView, solve, waitForName, whoIs, winterCame, winterWent,
+  answered, answerName, canDoAgain, diedIn, isGameName, LOOK_BACK, noteAlone, noteZone, offsetAt, questDef, questView, solve, waitForName, whoIs, winterCame, winterDay, winterWent,
   type Facts, type Finished, type Island, type Local, type Proven, type QuestBookView, type QuestsDone,
 } from '../../shared/quests';
 import type { IslandAccount, Turn } from '../islandAccount/account';
@@ -24,6 +24,8 @@ import { questFacts } from './rows';
 export const SOON_MS = 3_000;
 /** Between two looks nobody asked for. */
 export const GAP_MS = 20_000;
+/** What waits to be written down, and how often it is tried while its own profile is open. */
+const MOST_WAITING = 50, MOST_TRIES = 30;
 
 export interface QuestPerson {
   id: string;
@@ -52,6 +54,13 @@ export interface QuestWorld {
   /** Minutes east of UTC. */
   tz(): number;
 }
+/** Told by a running game or the island, in no transcript. `save` says whether it is written down now. */
+interface Waiting {
+  /** The profile it happened in. Nobody else's book gets it. */
+  scope: string;
+  save(t: Turn): Promise<boolean>;
+  tries: number;
+}
 interface Outcome {
   done: Finished[];
   titles: string[];
@@ -69,12 +78,19 @@ export class Quests {
   private looked = 0;
   private looking: Promise<void> | null = null;
   private readonly told = new Set<string>();
+  private waiting: Waiting[] = [];
+  private saving: Promise<void> = Promise.resolve();
+  /** The profile that was open last. While it changes nobody can be asked. */
+  private scope = '';
+  /** Goes up with every import, so a count that began before does not say it read what came meanwhile. */
+  private imports = 0;
 
   constructor(private readonly w: QuestWorld) {}
 
   show(on: boolean): void {
     if (on === this.shown) return;
     this.shown = on;
+    this.moment();
     if (on) this.soon();
     else if (this.timer) {
       clearTimeout(this.timer);
@@ -87,7 +103,7 @@ export class Quests {
     const wait = Math.min(GAP_MS, Math.max(SOON_MS, this.looked + GAP_MS - this.w.now()));
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.count().catch(() => {});
+      void this.count();
     }, wait);
     this.timer.unref?.();
   }
@@ -100,7 +116,7 @@ export class Quests {
   // ── for the pages ─────────────────────────────────────────────────────
 
   async look(): Promise<QuestBookView | null> {
-    if (Math.abs(this.w.now() - this.looked) > SOON_MS) await this.count().catch(() => {});
+    if (Math.abs(this.w.now() - this.looked) > SOON_MS) await this.count();
     return this.view();
   }
   private async view(): Promise<QuestBookView | null> {
@@ -142,6 +158,12 @@ export class Quests {
 
   // ── what was seen ─────────────────────────────────────────────────────
 
+  /** The open profile, or null while it changes. */
+  private moment(): Turn | null {
+    const t = this.w.account()?.moment() ?? null;
+    if (t) this.scope = t.scope;
+    return t;
+  }
   private async change<T>(fn: (s: Saved) => T, at?: Turn): Promise<{ out: T; book: Saved['book']; local: Local } | null> {
     const a = this.w.account(), t = at ?? a?.moment();
     return a && t ? a.quests(t, fn) : null;
@@ -167,21 +189,32 @@ export class Quests {
     this.w.done({ quests: done.map((d) => ({ id: d.quest, who: d.who })), titles, past });
   }
   /** Once in every run of the app: how often does not matter, that it happens does. */
-  private ignored(game: string, reason: string): void {
-    const key = `${game} ${reason}`;
+  private once(event: string, props: Record<string, string>): void {
+    const key = `${event} ${Object.values(props).join(' ')}`;
     if (this.told.has(key)) return;
     this.told.add(key);
-    this.w.report('quest_proof_ignored', { game, reason });
+    this.w.report(event, props);
+  }
+  private ignored(game: string, reason: string): void {
+    this.once('quest_proof_ignored', { game, reason });
+  }
+  /** Something did not work. `error_class` is a code, or the kind of error, never its text. */
+  private fault(op: 'count' | 'save' | 'lost', err: unknown): void {
+    const e = err as (Error & { code?: unknown }) | null;
+    this.once('quest_book_error', { op, error_class: typeof e?.code === 'string' ? e.code : (e?.name ?? 'unknown') });
   }
 
-  /** Counts what is new in the transcripts and on the island. One at a time. */
+  /** Counts what is new in the transcripts and on the island. One at a time. What fails is reported, and tried again with the next look. */
   private async count(): Promise<void> {
-    while (this.looking) await this.looking.catch(() => {});
-    this.looking = this.counting().finally(() => (this.looking = null));
+    while (this.looking) await this.looking;
+    this.looking = this.saveWaiting()
+      .then(() => this.counting())
+      .catch((err: unknown) => this.fault('count', err))
+      .finally(() => (this.looking = null));
     return this.looking;
   }
   private async counting(): Promise<void> {
-    const t = this.w.account()?.moment();
+    const t = this.moment(), imports = this.imports;
     const known = t && (await this.change((s) => s.quests, t))?.out;
     if (!t || !known) return;
     const now = this.w.now();
@@ -197,7 +230,7 @@ export class Quests {
       try {
         const s = since > 0 ? await stat(path.join(this.w.memoryDir(p.id), 'chat.jsonl')).catch(() => undefined) : undefined;
         if (!s || s.mtimeMs >= since) {
-          const f = await questFacts(p.id, await this.w.rows(p.id, since), date);
+          const f = await questFacts(p.id, await this.w.rows(p.id, since), date, () => this.ignored('transcript', 'bad_row'));
           facts.sits.push(...f.sits);
           facts.typed.push(...f.typed);
         }
@@ -213,8 +246,14 @@ export class Quests {
       return !!h && [...Object.values(h.slots), ...h.yard].some((x) => x?.by === 'player');
     };
     const island: Island = { people: people.map(({ id, own, created, housed }) => ({ id, own, created, housed, given: given(id) })), look: await this.w.hasLook(), ideas: g?.quests.done ?? 0 };
+    // Somebody whose transcript is new here brings what was long ago (signing in takes it along).
+    const fresh = new Set(people.filter((p) => !known.read[p.id]).map((p) => p.id));
+    const old = facts.sits.some((x) => fresh.has(x.who) && x.at < from) || facts.typed.some((x) => fresh.has(x.who) && x.times[0] < from);
     const r = await this.change((s) => {
-      const out = this.solved(s, facts, island, [], !Object.keys(s.quests.read).length);
+      const said = answered(s.quests);
+      if (said) s.quests = said.local;
+      const out = this.solved(s, facts, island, said?.proven ?? [], old || !Object.keys(s.quests.read).length);
+      if (imports !== this.imports) return out;
       // Only who is still here: the list does not grow for ever, and who comes back is read from the beginning.
       s.quests = { ...s.quests, read: Object.fromEntries(people.flatMap((p) => (read.includes(p.id) ? [[p.id, now]] : s.quests.read[p.id] ? [[p.id, s.quests.read[p.id]]] : []))) };
       return out;
@@ -224,56 +263,119 @@ export class Quests {
     this.tell(r.out);
   }
   async beforeWipe(): Promise<void> {
-    if (await this.w.begun()) await this.count().catch(() => {});
+    if (await this.w.begun().catch(() => false)) await this.count();
+  }
+
+  // ── what is in no transcript ──────────────────────────────────────────
+
+  /** Resolves when it was tried once. It never fails: what cannot be written down now waits, in its order. */
+  private keep(save: Waiting['save'], scope?: string): Promise<void> {
+    this.moment();
+    const of = scope ?? this.scope;
+    if (!of) return Promise.resolve();
+    this.waiting.push({ scope: of, save, tries: 0 });
+    if (this.waiting.length > MOST_WAITING) {
+      this.waiting.shift();
+      this.fault('lost', { name: 'too_many' });
+    }
+    return this.saveWaiting();
+  }
+  private saveWaiting(): Promise<void> {
+    return (this.saving = this.saving.then(() => this.saveNow()).catch((err: unknown) => this.fault('save', err)));
+  }
+  private async saveNow(): Promise<void> {
+    const t = this.moment();
+    for (const x of this.waiting.filter((w) => !t || w.scope === t.scope)) {
+      let why: unknown = { name: 'not_now' };
+      const ok = !!t && (await x.save(t).catch((err: unknown) => void (why = err)));
+      if (!ok && t) this.fault('save', why);
+      if (ok || (t && ++x.tries >= MOST_TRIES)) {
+        this.waiting = this.waiting.filter((w) => w !== x);
+        if (!ok) this.fault('lost', why);
+        continue;
+      }
+      // The next one may need this one: a spring its winter.
+      this.soon();
+      return;
+    }
+  }
+  imported(scope: string, ids: readonly string[]): Promise<void> {
+    this.imports++;
+    return this.keep(async (t) => {
+      if (!(await this.w.begun())) return true;
+      const r = await this.change((s) => void (s.quests = { ...s.quests, read: Object.fromEntries(Object.entries(s.quests.read).filter(([id]) => !ids.includes(id))) }), t);
+      if (r) this.switched();
+      return !!r;
+    }, scope);
+  }
+  /** The player signed in and took the local profile along. */
+  brought(scope: string): void {
+    for (const x of this.waiting) if (x.scope === 'local') x.scope = scope;
+    this.switched();
   }
 
   /** The player put something at somebody's home. */
   gave(who: string): Promise<void> {
-    return this.live([{ id: 'first.give', who: [who], from: this.w.now(), at: this.w.now() }]);
+    const at = this.w.now();
+    return this.keep((t) => this.live(t, [{ id: 'first.give', who: [who], from: at, at }]));
   }
-  private async live(proven: Proven[], first: (s: Saved) => void = () => {}): Promise<void> {
+  private async live(t: Turn, proven: Proven[], first: (s: Saved) => void = () => {}): Promise<boolean> {
     const r = await this.change((s) => {
       first(s);
       return this.solved(s, { sits: [], typed: [] }, null, proven, false);
-    });
+    }, t);
     if (r) this.tell(r.out);
+    return !!r;
   }
 
   /** What a running game told (bot/adapter/<game>). `who`: the companion that was there. */
   async deed(who: string, raw: unknown): Promise<void> {
     if (!this.shown || raw === null || typeof raw !== 'object') return;
-    const d = raw as Record<string, unknown>, now = this.w.now(), deed = String(d.deed);
-    const here = (id: string, from = now): Proven => ({ id, who: [who], from, at: now });
-    if (d.game === 'stardew') return deed === 'season' ? this.live([here('stardew.season')]) : undefined;
-    if (d.game === 'dontstarve') return this.wild(here, deed, String(d.world ?? '').slice(0, 64), Number(d.day) || 0);
-    if (d.game !== 'minecraft' || !isGameName(d.by)) return;
+    const d = raw as Record<string, unknown>, at = this.w.now(), deed = String(d.deed);
+    const here = (id: string, from = at): Proven => ({ id, who: [who], from, at });
+    if (d.game === 'stardew') return deed === 'season' ? this.keep((t) => this.live(t, [here('stardew.season')])) : undefined;
+    if (d.game === 'dontstarve') return this.keep((t) => this.wild(t, here, deed, String(d.world ?? '').slice(0, 64), Number(d.day) || 0, at));
+    if (d.game === 'minecraft') return this.keep((t) => this.mined(t, here, who, d, deed, at));
+  }
+  /** False: not now. */
+  private async mined(t: Turn, here: (id: string) => Proven, who: string, d: Record<string, unknown>, deed: string, at: number): Promise<boolean> {
+    if (!isGameName(d.by)) return true;
     const by = d.by, companions = new Set((await this.w.people()).flatMap((p) => this.w.mcNames(p.name)).map((n) => n.toLowerCase()));
     // The bot knows the others too, but it is told about them a moment after they are there.
-    if (companions.has(by.toLowerCase())) return this.ignored('minecraft', 'companion');
-    if (deed === 'alone') return void (await this.change((s) => void (s.quests = noteAlone(s.quests, by))));
+    const no = (reason: string): true => {
+      this.ignored('minecraft', reason);
+      return true;
+    };
+    if (companions.has(by.toLowerCase())) return no('companion');
+    if (deed === 'alone') return !!(await this.change((s) => void (s.quests = noteAlone(s.quests, by)), t));
     const id = Object.hasOwn(MINECRAFT, deed) ? MINECRAFT[deed] : null;
-    if (!id) return;
-    if (d.creative === true) return this.ignored('minecraft', 'creative');
+    if (!id) return true;
+    if (d.creative === true) return no('creative');
     const people = (Array.isArray(d.people) ? d.people : []).filter(isGameName).filter((n) => !companions.has(n.toLowerCase())).slice(0, 20);
     let is = '';
     const r = await this.change((s) => {
       const w = whoIs(s.quests, by, people);
       is = w.is;
-      if (w.is === 'you') return this.solved(s, { sits: [], typed: [] }, null, [here(id)], false);
+      if (w.is === 'you') {
+        if (people.every((n) => n.toLowerCase() === by.toLowerCase())) s.quests = noteAlone(s.quests, by);
+        return this.solved(s, { sits: [], typed: [] }, null, [here(id)], false);
+      }
       // Nothing to ask when it would not change anything.
-      if (w.is === 'ask' && !(questDef(id) ? isFinished(s.book, id) : 'minecraft.star' in s.book.titles)) s.quests = waitForName(s.quests, w.names, { by, id, who, at: now });
+      if (w.is === 'ask' && !(questDef(id) ? isFinished(s.book, id) : 'minecraft.star' in s.book.titles)) s.quests = waitForName(s.quests, w.names, { by, id, who, at });
       return null;
-    });
-    if (r?.out) this.tell(r.out);
-    else if (is) this.ignored('minecraft', is === 'ask' ? 'unknown_player' : 'stranger');
+    }, t);
+    if (!r) return false;
+    if (r.out) this.tell(r.out);
+    return is === 'you' || no(is === 'ask' ? 'unknown_player' : 'stranger');
   }
-  private async wild(here: (id: string, from?: number) => Proven, deed: string, world: string, day: number): Promise<void> {
-    if (Object.hasOwn(WILD, deed)) return this.live([here(WILD[deed])]);
-    if (deed === 'winter') return this.live([here('dst.winter')], (s) => void (s.quests = winterCame(s.quests, world, day, this.w.now())));
-    if (deed === 'died') return void (await this.change((s) => void (s.quests = diedIn(s.quests, world))));
-    if (deed !== 'spring') return;
+  private async wild(t: Turn, here: (id: string, from?: number) => Proven, deed: string, world: string, day: number, at: number): Promise<boolean> {
+    if (Object.hasOwn(WILD, deed)) return this.live(t, [here(WILD[deed])]);
+    if (deed === 'winter') return this.live(t, [here('dst.winter')], (s) => void (s.quests = winterCame(s.quests, world, day, at)));
+    if (deed === 'winterday') return !!(await this.change((s) => void (s.quests = winterDay(s.quests, world, day)), t));
+    if (deed === 'died') return !!(await this.change((s) => void (s.quests = diedIn(s.quests, world)), t));
+    if (deed !== 'spring') return true;
     const proven: Proven[] = [];
-    await this.live(proven, (s) => {
+    return this.live(t, proven, (s) => {
       const began = s.quests.winters[world]?.at;
       const { local, whole } = winterWent(s.quests, world, day);
       s.quests = local;

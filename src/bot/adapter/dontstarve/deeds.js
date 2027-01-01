@@ -12,7 +12,8 @@
 //   machine   a science machine stands near them
 //   meal      a cooked dish is ready in a pot near them
 //   winter / spring   the season turns while she is there
-//   died / back       the player is a ghost / alive again
+//   winterday         a day of winter that she sees something of
+//   died / back       the player is a ghost (also when she comes) / alive again
 //   day100    a morning on day one hundred or later
 
 const CHECK_MS = 1_000
@@ -21,7 +22,7 @@ const AGAIN_MS = 5 * 60_000
 const NEAR = 14
 
 export function watchDstDeeds(link, post, { now = Date.now } = {}) {
-  let checked = 0, season = '', day = 0, ghost = false
+  let checked = 0, season = '', day = 0, ghost = false, met = false
   const said = new Map()
   const tell = (deed, once = true) => {
     const at = now()
@@ -34,6 +35,16 @@ export function watchDstDeeds(link, post, { now = Date.now } = {}) {
     const at = now(), { world, ents } = link.state
     if (at - checked < CHECK_MS || !known() || !world) return
     checked = at
+    const all = [...(ents?.values?.() ?? [])]
+    const you = all.find((e) => e.flags.includes('player') && !e.flags.includes('companion') && e.name === link.playerName())
+    if (you && !met) {
+      met = true
+      // It happened before she came. Afterwards the helper says it (onGhost).
+      if (you.flags.includes('ghost') && !ghost) {
+        ghost = true
+        tell('died', false)
+      }
+    }
     if (world.season) {
       if (season && season !== world.season && !ghost) {
         if (world.season === 'winter') tell('winter', false)
@@ -41,10 +52,9 @@ export function watchDstDeeds(link, post, { now = Date.now } = {}) {
       }
       season = world.season
     }
+    if (world.season === 'winter' && world.day !== day) tell('winterday', false)
     if (day && world.day > day && world.day >= 100 && !ghost) tell('day100', false)
     day = world.day
-    const all = [...(ents?.values?.() ?? [])]
-    const you = all.find((e) => e.flags.includes('player') && !e.flags.includes('companion') && e.name === link.playerName())
     if (!you || you.flags.includes('ghost') || ghost) return
     for (const e of all) {
       if (Math.hypot(e.x - you.x, e.z - you.z) > NEAR) continue

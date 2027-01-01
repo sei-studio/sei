@@ -18,6 +18,8 @@ import {
   type AccountSync, type Answer, type AnswerResult, type Book, type BookCode, type GameAction, type IslandAccountChanged, type IslandAccountView, type Letter, type PlayerAction,
 } from '../../shared/islandAccount';
 import { isNewerGrowth, joinGrowth, savedGrowth } from '../../shared/islandAccount/growth';
+import { joinLocal } from '../../shared/quests/local';
+import { questsBrought } from '../quests/current';
 import { CloudError, isDown, type Head, type IslandCloud, type Part, type SaveRow, type SendOutcome } from './cloud';
 import { pictureOf, putAside, readInbox, readOwner, readPicture, readSaved, removeFiles, removeOwner, writeInbox, writeOwner, writePicture, writeSaved, type Inbox, type Saved } from './files';
 
@@ -746,6 +748,7 @@ export class IslandAccount {
     });
     const brought = await this.withBook(t, (s) => {
       s.book = mergeBooks(s.book, asOldest(local.book));
+      s.quests = joinLocal(s.quests, local.quests);
       return s.book.card.picture.is ?? 'none';
     });
     if (!brought) return false;
@@ -757,6 +760,7 @@ export class IslandAccount {
       await writeOwner(from, { to: target, done: true });
       await this.cleared();
     });
+    questsBrought(target);
     this.w.changed({ growth: old !== null, card: false });
     if (this.shown) void this.sync().catch(() => {});
     return true;

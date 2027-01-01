@@ -18,8 +18,8 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 - `quests[].state`: `open`, `done`, or `needs` (nothing in this version can prove it; `needs` says why, `NEEDS_TEXT` has the words). Never draw a `needs` quest as something one can do: leave it out, or show it as not here yet.
 - `again: true` is a quest that was finished and opened again. `canReset` says whether to offer it (not for the days together). `who`: companions who got points for it. `progress` only where a quest has several parts.
 - `titles[]`: `won`, `open` or `needs`, with `progress`. `worn` is the one that is worn.
-- `ask` is not null when two or more people were in a Minecraft world and the app cannot know which one is the player. Ask once, "Which one is you?", with these names and "none of these". What waited for the answer counts from when it happened. The names are only on this computer: do not put them into a report.
-- `onDone` with `past: true` is everything from before the book was opened the first time, in one message. Say it once for all of them ("you did 14 of these already"), not 14 times.
+- `ask` is not null when the app cannot know which person in a Minecraft world is the player. Ask once, "Which one is you?", with these names and "none of these". There can be a single name (somebody else than before was alone with the companions): then "Is this you?", yes is `iAm(name)`, no is `iAm(null)`. What waited for the answer counts from when it happened. The names are only on this computer: do not put them into a report.
+- `onDone` with `past: true` is everything from before the book was opened the first time, or from a history that came along later with signing in, in one message. Say it once for all of them ("you did 14 of these already"), not 14 times.
 - **The words** are in `src/shared/quests/words.ts` (`QUEST_NAMES`, `TITLE_NAMES`, `CHAPTER_NAMES`, `NEEDS_TEXT`), in English, by id. The wording of the titles is not final: change it there and nowhere else, ids never. They are not in the dictionaries yet: whoever draws them puts them through `t()` and adds the six translations.
 - Points and levels: `window.sei.islandAccount.look()` (`points` by companion) and `levelOf` in `shared/islandAccount/levels.ts`. `islandAccount.onChanged` fires after every change of the book.
 - Never say anything about a day that was missed. The book does not know about them.
@@ -30,7 +30,7 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 - **`solve` (`engine.ts`)** takes facts and gives the book after them. The same facts may come as often as they like.
 - **Two ways in** (`main/quests/quests.ts`). `look` reads the rows of the transcripts (calls, play sessions, typed lines), always the last two days again, because each companion's row is written for itself. `deed` is what a running game tells; it is in no transcript, so it is written down at once.
 - **Once.** The first proof finishes a quest, and everybody who was there gets the points. A row that is written later and spans that moment adds its companion (`also`). Afterwards nothing counts until it is opened again; then only what began after that, and points only for who has none for it yet.
-- **What counts at all** (long enough, spoken in, a game played to an end) is `judge` in `shared/grow`, the same rule the island grows by. The guild's three ideas of the day are still `shared/grow/quests.ts`; the book only counts how many were done (`counts.ideas`).
+- **What counts at all** (long enough, spoken in, a game played to an end) is `judge` in `shared/grow`, the same rule the island grows by. The guild's three ideas of the day are still `shared/grow/quests.ts` and give no points; the book only counts how many were done (`counts.ideas`).
 - **Several parts** (five people, ten games) are kept as marks in `book.counts`: `with:<who>`, `game:<who>:<game>`, `met:<a>:<b>`, each with the minute it was last. No window titles: a game has an id of our own list (`backseat/watchedGame.ts`) or it does not count.
 - **A day** is the player's calendar day where the computer was then (`zones`), so a trip or a clock that is put right does not make two days out of one evening. A point a minute together, at most 20 a day with each; two things at once are one minute; ten of a day's points at most are for typed lines.
 
@@ -50,13 +50,19 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 
 **A new deed**: post `{ type: 'deed', game, deed, ... }` from the adapter, map it to the quest in `main/quests/quests.ts`, take `needs` off the quest in `defs.ts`. Titles that could not be won follow by themselves.
 
-**Minecraft, who is who** (`whoIs` in `local.ts`). A companion never counts, also when the bot was not told about the other one yet. The only person in the world is the player. With more: the name they said, else the one who was the only person there before, else `ask`. A stranger's deed is never counted, and the name typed into Sei is not taken for a name in Minecraft. Creative and spectator mode do not count.
+**Minecraft, who is who** (`whoIs` in `local.ts`). A companion never counts, also when the bot was not told about the other one yet. The only person in the world is the player, unless somebody else was the first one seen alone here: then it is asked. With more: the name they said, else the one who was the only person there before, else `ask`. A stranger's deed is never counted, and the name typed into Sei is not taken for a name in Minecraft. Creative and spectator mode do not count.
 
-**The companion hears it too** (`behaviors/chat.js`): "Kai just got the advancement "Diamonds!"", as an event of the game in her transcript. It never starts a turn, as the wrong "ran a command" line before it never did; at most three of one player in ten seconds.
+**The companion is told nothing of it.** The quest book has its own listener for the game's message (`observers/deeds.js`). Her chat handling (`behaviors/chat.js`) is not touched: to her an advancement is what it was before the quest book, almost always nothing. A line for it would be new prompt text for everybody, with and without the island.
+
+**Chess, and what a companion decides.** Giving up and agreeing to a draw are the companion's choice, and a player can talk it into them, so neither proves anything. A game it gave up is a win only when the board says so (`main/quests/chessWon.ts`): the player is at least a rook ahead, and after every move the companion could make still at least a minor piece, with no mate against the player. Else it is a finished game without a winner. `chess.nobody` needs a draw by the rules (stalemate, repetition, fifty moves, too few pieces), never an agreed one.
+
+**Together.** What a companion does with the player there counts too: the machine, the pot and the fire in Don't Starve Together are seen standing near the player, not who made them. Such a quest is worded as done together, never as "you did" (`words.ts`). In Minecraft only what the player did counts.
+
+**When it cannot be written down now** (an account is being opened, the disk is full) a deed waits in memory with its own time, at most 50 and in their order, and is tried again with every look. It belongs to the profile it happened in and goes to no other, except with the island of the local profile when the player signs in. Signing in also takes the question that waits, the names and the winters along (`joinLocal`), and transcripts that came from the local profile are read from the beginning again (`questsImported`).
 
 ## Numbers
 
-`quest_completed` (quest, chapter, proof, points, companions), `quests_past_counted` (quests, titles), `title_earned`, `title_worn`, `quest_reset`, `quest_player_named` (answer), `quest_proof_ignored` (game, reason: `companion`, `stranger`, `creative`, `unknown_player`, or why a transcript could not be read), each reason once in a run. Never a name or a text.
+`quest_completed` (quest, chapter, proof, points, companions), `quests_past_counted` (quests, titles), `title_earned`, `title_worn`, `quest_reset`, `quest_player_named` (answer), `quest_proof_ignored` (game, reason: `companion`, `stranger`, `creative`, `unknown_player`, or why a transcript could not be read; `bad_row`: a row in it was broken and left out), `quest_book_error` (op: `count`, `save`, or `lost` for a deed that was given up; error_class), each once in a run. Never a name or a text.
 
 ## Known limits
 
@@ -65,9 +71,13 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 - Minecraft says an advancement once for each player and world. An old world stays silent about what was done there before.
 - A world with commands can fake a message.
 - Two companions whose sessions do not overlap by the times in their rows were not together, even by seconds: rows are written up to some seconds late.
+- A deed that waits in memory is lost when the app is closed before it could be written down.
+- `dst.whole_winter` needs a companion there on every day of the winter. Dying and coming back on one and the same day before she comes is not seen.
+- A clock that was far ahead: the drawings go on counting when it is right again, but a quest that was finished or opened again meanwhile has that later date, and cannot be proven again before it.
+- Two drawings that were begun signed out and in the account are not added up when signing in: the larger number stays.
 - Two computers that were both offline and both finished the same quest: the companions of both get its points.
 - Another player's companion looks like a person. The question may then have its name in it.
 
 ## Tests
 
-`npx vitest run src/shared/quests src/main/quests src/bot/adapter/minecraft/observers/advancements.test.js src/bot/adapter/dontstarve/deeds.test.js`. Against a real server: `scripts/quest-deeds-live.vitest.ts` (needs a server jar; see its head).
+`npx vitest run src/shared/quests src/main/quests src/main/islandAccount/account.test.ts src/main/profile/localImport.test.ts src/bot/adapter/minecraft/observers/advancements.test.js src/bot/adapter/dontstarve/deeds.test.js`. Against a real server: `scripts/quest-deeds-live.vitest.ts` (needs a server jar; see its head).

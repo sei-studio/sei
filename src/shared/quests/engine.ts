@@ -89,7 +89,7 @@ function ofOne(s: Sit): string[] {
   if (s.counts || d?.done) out.push('first.play');
   if (c) {
     if (s.counts) out.push('chess.end');
-    if (s.counts && c.won === null) out.push('chess.nobody');
+    if (s.counts && c.drawn) out.push('chess.nobody');
     if (c.castled && s.counts) out.push('chess.castle');
     if (c.promoted) out.push('chess.queen');
     if (c.finished && c.won) {
@@ -220,8 +220,9 @@ function look(b: Book, l: Local, { facts, island, now }: Input, date: (ms: numbe
   for (const who of new Set(sits.map((s) => s.who))) enough('backseat.three_games', `game:${who}:`, (key) => key);
 
   // Draw!, turn by turn over all games.
-  const draw: Local['draw'] = { ...l.draw };
-  for (const s of sits.filter((x) => x.draw && x.at > l.draw.last).sort((x, y) => x.at - y.at)) {
+  // The clock may have been far ahead once. What it wrote down for later is not from now, and nothing waits for that time.
+  const draw: Local['draw'] = { ...l.draw, last: Math.min(l.draw.last, now) };
+  for (const s of sits.filter((x) => x.draw && x.at > draw.last && x.at <= now + SLACK).sort((x, y) => x.at - y.at)) {
     draw.last = s.at;
     for (const [id, turns] of [['guess3', s.draw!.guess], ['shown3', s.draw!.shown]] as const) {
       const since = openSince(b, `draw.${id}`);

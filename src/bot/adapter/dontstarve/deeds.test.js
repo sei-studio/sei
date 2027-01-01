@@ -40,13 +40,15 @@ describe('what happens in the wild', () => {
   })
   it('sees the seasons turn and the hundredth morning, not what was so already', () => {
     obs({ season: 'winter', day: 30 })
-    expect(posts).toEqual([])
+    obs({ season: 'winter', day: 30 })
+    expect(deeds()).toEqual(['winterday'])
+    posts.length = 0
     obs({ season: 'spring', day: 36 })
     obs({ season: 'autumn', day: 80 })
     obs({ season: 'winter', day: 92 })
     obs({ season: 'winter', day: 100 })
     obs({ season: 'winter', day: 100 })
-    expect(deeds()).toEqual(['spring', 'winter', 'day100'])
+    expect(deeds()).toEqual(['spring', 'winter', 'winterday', 'winterday', 'day100'])
   })
   it('knows the player died and came back, and nobody else', () => {
     link.events.emit('leaderghost', { userid: 'KU_1', ghost: false })
@@ -54,6 +56,13 @@ describe('what happens in the wild', () => {
     link.events.emit('leaderghost', { userid: 'KU_1', ghost: true })
     link.events.emit('leaderghost', { userid: 'KU_1', ghost: false })
     expect(deeds()).toEqual(['died', 'back'])
+  })
+  it('sees that the player was dead already when she came (T904 review)', () => {
+    obs({ season: 'winter', day: 30 }, [], null)
+    obs({ season: 'winter', day: 30 }, [], { ...you, flags: ['player', 'ghost'] })
+    obs({ season: 'winter', day: 30 }, [], { ...you, flags: ['player', 'ghost'] })
+    link.events.emit('leaderghost', { userid: 'KU_1', ghost: false })
+    expect(deeds()).toEqual(['winterday', 'died', 'back'])
   })
   it('says nothing when it is not known who the player is', () => {
     link.playerUserid = () => ''

@@ -26,7 +26,8 @@ let root = '', server: ChildProcess, log = '';
 const bots = new Map<string, Bot>();
 let runtime: { stop(): Promise<void> } | null = null;
 const deeds: Record<string, unknown>[] = [];
-const facts: { text: string; wakes: boolean }[] = [];
+/** What the companion hears of it all. */
+const heard: string[] = [];
 let account: IslandAccount, q: Quests;
 const reasons: string[] = [];
 
@@ -68,7 +69,6 @@ const ready = async (...who: string[]): Promise<void> => {
 };
 /** What was posted since. */
 const since = (n: number): string[] => deeds.slice(n).map((d) => `${d.by}:${d.deed}:${d.how ?? '-'}${d.creative ? ':creative' : ''}`);
-const said = (n: number): string[] => facts.slice(n).map((f) => f.text).filter((x) => /just got/.test(x));
 
 beforeAll(async () => {
   if (!JAR) throw new Error('MC_JAR is missing');
@@ -119,7 +119,7 @@ it('knows what the player did', async () => {
       void q.deed('sui', JSON.parse(JSON.stringify(m)));
     },
     createBrain: async (adapter: { attach(h: object): void }) => {
-      adapter.attach({ onChat: (e: { eventFact?: string; text: string; suppressInterrupt: boolean }) => facts.push({ text: e.eventFact ?? e.text, wakes: !e.suppressInterrupt }) });
+      adapter.attach({ onChat: (e: object) => heard.push(JSON.stringify(e)) });
       return { stop: async () => {} };
     },
   } as never)) as never;
@@ -132,26 +132,25 @@ it('knows what the player did', async () => {
   note('alone', since(0));
 
   await ready('Kai');
-  let d = deeds.length, f = facts.length;
+  let d = deeds.length;
   first('Kai');
   await until('the diamond', () => deeds.length > d);
   await sleep(1500);
-  note('first diamond', since(d), said(f));
+  note('first diamond', since(d));
   expect(since(d)).toEqual(['Kai:diamond:said']);
-  expect(said(f)).toEqual([expect.stringMatching(/^Kailee just got the advancement ".+"$/)]);
   expect(await done()).toEqual(['diamond']);
 
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   give('Kai', 'diamond');
   await sleep(3000);
-  note('second diamond', since(d), said(f));
+  note('second diamond', since(d));
   expect(since(d)).toEqual([]);
 
   // One lies on the ground and Kai picks it up, beside her.
   const sui = (): string => (OLD ? 'Sui' : '@a[name=Sui,limit=1]');
   await q.reset('minecraft.diamond');
   await sleep(35_000);
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   run(`tp Kai ${sui()}`);
   await sleep(1500);
   const at = bots.get('Kai')!.entity.position;
@@ -159,25 +158,24 @@ it('knows what the player did', async () => {
   await sleep(1500);
   run(`tp Kai ${at.x + 3} ${at.y} ${at.z}`);
   await until('the pickup', () => deeds.length > d, 15_000).catch(() => {});
-  note('picked up beside her', since(d), said(f), await done());
+  note('picked up beside her', since(d), await done());
   const seen = since(d);
 
   // The companions' own.
   await ready('Sui', 'Marv');
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   first('Sui');
   first('Marv');
   if (OLD) give('Marv', 'diamond');
   await sleep(3000);
-  note('the companions', since(d), said(f));
+  note('the companions', since(d));
   expect(since(d)).toEqual([]);
-  expect(said(f).map((x) => x.split(' just')[0]).sort()).toEqual(['Marv', 'you']);
 
   // Marv throws his to Kai: handed over, not found.
   await sleep(25_000);
   run(`tp Marv ${at.x + 8} ${at.y} ${at.z}`);
   await sleep(2000);
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   const kaiHas = (): number => bots.get('Kai')!.inventory.items().filter((i) => i.name === 'diamond').reduce((n, i) => n + i.count, 0), had = kaiHas();
   const marv = bots.get('Marv')!;
   const lies = new Promise<{ x: number; y: number; z: number }>((ok) => marv.on('entitySpawn', (e) => /^item/i.test(e.name ?? '') && setTimeout(() => ok(e.position), 1500)));
@@ -186,27 +184,27 @@ it('knows what the player did', async () => {
   run(`tp Kai ${there.x} ${at.y} ${there.z}`);
   await until('Kai has it', () => kaiHas() > had, 10_000);
   await sleep(500);
-  note('thrown to him by a companion', since(d), said(f));
+  note('thrown to him by a companion', since(d));
   expect(since(d)).toEqual([]);
 
   // Somebody else. Kai was alone here before, so it is known who is who.
   await join('Tom');
   await ready('Tom');
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   first('Tom');
   await until('Tom', () => deeds.length > d);
   await sleep(500);
-  note('another person', since(d), said(f), deeds[d].people, reasons);
+  note('another person', since(d), deeds[d].people, reasons);
   expect(deeds[d]).toMatchObject({ by: 'Tom', people: expect.arrayContaining(['Kai', 'Tom']) });
   expect(reasons).toContain('stranger');
 
   // Far away, in another dimension.
   if (!OLD) {
-    [d, f] = [deeds.length, facts.length];
+    d = deeds.length;
     run('execute in minecraft:the_nether run tp Kai 3000 100 3000');
     await until('the Nether', () => deeds.length > d);
     await sleep(500);
-    note('far away, into the Nether', since(d), said(f), await done());
+    note('far away, into the Nether', since(d), await done());
     expect(since(d)).toEqual(['Kai:nether:said']);
     expect(await done()).toContain('nether');
     run('execute in minecraft:the_end run tp Kai 100 60 0');
@@ -214,11 +212,11 @@ it('knows what the player did', async () => {
     expect(await done()).toContain('end');
     run(`execute in minecraft:overworld run tp Kai ${at.x} ${at.y} ${at.z}`);
     await sleep(3000);
-    [d, f] = [deeds.length, facts.length];
+    d = deeds.length;
     for (const a of ['adventure/sleep_in_bed', 'husbandry/tame_an_animal', 'end/elytra', 'story/smelt_iron']) run(`advancement grant Kai only minecraft:${a}`);
     await until('three more', () => deeds.length >= d + 3);
     await sleep(500);
-    note('sleep, tame, wings and one that is no quest', since(d), said(f));
+    note('sleep, tame, wings and one that is no quest', since(d));
     expect(await done()).toEqual(expect.arrayContaining(['sleep', 'tame']));
     expect((await q.look())!.titles.find((t) => t.id === 'minecraft.star')!.state).toBe('won');
   }
@@ -228,21 +226,20 @@ it('knows what the player did', async () => {
   else for (const rule of ['announceAdvancements', 'show_advancement_messages', 'minecraft:show_advancement_messages']) run(`gamerule ${rule} false`);
   if (!OLD) {
     await sleep(1000);
-    [d, f] = [deeds.length, facts.length];
+    d = deeds.length;
     run('advancement grant Kai only minecraft:end/kill_dragon');
     await sleep(3000);
-    note('switched off, the dragon', since(d), said(f));
+    note('switched off, the dragon', since(d));
     expect(since(d)).toEqual([]);
-    expect(said(f)).toEqual([]);
   }
-  [d, f] = [deeds.length, facts.length];
+  d = deeds.length;
   give('Kai', 'iron_pickaxe');
   await sleep(1500);
   const kai = bots.get('Kai')!;
   const pick = kai.inventory.items().find((i) => i.name === 'iron_pickaxe');
   if (pick) await kai.equip(pick, 'hand');
   await until('the pickaxe in his hand', () => deeds.length > d, 10_000).catch(() => {});
-  note(OLD ? 'an iron pickaxe in his hand (1.8 has no message for it)' : 'switched off, an iron pickaxe in his hand', since(d), said(f), await done());
+  note(OLD ? 'an iron pickaxe in his hand (1.8 has no message for it)' : 'switched off, an iron pickaxe in his hand', since(d), await done());
   expect(since(d)).toEqual(['Kai:iron_pick:seen']);
 
   if (!OLD) {
@@ -250,11 +247,11 @@ it('knows what the player did', async () => {
     run('advancement revoke Kai only minecraft:end/kill_dragon');
     run('gamemode creative Kai');
     await sleep(1500);
-    [d, f] = [deeds.length, facts.length];
+    d = deeds.length;
     run('advancement grant Kai only minecraft:end/kill_dragon');
     await until('the dragon', () => deeds.length > d);
     await sleep(500);
-    note('in creative', since(d), said(f), reasons);
+    note('in creative', since(d), reasons);
     expect(since(d)).toEqual(['Kai:dragon:said:creative']);
     expect(await done()).not.toContain('dragon');
   }
@@ -270,7 +267,7 @@ it('knows what the player did', async () => {
     run('clear Kai');
     run('clear Tom');
     await sleep(31_000); // the same thing of the same player within half a minute is one thing
-    [d, f] = [deeds.length, facts.length];
+    d = deeds.length;
     give('Tom', 'diamond');
     give('Kai', 'diamond');
     await until('both', () => deeds.length >= d + 2);
@@ -284,7 +281,8 @@ it('knows what the player did', async () => {
     expect(await done()).toEqual(['diamond']);
     expect(await readFile(path.join(root, 'island', 'account.json'), 'utf8')).toContain('minecraft.diamond');
   }
-  expect(facts.every((x) => !x.wakes || !/advancement/.test(x.text))).toBe(true);
-  expect(facts.some((x) => /ran a command.*(advancement|achievement)/.test(x.text))).toBe(false);
+  // None of it is for the companion.
+  note('heard', heard.filter((x) => /advancement|achievement|just got/.test(x)));
+  expect(heard.filter((x) => /advancement|achievement|just got/.test(x))).toEqual([]);
   expect(seen).toEqual(['Kai:diamond:seen']);
 });

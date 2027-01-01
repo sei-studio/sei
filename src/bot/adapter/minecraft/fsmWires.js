@@ -47,8 +47,6 @@ export function wireBotEvents(bot, handlers, _opts = {}) {
         // wake on it (message aimed at a sibling companion, or a sibling's own
         // chatter). See behaviors/chat.js.
         suppressInterrupt: !!payload.suppressInterrupt,
-        // T904: something the game said about somebody (an advancement).
-        ...(payload.gameEvent === true ? { gameEvent: true, eventFact: payload.eventFact } : {}),
         // 261113 (pass 54): a game notice another turn may already have
         // answered (the player's death, behaviors/chat.js).
         ...(typeof payload.noticeShownAt === 'function' ? { noticeShownAt: payload.noticeShownAt } : {}),

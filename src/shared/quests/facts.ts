@@ -23,8 +23,10 @@ export interface Sit {
 }
 export interface ChessDone {
   finished: boolean;
-  /** null: nobody. */
+  /** null: nobody, or the companion gave up a game that was not won yet. */
   won: boolean | null;
+  /** The rules of the game ended it without a winner. That both agreed to stop does not count: one of them is the companion. */
+  drawn: boolean;
   moves: number;
   black: boolean;
   castled: boolean;
@@ -67,13 +69,26 @@ export interface Proven {
 }
 
 const SQUARES = /^([a-h][1-8])([a-h][1-8])([qrbn])?$/;
-/** What the moves of a finished game say. `moves` are the board's own, so nothing here has to know the rules of chess. */
-export function chessDone(c: { moves: readonly { san: string; uci: string }[]; playerColor: string; result?: { winner: string | null; reason: string } | null; aiElo?: number }): ChessDone {
+const DRAWN: readonly string[] = ['stalemate', 'draw-material', 'draw-repetition', 'draw-fifty'];
+type Rec = Record<string, unknown>;
+const rec = (v: unknown): Rec => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : {});
+
+/**
+ * What the moves of a finished game say. `moves` are the board's own, so nothing here has to know the rules of chess. `clear`: whether the
+ * board was clearly won for the player when the companion gave up (main/quests/chessWon.ts). Giving up is what the companion decides, and it
+ * can be talked into it; what it decides proves nothing. null: this is not a game of chess.
+ */
+export function chessDone(raw: unknown, clear = false): ChessDone | null {
+  const g = rec(raw), result = rec(g.result);
+  if (!Array.isArray(g.moves) || typeof g.playerColor !== 'string') return null;
+  const c = { moves: g.moves.map(rec), playerColor: g.playerColor, aiElo: g.aiElo };
+  const winner = typeof result.winner === 'string' ? result.winner : null, reason = typeof result.reason === 'string' ? result.reason : null;
   const black = c.playerColor === 'b' || c.playerColor === 'black';
   const queens = new Set([black ? 'd8' : 'd1']);
   const out: ChessDone = {
-    finished: !!c.result && c.result.reason !== 'abandoned',
-    won: c.result?.winner ? c.result.winner === c.playerColor : null,
+    finished: !!reason && reason !== 'abandoned',
+    won: !winner || (reason === 'forfeit' && winner === c.playerColor && !clear) ? null : winner === c.playerColor,
+    drawn: !winner && DRAWN.includes(reason ?? ''),
     moves: 0, black, castled: false, promoted: false, queenLost: false, elo: typeof c.aiElo === 'number' && Number.isFinite(c.aiElo) ? c.aiElo : 0,
   };
   c.moves.forEach((m, i) => {
@@ -89,4 +104,12 @@ export function chessDone(c: { moves: readonly { san: string; uci: string }[]; p
     if (queens.delete(from) || into === 'q') queens.add(to);
   });
   return out;
+}
+
+const turns = (v: unknown): string => (typeof v === 'string' ? v.replace(/[^01-]/g, '').slice(0, 200) : '');
+/** How a game of Draw! went, whatever is in its row. null: nothing that could be read. */
+export function drawDone(raw: unknown): DrawDone | null {
+  const d = rec(raw);
+  if (typeof d.shown !== 'string' && typeof d.guess !== 'string') return null;
+  return { done: d.done === true, won: d.won === true, shown: turns(d.shown), guess: turns(d.guess), ...(d.fast === true ? { fast: true } : {}), ...(d.line === true ? { line: true } : {}) };
 }

@@ -15,13 +15,13 @@ vi.mock('../paths', () => ({ getActiveScope: () => 'local', paths: {} }));
 
 const MIN = 60_000, HOUR = 60 * MIN;
 const T0 = Date.UTC(2026, 11, 7, 18);
-let root = '', now = T0, scope = 'local', turn = 0;
+let root = '', now = T0, scope = 'local', turn = 0, switching = false;
 let people: QuestPerson[], growth: Growth | null, reports: [string, Record<string, unknown>][], told: QuestsDone[];
 let account: IslandAccount, q: Quests;
 
 function start(): void {
   account = new IslandAccount({
-    scope: () => scope, turn: () => turn, switching: () => false, dir: (s: string) => path.join(root, s, 'island'), session: async () => null, now: () => now, random: () => 0,
+    scope: () => scope, turn: () => turn, switching: () => switching, dir: (s: string) => path.join(root, s, 'island'), session: async () => null, now: () => now, random: () => 0,
     changed: () => {}, report: () => {}, lang: async () => 'en', atLeast: () => true,
   } as unknown as AccountWorld);
   const memoryDir = (id: string): string => path.join(root, scope, 'memory', id);
@@ -44,7 +44,7 @@ const later = (ms: number): void => void (now += ms);
 
 beforeEach(async () => {
   root = await mkdtemp(path.join(os.tmpdir(), 'quests-'));
-  [now, scope, turn, growth, reports, told] = [T0, 'local', 0, null, [], []];
+  [now, scope, turn, switching, growth, reports, told] = [T0, 'local', 0, false, null, [], []];
   people = [{ id: 'sui', name: 'Sui', own: false, created: 0, housed: true }, { id: 'marv', name: 'Marv', own: true, created: T0 - 90 * 24 * HOUR, housed: true }];
   start();
 });
@@ -153,15 +153,25 @@ describe('the farm and the wild', () => {
     await q.deed('sui', { game: 'stardew', deed: 'season' });
     await wild('fire', 2);
     await wild('winter', 21);
+    for (let day = 21; day <= 30; day++) await wild('winterday', day);
     later(HOUR);
     start();
+    for (let day = 31; day <= 35; day++) await wild('winterday', day);
     await wild('spring', 36);
     const done = (await q.look())!.quests.filter((x) => x.state === 'done').map((x) => x.id);
     expect(done).toEqual(expect.arrayContaining(['stardew.season', 'dst.fire', 'dst.winter', 'dst.whole_winter']));
     expect(done).not.toContain('dst.back');
   });
+  it('does not when nobody was there for a part of it: the player may have died', async () => {
+    await wild('winter', 21);
+    for (const day of [21, 22, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]) await wild('winterday', day);
+    await wild('spring', 36);
+    expect(await state('dst.winter')).toBe('done');
+    expect(await state('dst.whole_winter')).toBe('open');
+  });
   it('does not when the player died in it', async () => {
     await wild('winter', 21);
+    for (let day = 21; day <= 35; day++) await wild('winterday', day);
     await wild('died', 25);
     await wild('back', 25);
     await wild('spring', 36);
@@ -211,6 +221,158 @@ describe('the pages', () => {
     q.show(false);
     await play('sui', 'dontstarve', 30);
     await q.beforeWipe();
+    await expect(readFile(path.join(root, 'local', 'island', 'account.json'))).rejects.toThrow();
+  });
+});
+
+describe('chess the companion gave up (T904 review)', () => {
+  const uci = (list: string): { uci: string; san: string }[] => list.split(' ').map((m) => ({ uci: m, san: m }));
+  const gaveUp = (moves: string, reason = 'forfeit'): Promise<void> =>
+    play('sui', 'Chess', 9, { chess: { moves: uci(moves), playerColor: 'w', result: { winner: reason === 'forfeit' ? 'w' : null, reason }, aiElo: 2200 } });
+  const star = async (): Promise<string> => (await q.look())!.titles.find((x) => x.id === 'chess.star')!.state;
+  it('is no win when it was talked into it', async () => {
+    await gaveUp('e2e4 e7e5');
+    later(MIN);
+    // Ten moves each, and nothing is decided.
+    await gaveUp('g1f3 g8f6 f3g1 f6g8 '.repeat(5).trim());
+    later(MIN);
+    await gaveUp('g1f3 g8f6 f3g1 f6g8 '.repeat(5).trim(), 'draw-agreed');
+    later(MIN);
+    expect(await state('chess.end')).toBe('done');
+    expect([await state('chess.win'), await state('chess.nobody'), await star()]).toEqual(['open', 'open', 'open']);
+  });
+  it('is one when the board says so', async () => {
+    await gaveUp('e2e4 e7e5 g1f3 d8g5 f3g5');
+    expect([await state('chess.win'), await star()]).toEqual(['done', 'won']);
+  });
+});
+
+describe('a row that is not what it should be (T904 review)', () => {
+  it('is left out, the others count, and it is reported once', async () => {
+    await play('sui', 'Draw!', 5, { draw: 5 });
+    await play('sui', 'Draw!', 5, { draw: { shown: 7, guess: null, done: true } });
+    await play('sui', 'Chess', 5, { chess: 'x' });
+    await play('sui', 'Chess', 5, { chess: { moves: { length: 3 }, playerColor: 'w', result: { winner: 'w', reason: 'forfeit' } } });
+    await play('sui', 'Chess', 5, { chess: { moves: [null, 4], playerColor: 'w', result: { winner: 'w', reason: 'forfeit' } } });
+    await row('sui', { event: { kind: 'play', game: 7, durationMs: 9 * MIN } as never });
+    await row('sui', { event: { kind: 'play', game: 'minecraft', durationMs: 1e300 } });
+    await row('sui', { event: 'x' as never });
+    await row('sui', { ts: 1e20, role: 'user' });
+    await row('sui', { ts: 'soon' as never });
+    await play('marv', 'dontstarve', 30);
+    await play('sui', 'Draw!', 5, { draw: { done: true, won: true, shown: '1', guess: '1' } });
+    expect(await state('draw.win')).toBe('done');
+    expect(await state('dst.wild')).toBe('done');
+    expect(reports.filter(([e]) => e === 'quest_proof_ignored')).toEqual([['quest_proof_ignored', { game: 'transcript', reason: 'bad_row' }]]);
+    expect(reports.some(([e]) => e === 'quest_book_error')).toBe(false);
+  });
+  it('a count that fails is reported, and the next one works', async () => {
+    const all = people;
+    people = null as never;
+    await play('sui', 'dontstarve', 30);
+    await q.look();
+    await q.look();
+    expect(reports).toEqual([['quest_book_error', { op: 'count', error_class: 'TypeError' }]]);
+    people = all;
+    expect(await state('dst.wild')).toBe('done');
+  });
+});
+
+describe('the only person in the world is another one than before (T904 review)', () => {
+  it('asks', async () => {
+    await deed('sleep', 'Kai', ['Kai']);
+    await deed('diamond', 'Tom', ['Tom']);
+    expect([await state('minecraft.sleep'), await state('minecraft.diamond')]).toEqual(['done', 'open']);
+    expect((await q.look())!.ask).toEqual({ game: 'minecraft', names: ['Tom'] });
+    await q.iAm(null);
+    expect(await state('minecraft.diamond')).toBe('open');
+  });
+});
+
+describe('a deed that cannot be written down now (T904 review)', () => {
+  const at = async (id: string): Promise<number | undefined> => (await q.look())!.quests.find((x) => x.id === id)!.at;
+  beforeEach(async () => void (await q.look()));
+  it('waits while the account is being opened, and keeps its time', async () => {
+    switching = true;
+    await deed('diamond', 'Kai', ['Kai']);
+    await q.gave('marv');
+    turn++;
+    switching = false;
+    later(MIN);
+    expect([await at('minecraft.diamond'), await at('first.give')]).toEqual([T0, T0]);
+    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest).sort()).toEqual(['first.give', 'minecraft.diamond']);
+  });
+  it('waits when the disk is full, in its order, and says so once', async () => {
+    const full = vi.spyOn(account, 'quests').mockRejectedValue(Object.assign(new Error('no space'), { code: 'ENOSPC' }));
+    const wild = (what: string, day: number): Promise<void> => q.deed('sui', { game: 'dontstarve', deed: what, world: 'w1', day });
+    await wild('winter', 21);
+    for (let day = 21; day <= 35; day++) await wild('winterday', day);
+    await wild('spring', 36);
+    expect(reports).toEqual([['quest_book_error', { op: 'save', error_class: 'ENOSPC' }]]);
+    full.mockRestore();
+    later(MIN);
+    expect([await state('dst.winter'), await state('dst.whole_winter')]).toEqual(['done', 'done']);
+  });
+  it('is never given to another account, and is there when its own comes back', async () => {
+    const to = (s: string): void => {
+      scope = s;
+      turn++;
+      switching = false;
+      q.switched();
+    };
+    switching = true;
+    await deed('diamond', 'Kai', ['Kai']);
+    to('other');
+    expect(await state('minecraft.diamond')).toBe('open');
+    to('local');
+    expect(await state('minecraft.diamond')).toBe('done');
+    // Signed out, then signed in with the local profile taken along: it is the same player.
+    switching = true;
+    await deed('tame', 'Kai', ['Kai']);
+    to('mine');
+    q.brought('mine');
+    expect(await state('minecraft.tame')).toBe('done');
+    to('local');
+    expect(await state('minecraft.tame')).toBe('open');
+  });
+  it('does not fill the memory, and is given up after a while', async () => {
+    switching = true;
+    for (let i = 0; i < 60; i++) await deed(i ? 'alone' : 'diamond', 'Kai', ['Kai']);
+    expect(reports).toEqual([['quest_book_error', { op: 'lost', error_class: 'too_many' }]]);
+    switching = false;
+    later(MIN);
+    expect(await state('minecraft.diamond')).toBe('open');
+    const full = vi.spyOn(account, 'quests').mockRejectedValue(new Error('x'));
+    await deed('tame', 'Kai', ['Kai']);
+    for (let i = 0; i < 31; i++) {
+      later(MIN);
+      await q.beforeWipe();
+    }
+    full.mockRestore();
+    later(MIN);
+    expect(await state('minecraft.tame')).toBe('open');
+    expect(reports.filter(([, p]) => p.op === 'lost').map(([, p]) => p.error_class)).toEqual(['too_many', 'Error']);
+  });
+});
+
+describe('a history that came later (T904 review)', () => {
+  it('is read from its beginning, and told as the past', async () => {
+    await play('marv', 'Chess', 9);
+    await q.look();
+    later(24 * HOUR);
+    await play('marv', 'Roblox', 9, { durationMs: 30 * MIN });
+    await row('marv', { ts: T0 - 60 * 24 * HOUR, event: { kind: 'play', game: 'dontstarve', durationMs: 30 * MIN } });
+    await q.look();
+    later(24 * HOUR);
+    expect(await state('dst.wild')).toBe('open');
+    told.length = 0;
+    await q.imported('local', ['marv']);
+    later(MIN);
+    expect(await state('dst.wild')).toBe('done');
+    expect(told.map((d) => d.past)).toEqual([true]);
+  });
+  it('makes no island for a profile without one', async () => {
+    await q.imported('local', ['marv']);
     await expect(readFile(path.join(root, 'local', 'island', 'account.json'))).rejects.toThrow();
   });
 });

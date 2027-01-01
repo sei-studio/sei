@@ -145,6 +145,20 @@ describe('importLocalProfileInto', () => {
     setIslandAccount(null);
   });
 
+  it('tells the quest book whose older transcripts came, before the island comes along (T904 review)', async () => {
+    const { setIslandAccount } = await import('../islandAccount/current');
+    const { setQuests } = await import('../quests/current');
+    const order: unknown[] = [];
+    setIslandAccount({ bringLocal: async () => void order.push('island') } as unknown as Parameters<typeof setIslandAccount>[0]);
+    setQuests({ imported: async (...a: unknown[]) => void order.push(a) } as unknown as Parameters<typeof setQuests>[0]);
+    await seedLocalChar(UUID_USER);
+    setActiveScope(UUID_ACCOUNT);
+    await importLocalProfileInto(UUID_ACCOUNT);
+    expect(order).toEqual([[UUID_ACCOUNT, [UUID_USER]], 'island']);
+    setIslandAccount(null);
+    setQuests(null);
+  });
+
   it('moves user characters + assets into the account, stamps owner, copies onboarding, leaves local clean', async () => {
     await seedLocalChar(UUID_USER, { withAssets: true });
     await seedLocalChar(SUI, { isDefault: true });
