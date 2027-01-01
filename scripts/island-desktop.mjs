@@ -4,7 +4,7 @@
  * real ones are checked by .github/workflows/island-desktop-check.yml. No key, no network, analytics off.
  *
  *   VITE_SEI_ISLAND=1 npx electron-vite build
- *   xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/island-desktop.mjs --out <folder> [--hour 12] [--season winter] [--only look]
+ *   xvfb-run -a -s '-screen 0 1920x1080x24' node scripts/island-desktop.mjs --out <folder> [--hour 12] [--season winter] [--only look | screens]
  */
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -18,7 +18,8 @@ const arg = (name, dflt) => {
 const OUT = path.resolve(arg('out', 'island-desktop'));
 const HOUR = Number(arg('hour', 12));
 const SEASON = arg('season', '');
-const LOOK = arg('only', '') === 'look';
+const LOOK = arg('only', '') === 'look', SCREENS = arg('only', '') === 'screens';
+if (SCREENS) process.env.SEI_FAKE_DISPLAYS = '2';
 process.env.SEI_SEILINK_FAKE_DESKTOP = '1';
 fs.mkdirSync(OUT, { recursive: true });
 let failed = 0;
@@ -81,6 +82,17 @@ try {
   await row.getByRole('switch').click();
   check('Settings switches it on', await until(async () => (await api()).state === 'on', 90_000), JSON.stringify(await api()));
   await a.page.waitForTimeout(600);
+  if (SCREENS) {
+    const pick = a.page.getByRole('combobox', { name: 'Screen for the island' });
+    await pick.scrollIntoViewIfNeeded();
+    const was = host()?.pid, keys = await pick.locator('option').evaluateAll((o) => o.map((x) => [x.value, x.textContent]));
+    console.log('     screens:', JSON.stringify(keys));
+    await pick.selectOption(keys.at(-1)[0]);
+    check('another screen: it starts there', await until(async () => { const h = host(); return h && h.pid !== was && (await api()).state === 'on'; }, 60_000), JSON.stringify((await api()).displays.selected));
+    await a.page.screenshot({ path: path.join(OUT, 'screens.png'), timeout: 120_000 });
+    await a.close();
+    process.exit(failed ? 1 : 0);
+  }
   await a.page.screenshot({ path: path.join(OUT, 'settings.png'), timeout: 120_000 });
   check('it draws', await firstPicture(a));
   await a.page.keyboard.press('Escape');

@@ -10,7 +10,7 @@ import path from 'node:path';
 import { seilinkHostArgv } from './hostArgs';
 import type { HostChild } from './supervisor';
 
-const DEV_SWITCHES = ['no-sandbox', 'use-gl', 'use-angle', 'enable-unsafe-swiftshader', 'ignore-gpu-blocklist'];
+const DEV_SWITCHES = ['no-sandbox', 'use-gl', 'use-angle', 'enable-unsafe-swiftshader', 'ignore-gpu-blocklist', 'force-prefers-no-reduced-motion'];
 
 export function spawnHostProcess(o: {
   /** The host's own folder: Chromium profile, host.log, stdio.log. */

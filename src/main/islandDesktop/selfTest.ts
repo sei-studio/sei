@@ -57,11 +57,12 @@ export async function runIslandSelfTest(o: { getMainWindow(): BrowserWindow | nu
     if (m.type !== 'heartbeat') rooms.push({ t: Date.now(), type: m.type });
   });
   const heard = (t: number, type: string, ok: (m: never) => boolean = () => true) => () => said.find((e) => e.t >= t && e.m.type === type && ok(e.m as never));
-  /** Two seconds in a row with, or without, pictures. */
-  const draws = (t: number, want: boolean, ms = 20_000): Promise<unknown> =>
+  /** A picture (drawn in software, as here, the next one can take many seconds), or three seconds in a row at rest without one. */
+  const draws = (t: number, want: boolean, ms = want ? 60_000 : 20_000): Promise<unknown> =>
     waitFor(() => {
-      const two = beats.filter((b) => b.t > t).slice(-2);
-      return two.length === 2 && two.every((b) => b.fps > 0 === want);
+      const since = beats.filter((b) => b.t > t),
+        last = since.slice(-3);
+      return want ? since.some((b) => b.fps > 0) : last.length === 3 && last.every((b) => b.fps === 0 && (b.covered || b.paused));
     }, ms);
   const shot = async (name: string): Promise<void> => {
     const file = path.join(out, `${name}.png`);
@@ -93,12 +94,14 @@ export async function runIslandSelfTest(o: { getMainWindow(): BrowserWindow | nu
     const at = await waitFor(heard(t, 'attached'), 60_000);
     const first = at && (await waitFor(heard(t, 'first-frame'), 120_000));
     checks.attach = { ok: !!at && !!first && !!(await draws(t, true, 60_000)) && d.status().state === 'on', detail: `${JSON.stringify(at?.m)} first picture after ${first ? first.t - t : -1} ms` };
-    await sleep(8000);
+    await sleep(7000);
+    hide(); // a slow start shows the window later than the first time
+    await sleep(1000);
     await shot('1-island');
     if (!checks.attach.ok) throw new Error(`it never came: ${JSON.stringify(d.status())}`);
 
     t = Date.now();
-    await sleep(20_000);
+    await sleep(40_000);
     const seen = beats.filter((b) => b.t > t),
       mean = (k: 'fps' | 'cpu' | 'ramMB'): number => Math.round((seen.reduce((n, b) => n + b[k], 0) / Math.max(1, seen.length)) * 10) / 10;
     use.drawing = { seconds: seen.length, fps: mean('fps'), cpu: mean('cpu'), ramMB: mean('ramMB'), facts: session!.facts };
@@ -143,7 +146,7 @@ export async function runIslandSelfTest(o: { getMainWindow(): BrowserWindow | nu
     s.setHeld(true);
     // desktop.ts says every two seconds what it should be, so this is held again.
     const again = setInterval(() => s.setHeld(true), 100);
-    const rested = await waitFor(() => beats.filter((x) => x.t > t && x.paused).length >= 1, 8000);
+    const rested = await draws(t, false);
     clearInterval(again);
     s.setHeld(false);
     checks.rest = { ok: !!rested && !!(await draws(Date.now(), true)) };
