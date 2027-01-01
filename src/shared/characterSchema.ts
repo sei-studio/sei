@@ -969,6 +969,16 @@ export const UserConfigSchema = z.object({
       hints: z.array(z.string()).optional(),
       homes: z.array(z.string()).optional(),
       levels: z.record(z.string(), z.number()).optional(),
+      /** The quest book: since when it is here, and what was finished and not told yet. */
+      quests: z
+        .object({
+          since: z.number(),
+          done: z.array(z.object({ id: z.string(), who: z.array(z.string()) })).optional(),
+          titles: z.array(z.string()).optional(),
+          past: z.number().optional(),
+        })
+        .optional()
+        .catch(undefined),
     })
     .optional()
     .catch(undefined),

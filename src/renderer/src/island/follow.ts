@@ -72,6 +72,9 @@ export function overSpot(town: Size, box: Size, at: Point, minTop = EDGE): Point
 
 /** The faces in the top left corner stay free. */
 export const MIN_TOP = 96;
+/** The same when a title stands under the player's name. */
+const TITLED_TOP = 140;
+export const topOf = (town: ParentNode): number => (town.querySelector('[data-titled]') ? TITLED_TOP : MIN_TOP);
 
 export type Side = 'over' | 'left' | 'right';
 /** Room for the point on the side of a box, and from its corners. */
@@ -123,7 +126,7 @@ export function freeSpot(
   head: Point,
   level: number,
   roofs: readonly Rect[],
-  o: { over: Point; home?: Rect; before?: Side },
+  o: { over: Point; home?: Rect; before?: Side; minTop?: number },
 ): Point & { side: Side } {
   const at = (p: Point): Rect => ({ left: p.x, top: p.y, right: p.x + s.w, bottom: p.y + s.h });
   const hidden = (r: Rect): number => (roofs.reduce((sum, b) => sum + shared(r, b), 0) + (o.home ? 2 * shared(r, o.home) : 0)) / Math.max(1, s.w * s.h);
@@ -131,6 +134,7 @@ export function freeSpot(
   let best: Point & { side: Side } = { ...o.over, side: 'over' };
   let least = hidden(over);
   if (least < 0.03 || roofs.length === 0) return best;
+  const minTop = o.minTop ?? MIN_TOP;
   const home = o.home ?? roofs.reduce((a, b) => (shared(over, b) > shared(over, a) ? b : a));
   // Not back and forth while the town turns.
   if (o.before && o.before !== 'over') least += 0.08;
@@ -140,7 +144,7 @@ export function freeSpot(
     const x = side === 'right' ? right : left;
     if (x < EDGE || x + s.w > town.w - EDGE) continue;
     for (const down of [s.h - CORNER, s.h / 2, CORNER]) {
-      const y = clamp(level - down, MIN_TOP, Math.max(MIN_TOP, town.h - EDGE - s.h));
+      const y = clamp(level - down, minTop, Math.max(minTop, town.h - EDGE - s.h));
       const far = Math.abs(side === 'right' ? x - head.x : head.x - (x + s.w));
       const cost = hidden(at({ x, y })) + 0.1 + far / 3000 - (o.before === side ? 0.08 : 0);
       if (cost >= least) continue;

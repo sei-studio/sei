@@ -30,6 +30,7 @@
 
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeartLine } from '../island/hud/Hearts';
+import { rowsBefore, useQuestRows } from '../island/quests/chatRows';
 import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { resolvedScheme } from '../lib/theme';
@@ -185,6 +186,19 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
   // A line the player TYPED on the call stays visible; her spoken reply to it
   // does not (ChatMessage.typed, 261124).
   const visibleMessages = useMemo(() => messages.filter((m) => !chatRowHidden(m)), [messages]);
+  // T904: the quests done together, on the island only. They stand between the messages and are not part of them.
+  const questRows = useQuestRows(characterId);
+  const questLines = (i: number): React.ReactNode =>
+    rowsBefore(questRows, visibleMessages, i).map((q) => (
+      <div key={`quest-${q.id}`} className={`${styles.systemRow} ${styles.playRow}`} data-quest-line={q.id}>
+        <span className={styles.playIcon}>
+          <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeWidth={2.5} aria-hidden="true">
+            <path d="m4 12.5 5.5 5.5L20 7" />
+          </svg>
+        </span>
+        <span>{t('Quest done: {quest}', { quest: t(q.name) })}</span>
+      </div>
+    ));
   const awaiting = useChatStore((s) => s.awaiting[characterId]) ?? false;
   // On a call the reply is SPOKEN and its row is a hidden voice row (see
   // visibleMessages above), so "is typing…" would show and then nothing ever
@@ -1026,8 +1040,9 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
             </div>
           ) : null}
           {loading ? null : visibleMessages.map((m, i, arr) => (
+            <React.Fragment key={m.id}>
+            {questLines(i)}
             <RowBoundary
-              key={m.id}
               missing={<div className={styles.systemRow}>{t("This message can't be shown.")}</div>}
               render={() => {
                 if (m.role === 'system') {
@@ -1178,7 +1193,9 @@ export function ChatScreen({ characterId }: ChatScreenProps): React.ReactElement
                 );
               }}
             />
+            </React.Fragment>
           ))}
+          {loading ? null : questLines(visibleMessages.length)}
           {firstMomentReady && !loading && !tutorialActive && !gameOpen ? (
             <FirstMomentCard characterId={characterId} />
           ) : null}

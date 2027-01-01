@@ -19,9 +19,13 @@ describe('the news line', () => {
     expect(l).toBe('Ben moved in. There is new land by the island.');
     expect(line({ kind: 'grown', spot: 'home:0', plant: 'oak', stage: 1 })).toBe('The plants have grown.');
   });
+  it('tells an idea of the guild that is done once, however often it is in the news', () => {
+    expect(line({ kind: 'quest', id: 1 }, { kind: 'quest', id: 1 })).toBe("One of the guild's ideas is done.");
+    expect(line({ kind: 'quest', id: 1 }, { kind: 'quest', id: 2 })).toBe("2 of the guild's ideas are done.");
+  });
   it('is silent about what no page shows, about nothing and about who is gone', () => {
     const unseen: News[] = [
-      { kind: 'welcome', coins: 40, known: 3 }, { kind: 'basket', coins: 12, seeds: 1 }, { kind: 'quest', id: 1 }, { kind: 'part', part: 'barrel', why: 'age' }, { kind: 'gift', who: 'b', part: 'barrel' },
+      { kind: 'welcome', coins: 40, known: 3 }, { kind: 'basket', coins: 12, seeds: 1 }, { kind: 'part', part: 'barrel', why: 'age' }, { kind: 'gift', who: 'b', part: 'barrel' },
     ];
     for (const n of unseen) expect(line(n), n.kind).toBeNull();
     expect(line(...unseen, home('a'))).toBe('Ann changed their house.');

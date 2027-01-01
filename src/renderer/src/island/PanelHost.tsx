@@ -33,6 +33,7 @@ import { YourLook } from './look/YourLook';
 import { PanelRail } from './PanelRail';
 import { PlanPage } from './plan/PlanPage';
 import { PortalPage } from './portal/PortalPage';
+import { QuestsPage } from './quests/QuestsPage';
 import { Town } from './Town';
 import { closePanel, goBack, trackBack } from './panelNav';
 import { hasRail, isForm, isPanel, panelLayout, placeOf, RAIL_W, SIDE_PANEL_MIN_W } from './panelRules';
@@ -47,7 +48,7 @@ function usePanelTitle(view: View): { title: string; who: Character | undefined 
   const id = 'characterId' in view ? view.characterId : view.kind === 'character' ? view.id : null;
   const found = useDataStore((s) => (id ? s.characters.find((c) => c.id === id) : undefined));
   const group = useVoiceStore((s) => s.participants.length > 1) && view.kind === 'voice-call';
-  const who = group || view.kind === 'draw' || view.kind === 'arcade' || view.kind === 'portal' ? undefined : found;
+  const who = group || view.kind === 'draw' || view.kind === 'arcade' || view.kind === 'portal' || view.kind === 'quests' ? undefined : found;
   const title = group ? t('Group call') : screenTitle(t, view, who?.name);
   return { title, who };
 }
@@ -62,6 +63,8 @@ function screenTitle(t: ReturnType<typeof useT>, view: View, name: string | unde
       return t('Arcade');
     case 'portal':
       return t('Portal');
+    case 'quests':
+      return t('Quests');
     case 'settings':
       return t('Settings');
     case 'credits':
@@ -183,7 +186,7 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
   const party = useParty();
   const cloud = useCloudOnly(view.kind === 'chat', party.length);
   const appRail = useIslandStore((s) => s.showRail);
-  const rail = 'characterId' in view && hasRail(view, appRail, party.length + cloud.length > 1) ? <PanelRail view={view} party={party} cloud={view.kind === 'chat' ? cloud : []} /> : null;
+  const rail = 'characterId' in view && view.kind !== 'quests' && hasRail(view, appRail, party.length + cloud.length > 1) ? <PanelRail view={view} party={party} cloud={view.kind === 'chat' ? cloud : []} /> : null;
   const sideWidth = layout === 'side' ? SIDE_PANEL_MIN_W + (rail ? RAIL_W : 0) : 0;
 
   // Keyboard users land in the panel, unless the screen took focus itself.
@@ -221,6 +224,8 @@ export function PanelHost({ children }: PanelHostProps): React.ReactElement {
             <ArcadePage view={view} />
           ) : view.kind === 'portal' ? (
             <PortalPage view={view} />
+          ) : view.kind === 'quests' ? (
+            <QuestsPage view={view} />
           ) : view.kind === 'credits' ? (
             <PlanPage />
           ) : (

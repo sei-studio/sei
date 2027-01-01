@@ -1,0 +1,459 @@
+/* The look "next" of the quest book. 21 and 32 px, colours from Island.module.css .root. */
+.overview,
+.chapter {
+  display: grid;
+  min-height: 0;
+  background: var(--navy-solid);
+}
+
+.overview {
+  grid-template: minmax(0, 1fr) clamp(116px, 23vh, 208px) / minmax(0, 1fr) clamp(336px, 30vw, 460px);
+}
+
+.chapter {
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(336px, 30vw, 460px);
+}
+
+.chapter[data-steps] {
+  grid-template-rows: minmax(0, 1fr) auto;
+}
+
+/* ── The large picture ── */
+.stage {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.stage > :first-child {
+  flex: 1;
+}
+
+/* The first time it explains itself, over the picture. */
+.stage > p {
+  position: absolute;
+  z-index: 1;
+  left: 16px;
+  top: 16px;
+  max-width: min(560px, calc(100% - 32px));
+  margin: 0;
+}
+
+.foot {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding: 96px 24px 24px;
+  background: linear-gradient(transparent, rgba(16, 31, 69, 0.86) 88px, rgba(16, 31, 69, 0.95));
+  pointer-events: none;
+}
+
+.foot > * {
+  pointer-events: auto;
+}
+
+.foot p {
+  margin: 0;
+}
+
+.words {
+  display: flex;
+  flex: 1 1 320px;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.words small,
+.words p {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.words h2 {
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+
+.note {
+  flex: 1 0 100%;
+}
+
+.ahead {
+  display: flex;
+  flex: 1 0 100%;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+
+.ahead > :first-child {
+  flex: 0 1 auto;
+}
+
+.ahead > :last-child {
+  flex: none;
+}
+
+/* ── Who comes along ── */
+.company {
+  display: flex;
+  flex: none;
+  align-items: flex-end;
+  gap: 8px;
+}
+
+.company button {
+  display: flex;
+  align-items: center;
+  height: 64px;
+  padding: 4px;
+}
+
+.company button:hover {
+  background: var(--lift);
+}
+
+.company button[aria-pressed='true'] {
+  color: var(--isl-ink);
+  background: var(--isl-blue);
+}
+
+.company i {
+  width: 56px;
+  height: 56px;
+  overflow: hidden;
+  background: #c3d4ec;
+  border-radius: var(--isl-r);
+}
+
+.company b {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 12px;
+  font-weight: 700;
+}
+
+.company b svg {
+  width: 22px;
+  height: 22px;
+}
+
+/* ── Ideas ── */
+.side,
+.list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+}
+
+.sideTop {
+  position: relative;
+  display: flex;
+  flex: 1 1 200px;
+  min-height: 64px;
+  max-height: 340px;
+}
+
+.sideTop > :first-child {
+  flex: 1;
+}
+
+.sideTop h2 {
+  position: absolute;
+  inset: auto 0 0;
+  padding: 48px 20px 10px;
+  background: linear-gradient(transparent, var(--navy-solid));
+}
+
+.idea {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 16px;
+  min-height: 72px;
+  padding: 10px 20px;
+  text-align: left;
+}
+
+.idea:hover:enabled {
+  background: var(--lift);
+}
+
+.idea:focus-visible,
+.list button:focus-visible,
+.groups button:focus-visible {
+  outline-offset: -3px;
+}
+
+.idea svg {
+  color: var(--isl-blue);
+}
+
+.idea > span {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.idea b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.idea small {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.idea[data-done] {
+  color: var(--isl-dim);
+  cursor: default;
+}
+
+.small {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  margin: 0 -6px;
+  overflow: hidden;
+  background: #c3d4ec;
+  border-radius: var(--isl-r);
+}
+
+.track {
+  display: block;
+  height: 6px;
+  background: var(--isl-track, rgba(179, 195, 220, 0.35));
+}
+
+.track i {
+  display: block;
+  height: 100%;
+  background: var(--isl-blue);
+}
+
+.plan {
+  position: relative;
+  display: flex;
+  flex: none;
+}
+
+.plan .idea {
+  flex: 1;
+  padding-right: 60px;
+}
+
+.plan b {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.close {
+  position: absolute;
+  right: 8px;
+  top: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+}
+
+.close:hover {
+  background: var(--lift);
+}
+
+.rest {
+  margin: 0;
+  padding: 12px 20px 20px;
+  color: var(--isl-dim);
+}
+
+/* ── The games ── */
+.groups {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+
+.groups button {
+  position: relative;
+  display: flex;
+  min-width: 0;
+  border-radius: 0;
+}
+
+.groups button > :first-child {
+  flex: 1;
+}
+
+.groups button > span {
+  position: absolute;
+  inset: auto 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 12px;
+  padding: 40px 16px 10px;
+  text-align: left;
+  background: linear-gradient(transparent, rgba(16, 31, 69, 0.9) 75%);
+}
+
+.groups b {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.groups small {
+  font-size: inherit;
+}
+
+.groups button:hover:enabled > span {
+  background: linear-gradient(transparent, var(--navy-solid) 60%);
+}
+
+.groups button:disabled {
+  cursor: default;
+}
+
+/* ── One game ── */
+.list > :last-child {
+  display: flex;
+  flex: 1 0 auto;
+  flex-direction: column;
+}
+
+.list [data-quest-row] {
+  display: flex;
+  flex: 1 0 78px;
+  align-items: stretch;
+  max-height: 104px;
+  text-align: left;
+  border-radius: 0;
+}
+
+.list [data-quest-row] > :first-child {
+  flex: none;
+  width: 118px;
+}
+
+.list [data-quest-row] > span {
+  flex: 1;
+  align-self: center;
+  min-width: 0;
+  padding: 6px 16px;
+  overflow-wrap: anywhere;
+}
+
+.list [data-quest-row] > i {
+  flex: none;
+  align-self: center;
+  padding-right: 16px;
+  color: var(--isl-blue);
+}
+
+.list [data-quest-row]:hover {
+  background: var(--lift);
+}
+
+.list [data-state='done'] {
+  color: var(--isl-dim);
+}
+
+.list [data-state='done'] > :first-child {
+  opacity: 0.6;
+}
+
+.list [data-quest-row][aria-current] {
+  color: var(--isl-ink);
+  background: var(--isl-blue);
+}
+
+.list [data-quest-row][aria-current] > :first-child {
+  opacity: 1;
+}
+
+.list [data-quest-row][aria-current] > i {
+  color: inherit;
+}
+
+/* ── The way to its titles ── */
+.ladder {
+  display: grid;
+  grid-column: 1 / -1;
+}
+
+.ladder > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  min-width: 0;
+  padding-bottom: 14px;
+}
+
+.ladder > div > :not(.pieces) {
+  margin-right: 12px;
+}
+
+.ladder small {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.pieces {
+  display: flex;
+  align-self: stretch;
+  margin-bottom: 14px;
+}
+
+.pieces i {
+  flex: 1;
+  height: 12px;
+  margin-right: 3px;
+  background: rgba(134, 190, 255, 0.22);
+}
+
+.pieces i[data-full] {
+  background: var(--isl-blue);
+}
+
+@media (max-height: 680px) {
+  .stage > p {
+    top: 8px;
+  }
+
+  /* No room for both. */
+  .stage:has(> p) .ahead {
+    display: none;
+  }
+
+  .foot {
+    gap: 8px 16px;
+    padding: 64px 20px 14px;
+  }
+
+  .pieces {
+    margin-bottom: 6px;
+  }
+
+  .ladder > div {
+    padding-bottom: 6px;
+  }
+
+  .idea {
+    min-height: 60px;
+  }
+}

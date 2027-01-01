@@ -1,0 +1,97 @@
+.titles {
+  display: grid;
+  grid-template: minmax(0, 1fr) / 384px minmax(0, 1fr);
+  min-height: 0;
+  background: var(--navy-solid);
+}
+
+.titles aside {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  /* In the middle when there is room, and from the top when not. */
+  justify-content: safe center;
+  gap: 12px;
+  padding: 24px 0;
+  overflow: hidden auto;
+  text-align: center;
+  background: var(--lift);
+}
+
+.titles aside p {
+  margin: 0;
+  padding: 0 24px;
+}
+
+.titles aside small {
+  font-size: inherit;
+  color: var(--isl-dim);
+}
+
+.titles aside > button {
+  flex: none;
+  margin-top: 8px;
+}
+
+.figure {
+  flex: 0 1 auto;
+  height: 288px;
+  min-height: 96px;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.wall {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-rows: minmax(84px, 1fr);
+  align-content: start;
+  padding: 8px;
+  overflow: hidden auto;
+}
+
+.wall button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  padding: 4px 0;
+}
+
+.wall button:hover {
+  background: var(--lift);
+}
+
+.wall button[aria-pressed='true'] {
+  background: rgba(134, 190, 255, 0.24);
+}
+
+.wall button:focus-visible {
+  outline-offset: -3px;
+}
+
+@media (max-width: 1380px) {
+  .titles {
+    grid-template-columns: 336px minmax(0, 1fr);
+  }
+
+  .titles aside > [data-big] {
+    --z: 2;
+    font-size: 21px;
+  }
+
+  .wall {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-height: 680px) {
+  .titles aside {
+    gap: 6px;
+    padding: 12px 0;
+  }
+
+  .figure {
+    height: 192px;
+  }
+}

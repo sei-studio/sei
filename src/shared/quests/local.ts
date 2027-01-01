@@ -118,10 +118,14 @@ export function waitForName(l: Local, names_: readonly string[], deed: { by: str
 }
 /**
  * `name` null: none of these. A name they once said no to is taken at any time; a question about others stays open then. Returns what was
- * waiting and was the player's.
+ * waiting and was the player's. Null while nothing is asked takes the last name back, for a player who pressed the wrong one.
  */
 export function answerName(l: Local, name: string | null): { local: Local; proven: Proven[] } | null {
   const was = l.names.others.filter((n) => name === null || !same(n, name));
+  if (!l.ask && name === null) {
+    const last = l.names.me.at(-1);
+    return last === undefined ? null : { local: { ...l, names: { ...l.names, me: l.names.me.slice(0, -1), others: add(was, [last]) } }, proven: [] };
+  }
   if (!l.ask || (name !== null && !has(l.ask.names, name))) return name === null || !has(l.names.others, name) ? null : { local: { ...l, names: { ...l.names, me: add(l.names.me, [name]), others: was } }, proven: [] };
   const { names: asked, deeds } = l.ask;
   const others = asked.filter((n) => name === null || !same(n, name));

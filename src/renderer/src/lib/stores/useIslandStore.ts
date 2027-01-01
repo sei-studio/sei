@@ -20,7 +20,6 @@ import type { TownBuilding } from '@shared/town';
 /** The one small box open on the bare island, if any. */
 export type IslandBox =
   | { kind: 'quick-chat'; characterId: string }
-  | { kind: 'guild' }
   | { kind: 'workshop' }
   /** The player's own house: their look, or the settings. */
   | { kind: 'your-house' }

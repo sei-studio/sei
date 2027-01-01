@@ -1,6 +1,6 @@
 # The quest book of the island (T904)
 
-Quests, points and titles without the pages: what is in the book, how something is proven, and what a page asks. `src/shared/quests/` (pure), `src/main/quests/` (the service), the listeners in `src/bot/adapter/<game>/`, `window.sei.quests`. Only in a build with `VITE_SEI_ISLAND=1` and only while the island is the home.
+Quests, points and titles: what is in the book, how something is proven, what a page asks, and the pages. `src/shared/quests/` (pure), `src/main/quests/` (the service), `src/renderer/src/island/quests/` (the pages), the listeners in `src/bot/adapter/<game>/`, `window.sei.quests`. All words: `shared/quests/words.ts` and `lib/i18n/quests.ts`. Only in a build with `VITE_SEI_ISLAND=1` and only while the island is the home.
 
 The two rules above everything: **the app proves a quest, never a companion** (no model is asked, and none can say that something was done), and **nothing is locked behind it**. Points and titles are for looks.
 
@@ -18,11 +18,24 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 - `quests[].state`: `open`, `done`, or `needs` (nothing in this version can prove it; `needs` says why, `NEEDS_TEXT` has the words). Never draw a `needs` quest as something one can do: leave it out, or show it as not here yet.
 - `again: true` is a quest that was finished and opened again. `canReset` says whether to offer it (not for the days together). `who`: companions who got points for it. `progress` only where a quest has several parts.
 - `titles[]`: `won`, `open` or `needs`, with `progress`. `worn` is the one that is worn.
-- `ask` is not null when the app cannot know which person in a Minecraft world is the player. Ask once, "Which one is you?", with these names and "none of these". There can be a single name (somebody else than before was alone with the companions): then "Is this you?", yes is `iAm(name)`, no is `iAm(null)`. A no is not for ever: the same question may come back in a later sitting, when that person is alone with the companions again, and `iAm(name)` takes a name they said no to also when nothing is asked (an "undo" right after the answer, for example). What waited for the answer counts from when it happened. The names are only on this computer: do not put them into a report.
+- `ask` is not null when the app cannot know which person in a Minecraft world is the player. Ask once, "Which one is you?", with these names and "none of these". There can be a single name (somebody else than before was alone with the companions): then "Is this you?", yes is `iAm(name)`, no is `iAm(null)`. A no is not for ever: the same question may come back in a later sitting, when that person is alone with the companions again, and `iAm(name)` takes a name they said no to also when nothing is asked (an "undo" right after the answer, for example), and `iAm(null)` takes the last yes back then. What waited for the answer counts from when it happened. The names are only on this computer: do not put them into a report.
 - `onDone` with `past: true` is everything from before the book was opened the first time, or from a history that came along later with signing in, in one message. Say it once for all of them ("you did 14 of these already"), not 14 times.
-- **The words** are in `src/shared/quests/words.ts` (`QUEST_NAMES`, `TITLE_NAMES`, `CHAPTER_NAMES`, `NEEDS_TEXT`), in English, by id. The wording of the titles is not final: change it there and nowhere else, ids never. They are not in the dictionaries yet: whoever draws them puts them through `t()` and adds the six translations.
+- **The words** are in `src/shared/quests/words.ts` (`QUEST_NAMES`, `TITLE_NAMES`, `CHAPTER_NAMES`, `NEEDS_TEXT`), in English, by id. Change a wording there and in `lib/i18n/quests.ts` (one row a text, all six languages side by side) and nowhere else, ids never. `quests/quests.test.ts` fails when one is missing. Titles fit everyone: no form that is only for men or women where the language has another way.
 - Points and levels: `window.sei.islandAccount.look()` (`points` by companion) and `levelOf` in `shared/islandAccount/levels.ts`. `islandAccount.onChanged` fires after every change of the book.
 - Never say anything about a day that was missed. The book does not know about them.
+
+## The pages
+
+The guild on the island opens the view `{ kind: 'quests' }` (`QuestsPage.tsx`). Where one is in it (`tab`, `group`, `chapter`, `quest`, `title`) is part of the view, so the way back from a game finds it again.
+
+- **A look is two components and a plate.** `layouts.ts` names the book and the wall of titles, `mark.ts` how a title is drawn everywhere (corner, card, moment). They take the props of `parts.ts` and nothing else. What is next, the counts and the way to a title are in `model.ts`, sentences in `texts.ts`, where a quest leads in `go.ts`, pictures in `pictures.ts`. Another look replaces the components and leaves those alone.
+- **What is next** (`nextQuest`): what was opened again, then the first three steps, then the chapter of the quest that was done last.
+- **The guild's ideas** are the board of `shared/grow/quests.ts`. An idea that is done is handed in when the page shows it (`ideas.ts`), so the next day has a new one. There is no page yet to make, plant or give things, so `NOW` in `main/town/grow.ts` has `hands: false` and the guild asks for none of it; `first.give` has `needs: 'no_page'` for the same reason. Take both out with that page.
+- **Which player is you** is asked in the book and in its Minecraft chapter (`WhoAreYou.tsx`), nowhere else.
+- **The moment** (`news.ts`, `QuestMoment.tsx`): what was finished is kept in the settings (`island_seen.quests`) until the player is on the bare town, and told there once, before a new level. Never over a page, a call or a game. More than two at once, and everything from before the book, are one sentence.
+- **In her chat** (`chatRows.ts`) a finished quest is a quiet line between the messages. It comes from the book each time and is written nowhere: no transcript has it and no companion is told. Only on the island, and only what was done since the book is there.
+- A level is never a title (product call 261231).
+- The pictures in `quests/art` are put together from pieces of the island and of our games. No image model was asked for them.
 
 ## How it works
 
@@ -74,7 +87,7 @@ const off = window.sei.quests.onDone((d) => ...);    // { quests: [{ id, who }],
 
 ## Numbers
 
-`quest_completed` (quest, chapter, proof, points, companions), `quests_past_counted` (quests, titles), `title_earned`, `title_worn`, `quest_reset`, `quest_player_named` (answer), `quest_proof_ignored` (game, reason: `companion`, `stranger`, `creative`, `unknown_player`, or why a transcript could not be read; `bad_row`: a row in it was broken and left out), `quest_book_error` (op: `count`, `save`, or `lost` for a deed that was given up; error_class), each once in a run. Never a name or a text.
+`quest_completed` (quest, chapter, proof, points, companions), `quests_past_counted` (quests, titles), `title_earned`, `title_worn` (title_id), `quest_reset`, `quest_player_named` (answer), `quest_proof_ignored` (game, reason: `companion`, `stranger`, `creative`, `unknown_player`, or why a transcript could not be read; `bad_row`: a row in it was broken and left out), `quest_book_error` (op: `count`, `save`, or `lost` for a deed that was given up; error_class), each once in a run. Never a name or a text. Ids are sent with an underscore (`minecraft_diamond`): with a dot `analyticsText.ts` takes them for the address of a server. The pages add `island_part` with `part: 'quests'`.
 
 ## Known limits
 

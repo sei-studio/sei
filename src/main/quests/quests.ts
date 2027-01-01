@@ -27,6 +27,9 @@ export const GAP_MS = 20_000;
 /** What waits to be written down, and how often it is tried while its own profile is open. */
 const MOST_WAITING = 50, MOST_TRIES = 30;
 
+/** An id as the numbers take it (main/analyticsText.ts): with a dot it would look like the name of a server. */
+const codeOf = (id: string): string => id.replace('.', '_');
+
 export interface QuestPerson {
   id: string;
   name: string;
@@ -132,12 +135,12 @@ export class Quests {
   async reset(quest: string): Promise<{ code: BookCode; view: QuestBookView } | null> {
     const def = questDef(quest);
     const r = await this.change((s) => (def && canDoAgain(def) ? this.inBook(s, { do: 'reset', quest }) : ('not_finished' as const)));
-    if (r?.out === 'ok') this.w.report('quest_reset', { quest, chapter: def!.chapter });
+    if (r?.out === 'ok') this.w.report('quest_reset', { quest: codeOf(quest), chapter: def!.chapter });
     return r && { code: r.out, view: questView(r.book, r.local) };
   }
   async wear(title: string | null): Promise<{ code: BookCode; view: QuestBookView } | null> {
     const r = await this.change((s) => this.inBook(s, { do: 'wear', title }));
-    if (r?.out === 'ok') this.w.report('title_worn', { title: title ?? 'none' });
+    if (r?.out === 'ok') this.w.report('title_worn', { title_id: title ? codeOf(title) : 'none' });
     return r && { code: r.out, view: questView(r.book, r.local) };
   }
   private inBook(s: Saved, a: Parameters<typeof doInBook>[1]): BookCode {
@@ -187,9 +190,9 @@ export class Quests {
     else {
       for (const { quest, who } of done) {
         const q = questDef(quest)!;
-        this.w.report('quest_completed', { quest, chapter: q.chapter, proof: q.proof, points: q.points, companions: who.length });
+        this.w.report('quest_completed', { quest: codeOf(quest), chapter: q.chapter, proof: q.proof, points: q.points, companions: who.length });
       }
-      for (const title of titles) this.w.report('title_earned', { title });
+      for (const title of titles) this.w.report('title_earned', { title_id: codeOf(title) });
     }
     this.w.done({ quests: done.map((d) => ({ id: d.quest, who: d.who })), titles, past });
   }

@@ -7,7 +7,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { TOWN_BUILDINGS, type TownBuilding } from '@shared/town';
 import { useT } from '../lib/i18n';
 import { useIslandStore } from '../lib/stores/useIslandStore';
-import { MIN_TOP, moveTo, overSpot, useFollow, type Drawn, type Rect } from './follow';
+import { moveTo, overSpot, topOf, useFollow, type Drawn, type Rect } from './follow';
 import { spread } from './hud/spread';
 import { byJoining, housesOf, PLAYER_ID, residentOf, type PartyMember } from './people';
 import type { IslandScene } from './sceneFactory';
@@ -17,7 +17,7 @@ import styles from './Island.module.css';
 const PLACES: Partial<Record<TownBuilding, readonly [name: string, use: string]>> = {
   portal: ['Portal', 'Big games'],
   arcade: ['Arcade', 'Small games'],
-  guild: ['Guild', 'Your plans'],
+  guild: ['Guild', 'Quests'],
   campfire: ['Campfire', 'Calls'],
   tower: ['Tower', 'Backseat'],
   terminal: ['Terminal', 'New companions'],
@@ -63,7 +63,8 @@ export function TownPlaces({ party, scene, drawn, except, fresh, onPerson, onBui
     const shown = [...own.querySelectorAll<HTMLElement>('[data-place]')].filter((el) => el.dataset.shown || el === focus);
     // Somebody indoors stands nowhere: their name is in the middle then.
     const labels = shown.map((el) => ({ w: el.offsetWidth, h: el.offsetHeight, at: scene.screenPos(el.dataset.place ?? '') ?? { x: size.w / 2, y: size.h / 2 } }));
-    const spots = all ? spread(size, labels, controls(town), MIN_TOP) : labels.map((l) => overSpot(size, l, l.at, MIN_TOP));
+    const minTop = topOf(town);
+    const spots = all ? spread(size, labels, controls(town), minTop) : labels.map((l) => overSpot(size, l, l.at, minTop));
     shown.forEach((el, i) => moveTo(el, spots[i].x, spots[i].y));
   };
   useFollow(place, drawn);

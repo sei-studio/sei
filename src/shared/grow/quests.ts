@@ -13,6 +13,8 @@ import type { Tuning } from './tuning';
 
 /** Come with the app, and need no other game. */
 const BUILT_IN: readonly Kind[] = ['call', 'chess', 'draw', 'watch', 'four', 'fleet'];
+/** Done on a page of the island itself. */
+const BY_HAND: readonly QuestType[] = ['make', 'plant', 'give', 'wish'];
 /** Games that somebody wins. */
 const BOARDS: readonly Kind[] = ['chess', 'four', 'fleet'];
 export const EASY = 0;
@@ -102,6 +104,7 @@ export function canFinish(q: Draft & Partial<Pick<Quest, 'have' | 'marks'>>, g: 
   const here = new Set([...people.map((p) => p.id), ...unread]);
   if (here.size === 0 || (q.who && !here.has(q.who))) return false;
   if (q.kind && !BUILT_IN.includes(q.kind) && !recent(g, q.kind, GAME_DAYS)) return false;
+  if (!t.hands && BY_HAND.includes(q.type)) return false;
   switch (q.type) {
     case 'friends': return (q.have ?? 0) + [...here].filter((id) => !q.marks?.includes(id)).length >= q.need;
     case 'pair': return here.size > 1;
@@ -176,7 +179,7 @@ function firstBoard(g: Growth, people: readonly Person[], t: Tuning): void {
   const who = people[0]?.id;
   const q = (place: number, d: Draft): Quest => ({ id: g.quests.next++, day: g.clock.days, have: 0, marks: [], coins: t.pay[place], gives: place === LONGER ? { find: 'ribbon', finds: 4 } : {}, ...d });
   g.board[EASY] = q(EASY, { type: 'talk', who, need: 3 });
-  g.board[TOGETHER] = q(TOGETHER, { type: 'make', need: 1 });
+  g.board[TOGETHER] = q(TOGETHER, t.hands ? { type: 'make', need: 1 } : { type: 'friends', need: Math.min(2, people.length) });
   g.board[LONGER] = q(LONGER, { type: 'days', who, need: 2 });
 }
 

@@ -41,7 +41,7 @@ describe('what there is', () => {
     expect(Object.keys(QUEST_NAMES).sort()).toEqual(QUESTS.map((q) => q.id).sort());
     expect(Object.keys(TITLE_NAMES).sort()).toEqual(TITLES.map((t) => t.id).sort());
     expect(QUESTS.filter((q) => q.needs === 'stardew_mod')).toHaveLength(6);
-    expect(QUESTS.filter((q) => q.needs)).toHaveLength(6);
+    expect(QUESTS.filter((q) => q.needs)).toHaveLength(7);
     expect(TITLES.filter((t) => titleNeeds(t)).map((t) => t.id)).toEqual(['stardew.bronze', 'stardew.silver', 'stardew.gold', 'stardew.star', 'dst.star', 'all.star']);
   });
   it('never says of something it cannot prove that it is open', () => {
@@ -379,13 +379,15 @@ describe('the island', () => {
     const pc = new Pc();
     pc.do({ do: 'since', at: T }, T);
     pc.look({}, T + HOUR, { island: { people: [p, { ...p, id: 'd', own: false, given: true }], look: true, ideas: 0 } });
-    expect(['first.companion', 'first.house', 'first.give', 'first.look'].map((q) => Object.keys(pc.book.quests[q].who).sort())).toEqual([['a'], ['a', 'd'], ['d'], []]);
+    expect(['first.companion', 'first.house', 'first.look'].map((q) => Object.keys(pc.book.quests[q].who).sort())).toEqual([['a'], ['a', 'd'], []]);
     // Opened again: what stands there already is not done again.
-    for (const quest of ['first.companion', 'first.house', 'first.give', 'first.look']) pc.do({ do: 'reset', quest }, T + 2 * HOUR);
+    for (const quest of ['first.companion', 'first.house', 'first.look']) pc.do({ do: 'reset', quest }, T + 2 * HOUR);
     pc.look({}, T + 3 * HOUR, { island: { people: [{ ...p, given: true }], look: true, ideas: 0 } });
-    expect(['first.companion', 'first.house', 'first.give', 'first.look'].some((q) => pc.finished(q))).toBe(false);
+    expect(['first.companion', 'first.house', 'first.look'].some((q) => pc.finished(q))).toBe(false);
     pc.look({}, T + 5 * HOUR, { island: { people: [{ ...p, id: 'n', created: T + 4 * HOUR }], look: true, ideas: 0 }, live: [live('first.give', ['a'], T + 4 * HOUR)] });
-    expect(['first.companion', 'first.house', 'first.give'].every((q) => pc.finished(q))).toBe(true);
+    expect(['first.companion', 'first.house'].every((q) => pc.finished(q))).toBe(true);
+    // There is no page to give anything yet, so it is never open and never finished.
+    expect([pc.finished('first.give'), questView(pc.book, pc.local).quests.find((q) => q.id === 'first.give')!.state]).toEqual([false, 'needs']);
   });
 });
 
@@ -432,7 +434,9 @@ describe('which one is you', () => {
     const no: Local = { ...emptyLocal(), names: { me: ['Ben'], alone: [], others: ['Kai', 'Tom'] } };
     expect(answerName(no, 'kai')).toEqual({ local: { ...no, names: { me: ['Ben', 'kai'], alone: [], others: ['Tom'] } }, proven: [] });
     expect(answerName(no, 'Zoe')).toBeNull();
-    expect(answerName(no, null)).toBeNull();
+    // And a yes can be taken back.
+    expect(answerName(no, null)!.local.names).toEqual({ me: [], alone: [], others: ['Kai', 'Tom', 'Ben'] });
+    expect(answerName({ ...no, names: { ...no.names, me: [] } }, null)).toBeNull();
     const open = waitForName(no, ['Zoe'], { by: 'Zoe', id: 'minecraft.nether', who: 'a', at: T });
     expect(answerName(open, 'Kai')!.local).toMatchObject({ ask: open.ask, names: { others: ['Tom'] } });
   });

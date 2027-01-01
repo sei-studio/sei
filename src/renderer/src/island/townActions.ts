@@ -78,6 +78,11 @@ export function openLook(): void {
   ui().navigate({ kind: 'look' });
 }
 
+export function openQuests(tab?: 'titles'): void {
+  closeBox();
+  ui().navigate({ kind: 'quests', ...(tab ? { tab } : {}) });
+}
+
 /** Meet, create, import or browse. With a full party only browsing is left. */
 export function openTerminal(partyFull: boolean): void {
   if (partyFull) return openWorld();
@@ -161,6 +166,8 @@ export function openBuilding(id: TownBuilding, o: { party: readonly PartyMember[
       setBox({ kind: 'your-house' });
       return null;
     case 'guild':
+      openQuests();
+      return null;
     case 'workshop':
       setBox({ kind: id });
       return null;

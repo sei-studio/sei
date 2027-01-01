@@ -5,7 +5,7 @@
  * The app proves a quest, never the AI: every proof is something the app wrote down itself (a call, a game, a move on the board) or the
  * game said (Minecraft's own message). What nothing can prove today is `needs`, with the reason, and is never shown as open.
  *
- * Nothing in here opens or closes a feature. Points and titles are for looks.
+ * Nothing in here opens or closes a feature. Points and titles are for looks. A level is never a title (product call 261231).
  */
 
 export type Chapter = 'first' | 'company' | 'days' | 'minecraft' | 'stardew' | 'dst' | 'chess' | 'draw' | 'four' | 'fleet' | 'backseat';
@@ -14,8 +14,8 @@ export type Chapter = 'first' | 'company' | 'days' | 'minecraft' | 'stardew' | '
  * what the game itself says while it runs. `island`: what is on the island. `days`: days with something in the book.
  */
 export type Proof = 'talk' | 'session' | 'board' | 'game' | 'island' | 'days';
-/** `stardew_mod`: our farm mod does not say it yet. `not_proven`: nothing the game sends proves it. */
-export type Needs = 'stardew_mod' | 'not_proven';
+/** `stardew_mod`: our farm mod does not say it yet. `not_proven`: nothing the game sends proves it. `no_page`: it could be proven, but there is no page yet where one does it. */
+export type Needs = 'stardew_mod' | 'not_proven' | 'no_page';
 
 export interface QuestDef {
   id: string;
@@ -35,7 +35,7 @@ const mod = { needs: 'stardew_mod' } as const;
 export const QUESTS: readonly QuestDef[] = [
   ...rows('first', [
     ['write', 'talk', 10], ['call', 'talk', 10], ['play', 'session', 10], ['backseat', 'session', 10],
-    ['companion', 'island', 10], ['house', 'island', 10], ['give', 'island', 10], ['look', 'island', 10],
+    ['companion', 'island', 10], ['house', 'island', 10], ['give', 'island', 10, { needs: 'no_page' }], ['look', 'island', 10],
   ]),
   ...rows('company', [
     ['call', 'talk', 15], ['world', 'session', 15], ['met', 'session', 15], ['backseat', 'session', 15],
@@ -81,8 +81,6 @@ export type Rank = 'bronze' | 'silver' | 'gold' | 'star';
 export type TitleRule =
   | { chapter: Chapter; least: number }
   | { days: number }
-  /** This level or higher, with so many companions. */
-  | { level: number; with: number }
   | { ideas: number }
   /** The first quest of each of these chapters. */
   | { firsts: readonly Chapter[] }
@@ -116,7 +114,7 @@ export const TITLES: readonly TitleDef[] = [
     ...(STARS[c] ? [title(c, 'star', STARS[c])] : []),
   ]),
   title('island', 'bronze', { chapter: 'first', least: 6 }), title('island', 'silver', { days: 30 }), title('island', 'gold', { days: 100 }), title('island', 'star', { days: 365 }),
-  title('together', 'bronze', { chapter: 'company', least: 3 }), title('together', 'silver', { level: 6, with: 1 }), title('together', 'gold', { level: 4, with: 5 }), title('together', 'star', { level: 10, with: 1 }),
+  title('together', 'bronze', { chapter: 'company', least: 3 }),
   title('all', 'silver', { ideas: 50 }), title('all', 'gold', { firsts: GAMES }), title('all', 'star', { golds: true }),
 ];
 

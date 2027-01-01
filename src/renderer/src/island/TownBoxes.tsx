@@ -1,85 +1,22 @@
 /**
  * The small boxes a building opens when there is no screen for it (T845):
- * the guild, the workshop, an empty house and the player's own. They stand
+ * the workshop, an empty house and the player's own. They stand
  * over their building.
  */
 import React, { useEffect, useRef } from 'react';
 import type { Character } from '@shared/characterSchema';
-import type { HomeNextStep } from '@shared/homeNextStep';
-import {
-  launchHomeNextStep,
-  nameInSentence,
-  nextStepButtonLabel,
-  nextStepTarget,
-  trackNextStepShown,
-} from '../lib/homeNextStep';
 import { useT } from '../lib/i18n';
 import { profileKind, requestProfileFocus } from '../lib/profileRows';
 import { useAuthStore } from '../lib/stores/useAuthStore';
-import { useHomeNextStepStore } from '../lib/stores/useHomeNextStepStore';
-import { useIslandStore, type IslandBox } from '../lib/stores/useIslandStore';
+import type { IslandBox } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { Face } from './Face';
 import { IslandIcon } from './IslandIcon';
-import { freeSpot, MIN_TOP, moveTo, overSpot, useFollow, type Anchor, type Drawn, type Side } from './follow';
+import { freeSpot, moveTo, overSpot, topOf, useFollow, type Anchor, type Drawn, type Side } from './follow';
 import { focusLost, useMenu } from './keys';
 import type { BuildingRect } from './sceneFactory';
 import { openLook, openPage, openTerminal } from './townActions';
 import styles from './Island.module.css';
-
-/** What the guild has today: the plan or goal the classic home shows as "up next". */
-function Guild({ quest, party }: { quest: HomeNextStep | null; party: readonly Character[] }): React.ReactElement {
-  const t = useT();
-  const setBox = useIslandStore((s) => s.setBox);
-  const dismiss = useHomeNextStepStore((s) => s.dismiss);
-  const who = quest ? party.find((c) => c.id === quest.characterId) : undefined;
-  const shown = who ? quest : null;
-  useEffect(() => {
-    if (shown) trackNextStepShown(shown);
-  }, [shown]);
-  if (!shown || !who) {
-    return (
-      <div className={styles.place} role="group" aria-label={t('Guild')} data-island-box="guild">
-        <b>{t('Guild')}</b>
-        <p>{t('When you plan something with a companion, it shows up here.')}</p>
-      </div>
-    );
-  }
-  const name = nameInSentence(who.name);
-  return (
-    <div className={styles.place} role="group" aria-label={t('Guild')} data-island-box="guild" data-home-next-step={shown.source}>
-      <div className={styles.placeHead}>
-        <i className={styles.rowFace}>
-          <Face who={who} />
-        </i>
-        <b>{t('Up next with {name}', { name })}</b>
-      </div>
-      <p>{shown.text}</p>
-      <div className={styles.placeRow}>
-        <button
-          type="button"
-          className={styles.quiet}
-          onClick={() => {
-            dismiss(shown);
-            setBox(null);
-          }}
-        >
-          {t('Dismiss')}
-        </button>
-        <button
-          type="button"
-          className={styles.main}
-          onClick={() => {
-            setBox(null);
-            launchHomeNextStep(shown);
-          }}
-        >
-          {nextStepButtonLabel(nextStepTarget(shown), name, t)}
-        </button>
-      </div>
-    </div>
-  );
-}
 
 function YourHouse(): React.ReactElement {
   const t = useT();
@@ -142,18 +79,17 @@ function Workshop({ party, partyFull }: { party: readonly Character[]; partyFull
 }
 
 export interface PlaceBoxProps {
-  box: Extract<IslandBox, { kind: 'guild' | 'workshop' | 'empty-house' | 'your-house' }>;
+  box: Extract<IslandBox, { kind: 'workshop' | 'empty-house' | 'your-house' }>;
   party: readonly Character[];
   /** No free place: there are only companions to meet. */
   partyFull: boolean;
-  quest: HomeNextStep | null;
   anchor: Anchor;
   drawn: Drawn;
   /** The buildings on screen now: the box stays off their roofs. */
   roofs: () => readonly BuildingRect[];
 }
 
-export function PlaceBox({ box, party, partyFull, quest, anchor, drawn, roofs }: PlaceBoxProps): React.ReactElement {
+export function PlaceBox({ box, party, partyFull, anchor, drawn, roofs }: PlaceBoxProps): React.ReactElement {
   const t = useT();
   const ref = useRef<HTMLDivElement | null>(null);
   const side = useRef<Side>('over');
@@ -170,13 +106,13 @@ export function PlaceBox({ box, party, partyFull, quest, anchor, drawn, roofs }:
     const own = { w: el.offsetWidth, h: el.offsetHeight };
     const all = roofs();
     const about = 'at' in box ? box.at : box.kind;
-    const p = freeSpot(size, own, at, at.y + 40, all, { over: overSpot(size, own, at, MIN_TOP), home: all.find((b) => b.id === about), before: side.current });
+    const minTop = topOf(town);
+    const p = freeSpot(size, own, at, at.y + 40, all, { minTop, over: overSpot(size, own, at, minTop), home: all.find((b) => b.id === about), before: side.current });
     side.current = p.side;
     moveTo(el, p.x, p.y);
   }, drawn);
   return (
     <div ref={ref} className={styles.anchored} tabIndex={-1}>
-      {box.kind === 'guild' ? <Guild quest={quest} party={party} /> : null}
       {box.kind === 'your-house' ? <YourHouse /> : null}
       {box.kind === 'workshop' ? <Workshop party={party} partyFull={partyFull} /> : null}
       {box.kind === 'empty-house' ? (

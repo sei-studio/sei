@@ -403,6 +403,37 @@ i.sideFace {
   margin-left: -6px;
 }
 
+.worn {
+  display: flex;
+  min-width: 0;
+}
+
+.titles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 4px;
+}
+
+.panel .titles button {
+  display: flex;
+  min-width: 0;
+  padding: 4px;
+}
+
+.panel .titles button:hover {
+  background: var(--lift);
+}
+
+.panel .titles button[aria-pressed='true'] {
+  background: rgba(134, 190, 255, 0.24);
+}
+
+.panel .allTitles {
+  align-self: flex-start;
+  margin-left: -18px;
+  color: var(--isl-blue);
+}
+
 /* The pencil stands behind the name, however long that is. */
 .head .mine {
   -webkit-line-clamp: 4;

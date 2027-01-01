@@ -38,6 +38,7 @@ const RETURN_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>([
   'credits',
   'arcade',
   'portal',
+  'quests',
 ]);
 /** Passing through these keeps the older Back place (call, game, receipt). */
 const PASSING_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['voice-call', 'draw', 'receipt']);
@@ -45,7 +46,7 @@ const PASSING_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['voice-c
 const RAIL_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['chat']);
 export const RAIL_W = 64;
 /** What is chosen on these pages is part of the view, and choosing is no step either. */
-const PLACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['arcade', 'portal']);
+const PLACE_VIEWS: ReadonlySet<View['kind']> = new Set<View['kind']>(['arcade', 'portal', 'quests']);
 
 export function placeOf(s: { view: View; homeTab: HomeTab }): Place {
   return { view: s.view, world: s.view.kind === 'home' && s.homeTab === 'world' };

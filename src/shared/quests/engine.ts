@@ -4,7 +4,7 @@
  * number that grows. So a crash in between, a second look and a second computer never count anything twice.
  */
 import { dateOf, DAY, MOST_MINUTES } from '../grow';
-import { daysHere, doAllInBook, doInBook, isFinished, isId, levelOf, pointsWith, TALK_A_DAY, type Book, type GameAction } from '../islandAccount';
+import { daysHere, doAllInBook, doInBook, isFinished, isId, TALK_A_DAY, type Book, type GameAction } from '../islandAccount';
 import { MAX_COMPANION_SLOTS } from '../characterSchema';
 import { questDef, QUESTS, titleNeeds, TITLES, type TitleDef } from './defs';
 import type { Facts, Proven, Sit } from './facts';
@@ -337,12 +337,6 @@ export function titleProgress(b: Book, t: TitleDef): { have: number; of: number 
   if ('golds' in r) {
     const golds = TITLES.filter((x) => x.rank === 'gold');
     return { have: golds.filter((x) => x.id in b.titles).length, of: golds.length };
-  }
-  if ('level' in r) {
-    const who = new Set([...Object.keys(b.talk), ...Object.keys(b.today), ...Object.values(b.quests).flatMap((q) => Object.keys(q.who))]);
-    const levels = [...who].map((id) => levelOf(pointsWith(b, id)).level);
-    // With one it is their level that goes up, with several how many have it.
-    return r.with === 1 ? { have: Math.max(0, ...levels), of: r.level } : { have: levels.filter((n) => n >= r.level).length, of: r.with };
   }
   return { have: t.id in b.titles ? 1 : 0, of: 1 };
 }

@@ -10,6 +10,7 @@ import { islandDesktopNews, setIslandDesktop, useIslandDesktop } from '../lib/st
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { titleName } from './hud/titles';
+import { TitleMark } from './quests/mark';
 import { useIslandAccount } from './hud/useIslandAccount';
 import { IslandIcon, type IslandIconName } from './IslandIcon';
 import type { PartyMember } from './people';
@@ -64,14 +65,15 @@ function Small({ icon, label, name, onClick, open, isNew, pressed }: SmallProps)
 
 function You({ playerName }: { playerName: string }): React.ReactElement {
   const t = useT();
-  const title = titleName(useIslandAccount((s) => s.view?.book.worn.is));
+  const worn = useIslandAccount((s) => s.view?.book.worn.is);
+  const title = titleName(worn);
   const open = useIslandStore((s) => s.box?.kind === 'card');
   return (
-    <button type="button" className={styles.you} onClick={toggleCard} aria-label={[playerName, title && t(title), t('Your card')].filter(Boolean).join(', ')} aria-expanded={open} data-key="you" data-hud>
+    <button type="button" className={styles.you} onClick={toggleCard} aria-label={[playerName, title && t(title), t('Your card')].filter(Boolean).join(', ')} aria-expanded={open} data-key="you" data-titled={title ? '' : undefined} data-hud>
       <PlayerFace />
       <span>
         <b>{playerName}</b>
-        {title ? <small>{t(title)}</small> : null}
+        {worn && title ? <TitleMark title={worn} /> : null}
       </span>
       <span className={styles.tip} aria-hidden="true" data-hud>
         {t('Your card')}

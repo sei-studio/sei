@@ -34,7 +34,7 @@ export const QUEST_NAMES: Readonly<Record<string, string>> = {
   'days.d365': '365 days here',
   'minecraft.world': 'Walk into a world together',
   'minecraft.sleep': 'Sleep through a night',
-  'minecraft.iron_pick': 'Make a pickaxe of iron together',
+  'minecraft.iron_pick': 'Make an iron pickaxe together',
   'minecraft.tame': 'Tame an animal',
   'minecraft.diamond': 'Find a diamond together',
   'minecraft.nether': 'Step into the Nether',
@@ -50,7 +50,7 @@ export const QUEST_NAMES: Readonly<Record<string, string>> = {
   'stardew.floor120': 'Stand at the bottom of the mine',
   'dst.wild': 'Step into the wild together',
   'dst.fire': 'Sit by a fire together when the dark comes',
-  'dst.machine': 'Put up a thinking machine together',
+  'dst.machine': 'Build a Science Machine together',
   'dst.meal': 'Cook a proper meal together',
   'dst.winter': 'See winter come together',
   'dst.back': 'Come back from the dead',
@@ -109,11 +109,12 @@ export const TITLE_NAMES: Readonly<Record<string, string>> = {
   'fleet.bronze': 'Tide Corsair', 'fleet.silver': 'Stormcaptain', 'fleet.gold': 'The Unsinkable', 'fleet.star': 'Ghost Admiral',
   'backseat.bronze': 'Herald of the Front Row', 'backseat.silver': 'Screenwalker', 'backseat.gold': 'Voyager of Ten Worlds',
   'island.bronze': 'Pathfinder', 'island.silver': 'Hearthkeeper', 'island.gold': 'Elder of the Isle', 'island.star': 'The Evergreen',
-  'together.bronze': 'Company Captain', 'together.silver': 'Knight of One Oath', 'together.gold': 'Beloved of the Isle', 'together.star': 'Fatebound',
+  'together.bronze': 'Company Captain',
   'all.silver': 'Daybringer', 'all.gold': 'Wayfarer of Worlds', 'all.star': 'Legend of the Guild',
 };
 
 export const NEEDS_TEXT: Readonly<Record<Needs, string>> = {
   stardew_mod: 'Our farm helper cannot see this yet.',
   not_proven: 'Not in this version yet.',
+  no_page: 'Not in this version yet.',
 };

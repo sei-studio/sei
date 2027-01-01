@@ -301,8 +301,7 @@ img.youFace {
   min-width: 0;
 }
 
-.you b,
-.you small {
+.you > span > b {
   display: block;
   overflow: hidden;
   font-size: inherit;
@@ -311,12 +310,18 @@ img.youFace {
   white-space: nowrap;
 }
 
-.you b {
+.you > span > b {
   font-weight: 700;
 }
 
-.you small {
-  color: var(--isl-dim);
+/* With a title: a larger face, and the title under the name. The box ends over TITLED_TOP (follow.ts). */
+.you[data-titled] .youFace {
+  width: 92px;
+  height: 92px;
+}
+
+.you[data-titled] > span > b {
+  margin-bottom: 2px;
 }
 
 /* Not on this computer yet: muted, like the classic card. */

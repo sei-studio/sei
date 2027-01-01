@@ -1,4 +1,5 @@
 /** The quest book with real files: transcripts as the app writes them, the island's own account file, and a new start in between. */
+import { analyticsString } from '../analyticsText';
 import { EventEmitter } from 'node:events';
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
@@ -19,6 +20,8 @@ vi.mock('../paths', () => ({ getActiveScope: () => 'local', paths: {} }));
 const MIN = 60_000, HOUR = 60 * MIN;
 const T0 = Date.UTC(2026, 11, 7, 18);
 let root = '', now = T0, scope = 'local', turn = 0, switching = false;
+/** Every number arrives as it was sent: analyticsText.ts takes out whatever could be a text or an address. */
+const sent = (p: Record<string, unknown>): void => { for (const [k, v] of Object.entries(p)) if (typeof v === 'string') expect(analyticsString(k, v), k).toBe(v); };
 let people: QuestPerson[], growth: Growth | null, reports: [string, Record<string, unknown>][], told: QuestsDone[];
 let account: IslandAccount, q: Quests;
 
@@ -30,7 +33,7 @@ function start(): void {
   const memoryDir = (id: string): string => path.join(root, scope, 'memory', id);
   q = new Quests({
     account: () => account, begun: () => readFile(path.join(root, scope, 'island', 'account.json')).then(() => true, () => false), people: async () => people, mcNames: (n) => [n], hasLook: async () => false, growth: async () => growth,
-    memoryDir, rows: (id, from) => rowsSince(path.join(memoryDir(id), 'chat.jsonl'), from), done: (d) => told.push(d), report: (e, p) => reports.push([e, p]), now: () => now, tz: () => 0,
+    memoryDir, rows: (id, from) => rowsSince(path.join(memoryDir(id), 'chat.jsonl'), from), done: (d) => told.push(d), report: (e, p) => { sent(p); reports.push([e, p]); }, now: () => now, tz: () => 0,
   });
   q.show(true);
 }
@@ -107,7 +110,7 @@ describe('the past', () => {
     await play('marv', 'Draw!', 5, { draw: { done: true, won: true, shown: '1', guess: '1' } });
     expect(await state('draw.win')).toBe('done');
     expect(told.at(-1)!.past).toBe(false);
-    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest)).toContain('draw.end');
+    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest)).toContain('draw_end');
   });
 });
 
@@ -218,7 +221,7 @@ describe('the pages', () => {
     later(MIN);
     await deed('diamond', 'Kai', ['Kai']);
     expect(await state('minecraft.diamond')).toBe('done');
-    expect(reports.filter(([e]) => e === 'quest_reset' || e === 'title_worn')).toEqual([['title_worn', { title: 'minecraft.bronze' }], ['quest_reset', { quest: 'minecraft.diamond', chapter: 'minecraft' }]]);
+    expect(reports.filter(([e]) => e === 'quest_reset' || e === 'title_worn')).toEqual([['title_worn', { title_id: 'minecraft_bronze' }], ['quest_reset', { quest: 'minecraft_diamond', chapter: 'minecraft' }]]);
   });
   it('have nothing of another account', async () => {
     await deed('diamond', 'Kai', ['Kai']);
@@ -368,12 +371,12 @@ describe('a deed that cannot be written down now (T904 review)', () => {
   it('waits while the account is being opened, and keeps its time', async () => {
     switching = true;
     await deed('diamond', 'Kai', ['Kai']);
-    await q.gave('marv');
+    await deed('nether', 'Kai', ['Kai']);
     turn++;
     switching = false;
     later(MIN);
-    expect([await at('minecraft.diamond'), await at('first.give')]).toEqual([T0, T0]);
-    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest).sort()).toEqual(['first.give', 'minecraft.diamond']);
+    expect([await at('minecraft.diamond'), await at('minecraft.nether')]).toEqual([T0, T0]);
+    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest).sort()).toEqual(['minecraft_diamond', 'minecraft_nether']);
   });
   it('waits when the disk is full, in its order, and says so once', async () => {
     const full = vi.spyOn(account, 'quests').mockRejectedValue(Object.assign(new Error('no space'), { code: 'ENOSPC' }));

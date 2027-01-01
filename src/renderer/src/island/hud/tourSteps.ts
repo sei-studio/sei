@@ -27,7 +27,7 @@ export const STEPS: readonly TourStep[] = [
   { id: 'workshop', at: 'workshop', lit: ['workshop'], doneBy: ['workshop', 'character'] },
   { id: 'backseat', at: 'tower', lit: ['tower'], keys: ['call'], doneBy: ['call', 'voice-call', 'share-screen'] },
   { id: 'play', at: 'portal', lit: ['portal', 'arcade'], keys: ['play'], doneBy: ['portal', 'arcade', 'games-picker'], wide: true },
-  { id: 'guild', at: 'guild', lit: ['guild'], doneBy: ['guild'] },
+  { id: 'guild', at: 'guild', lit: ['guild'], doneBy: ['quests'] },
   { id: 'end', at: 'yourHouse', lit: ['yourHouse'], keys: ['help'] },
 ];
 
