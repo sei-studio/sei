@@ -54,6 +54,12 @@ main (src/main/seilink/host/seilinkHost.ts)        host (hostEntry.ts, same bina
   `--test` also builds `native/seilink/out/seilink_test.node` (synthetic
   clicks for CI), never shipped.
 
+- The same host also shows the island ([`island-desktop.md`](island-desktop.md)):
+  `--seilink-page=island`, its own folder (`IslandDesktopHost`) and its own
+  session beside this one. `hostProcess.ts` starts both. On Windows each window
+  carries the property `SeiDesktopWindow`, and the check for what lies between
+  it and the icons skips marked windows.
+
 ## Supervisor (supervisor.ts)
 
 - Restart backoff 0, 0.5, 1, 2 s ... capped at 10 s; a host up for 20 s

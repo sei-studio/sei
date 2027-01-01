@@ -129,6 +129,8 @@ describe('kickReasonCode', () => {
     // /kick <bot> <reason> arrives as literal text, so a host can type
     // something shaped like a translation key. Only vanilla keys get through.
     expect(kickReasonCode('disconnect.jenny_smith_go_home')).toBe('other')
+    // A server can also send a key of its own making (270102).
+    expect(kickReasonCode({ translate: 'disconnect.our_cozy_island' })).toBe('other_key')
     expect(kickReasonCode('bye multiplayer.disconnect.jenny_smith')).toBe('other')
     expect(kickReasonCode({ text: 'disconnect.bob_lives_at_12' })).toBe('other')
     expect(kickReasonCode(JSON.stringify({ text: 'multiplayer.disconnect.jenny' }))).toBe('other')

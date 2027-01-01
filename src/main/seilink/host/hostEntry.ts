@@ -70,6 +70,13 @@ if (!args) {
   process.exit(2);
 }
 const ARGS = args!;
+/**
+ * 270102 (T904): this host shows the island (src/main/islandDesktop), not a room. The window, where it
+ * hangs and when it rests are the same; there is nothing to press, and the battery saver stops it too.
+ */
+const ISLAND = ARGS.page === 'island';
+/** How often the battery saver is asked about. */
+const SAVER_POLL_MS = 15_000;
 const TOKEN = process.env.SEI_SEILINK_TOKEN ?? '';
 delete process.env.SEI_SEILINK_TOKEN;
 
@@ -171,6 +178,8 @@ let workerWMissingAccepted = false;
  */
 let shellLost = false;
 let room: SeilinkHostRoom | null = null;
+/** The island host: the town as main last said it. */
+let town: unknown = null;
 /** The player is chatting with her or just clicked her (main decides; RoomAvatar holds her seated). */
 let busy = false;
 /** 261119: her arrival as main last said it (replayed to the page on ready, before her room). */
@@ -324,6 +333,10 @@ function onCommand(m: ToHost): void {
       toPage(CH.arrival, a);
       break;
     }
+    case 'town':
+      town = m.town;
+      toPage(CH.town, town);
+      break;
     case 'set-paused':
       held = m.paused === true;
       activity.set({ held });
@@ -479,8 +492,9 @@ async function readPageDpr(): Promise<void> {
 function pagePaths(): { preload: string; page: { url: string } | { file: string } } {
   const root = app.getAppPath();
   const preload = path.join(root, 'dist', 'preload', 'seilinkHost.cjs');
+  const html = ISLAND ? 'island-desktop.html' : 'seilink-host.html';
   const devUrl = !app.isPackaged ? process.env.ELECTRON_RENDERER_URL : undefined;
-  return { preload, page: devUrl ? { url: `${devUrl.replace(/\/$/, '')}/seilink-host.html` } : { file: path.join(root, 'dist', 'renderer', 'seilink-host.html') } };
+  return { preload, page: devUrl ? { url: `${devUrl.replace(/\/$/, '')}/${html}` } : { file: path.join(root, 'dist', 'renderer', html) } };
 }
 
 async function createRoomWindow(): Promise<BrowserWindow> {
@@ -505,7 +519,7 @@ async function createRoomWindow(): Promise<BrowserWindow> {
     // Windows: no resize frame at all. With it, the attached child kept an 8 px non-client
     // strip left and right, and the page measured her box 8 px off (CI 261104).
     thickFrame: false,
-    title: 'Sei room',
+    title: ISLAND ? 'Sei island' : 'Sei room',
     backgroundColor: '#101114',
     webPreferences: {
       preload,
@@ -568,6 +582,7 @@ ipcMain.on(CH.ready, (e) => {
   void readPageDpr();
   if (arrival) e.sender.send(CH.arrival, arrival);
   if (room) e.sender.send(CH.room, room);
+  if (town) e.sender.send(CH.town, town);
 });
 
 ipcMain.on(CH.arrived, (e, raw: unknown) => {
@@ -632,6 +647,7 @@ function reportFirstFrame(): void {
   }
   const v = verifyNow();
   const a = activity.current;
+  log(`first picture (${v.ok ? 'in place' : v.reasons.join(',')})`);
   send({ type: 'first-frame', sinceStartMs: Date.now() - T0, verified: v.ok, hidden: v.hidden, covered: a.covered, paused: a.paused, reasons: v.reasons });
 }
 
@@ -720,8 +736,33 @@ function sendFacts(when: 'start' | 'first_frame' | 'gpu_update' | 'display' = 's
 const MAC_PANEL_EDGE_INSET = 12;
 let lastPanelKey = '';
 
+/** macOS 26 rounds its windows so much that a zoomed one leaves the corners of the work area free: they never counted as covered (CI 270102). */
+const WORK_AREA_INSET = 48;
+/**
+ * The island has nothing to press. macOS: a clear panel over the work area that lets every click
+ * through, because a zoomed window never hides the whole island (menu bar and Dock stay); when the
+ * panel is hidden, so is all of the island that matters.
+ */
+function watchWorkArea(): void {
+  if (!IS_MAC || !attached) return;
+  const { workArea: wa } = geom();
+  const i = WORK_AREA_INSET;
+  const visible = (addon as SeilinkMacAddon).hitPanel({ x: wa.x + i, y: wa.y + i, w: wa.width - 2 * i, h: wa.height - 2 * i, passive: true }, 0);
+  activity.set({ hasPanel: true, panelVisible: visible });
+}
+
+function pollSaver(): void {
+  if (!addon || addon.platform === 'fake') return;
+  try {
+    activity.set({ saver: addon.powerSaver?.() === true });
+  } catch {
+    /* not known: it counts as off */
+  }
+}
+
 function applyHitRect(): void {
   if (!addon) return;
+  if (ISLAND) return watchWorkArea();
   const g = geom();
   const b = g.bounds;
   // Page CSS px to DIP screen coordinates (macOS: points, the same as CSS px).
@@ -1194,7 +1235,7 @@ void app
     if (IS_WIN) {
       const a = addon as SeilinkWinAddon;
       clicksDblMs(a.doubleClickMs());
-      a.watchStart(onNativeEvent);
+      a.watchStart(onNativeEvent, !ISLAND);
     } else if (IS_MAC) {
       const m = addon as SeilinkMacAddon;
       clicksDblMs(m.doubleClickMs());
@@ -1212,7 +1253,10 @@ void app
     setInterval(heartbeat, 1000);
     heartbeat();
     sendFacts('start');
-    setInterval(pollHover, HOVER_POLL_MS);
+    if (ISLAND) {
+      pollSaver();
+      setInterval(pollSaver, SAVER_POLL_MS);
+    } else setInterval(pollHover, HOVER_POLL_MS);
     // 261110: GPU facts again when Chromium learns more, at most every 5 s; a lost GPU process
     // is counted (after a few, Chromium composites in software for good).
     let lastGpuFacts = 0;

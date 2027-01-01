@@ -13,14 +13,14 @@ export const TAGS = ['night', 'sea', 'snow', 'forest', 'flowers', 'machine', 'co
 export type Tag = (typeof TAGS)[number];
 
 /** What two of them did together. The app writes all of these down already (main/town/growFacts.ts). */
-export const KINDS = ['chat', 'call', 'watch', 'world', 'farm', 'wild', 'chess', 'draw'] as const;
+export const KINDS = ['chat', 'call', 'watch', 'world', 'farm', 'wild', 'chess', 'draw', 'four', 'fleet'] as const;
 export type Kind = (typeof KINDS)[number];
 
 /** What is brought home from it. Each is a material things can be made of. */
 export const FINDS = ['ribbon', 'glass', 'ore', 'seed', 'amber', 'marble', 'paint'] as const;
 export type Find = (typeof FINDS)[number];
 export const FIND_OF: Record<Kind, Find> = {
-  chat: 'ribbon', call: 'ribbon', watch: 'glass', world: 'ore', farm: 'seed', wild: 'amber', chess: 'marble', draw: 'paint',
+  chat: 'ribbon', call: 'ribbon', watch: 'glass', world: 'ore', farm: 'seed', wild: 'amber', chess: 'marble', draw: 'paint', four: 'marble', fleet: 'glass',
 };
 /** The colour the drawing side recolours a part to when it is made of this. */
 export const FIND_COLOUR: Record<Find, string> = {

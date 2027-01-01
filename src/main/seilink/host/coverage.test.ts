@@ -64,3 +64,10 @@ describe('clipRect', () => {
     expect(clipRect({ x: 1100, y: 100, w: 50, h: 50 }, area)).toBeNull();
   });
 });
+
+describe('the island on the desktop (T904)', () => {
+  it('rests on the battery saver, and comes back after it', () => {
+    expect(computeActivity({ ...INITIAL_INPUTS, saver: true }, 30)).toEqual({ covered: false, paused: true, fps: 0, reason: 'saver' });
+    expect(computeActivity({ ...INITIAL_INPUTS, saver: false }, 30).fps).toBe(30);
+  });
+});

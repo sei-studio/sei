@@ -354,10 +354,10 @@ export function classifyRendererError(err: unknown): { class: ErrorClass; copy: 
   if (/keychain|safestorage|encryption.*unavailable|decrypt/i.test(lower)) {
     return { class: 'KEYCHAIN_LOCKED', copy: t(ERROR_COPY.KEYCHAIN_LOCKED) };
   }
-  if (/invalid.*api.*key|401|unauthorized|x-api-key/i.test(lower)) {
+  if (/invalid.*api.*key|(?<!\d)401(?!\d)|unauthorized|x-api-key/i.test(lower)) {
     return { class: 'INVALID_API_KEY', copy: errorCopyText('INVALID_API_KEY') };
   }
-  if (/429|rate.?limit|throttl/i.test(lower)) {
+  if (/(?<!\d)429(?!\d)|rate.?limit|throttl/i.test(lower)) {
     return { class: 'RATE_LIMITED', copy: t(ERROR_COPY.RATE_LIMITED) };
   }
   if (/enotfound|enetunreach|getaddrinfo|dns|offline|fetch failed/i.test(lower)) {

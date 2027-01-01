@@ -159,6 +159,8 @@ export interface SeilinkHostBridge {
   onRoom(cb: (room: SeilinkHostRoom) => void): () => void;
   /** The player is chatting with her or just clicked her: she holds still in her seat. */
   onBusy(cb: (busy: boolean) => void): () => void;
+  /** 270102: the island host's page: the town as it is now (IslandDesktopTown). */
+  onTown?(cb: (town: unknown) => void): () => void;
   /** The frame cap now: 0 while covered, locked or asleep. */
   onFps(cb: (fps: number) => void): () => void;
   /** A click on her (after the double-click wait), a double click, or a drag stroke. */

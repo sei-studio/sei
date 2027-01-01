@@ -32,6 +32,7 @@ import { markBoot, onBootMark } from './bootTiming.js'
 import { ConfigSchema, GAME_KINDS } from './config.js'
 import { applyLlmInit } from './llmInit.js'
 import { preparePackLoader } from './packLoader.js'
+import { crashFacts } from './crashFacts.js'
 import { start as startBrain } from './brain/index.js'
 import { normalizePalette } from './brain/faceExpressions.js'
 import { sessionActionStats, llmMetaFromConfig } from './brain/actionStats.js'
@@ -615,6 +616,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: `Could not load the ${game} game runtime: ${String((err && err.message) || err)}`,
+      crash: crashFacts(err, 'module_load'),
     })
     return
   }
@@ -673,6 +675,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: 'persona expansion missing — re-save the character in the GUI to populate persona.expanded',
+      crash: crashFacts(null, 'persona_missing'),
     })
     return
   }
@@ -777,6 +780,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: `Config validation failed: ${String((err && err.message) || err)}`,
+      crash: crashFacts(err, 'config_parse'),
     })
     return
   }
@@ -977,6 +981,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: String((err && err.message) || err),
+      crash: crashFacts(err),
     })
   }
 }
@@ -1066,6 +1071,7 @@ if (process.parentPort) {
         type: 'error',
         error: 'BOT_CRASH',
         message: `${label}: ${stack.split('\n')[0]}`,
+        crash: crashFacts(err),
       })
     } catch {}
     // 50ms grace so the lifecycle postMessage and stderr buffers can flush

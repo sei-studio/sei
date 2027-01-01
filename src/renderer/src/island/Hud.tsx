@@ -6,6 +6,7 @@
 import React from 'react';
 import { UpdateRailButton } from '../components/UpdateRailButton';
 import { useT } from '../lib/i18n';
+import { islandDesktopNews, setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { titleName } from './hud/titles';
@@ -86,7 +87,22 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
   const showRail = useIslandStore((s) => s.showRail);
   const unread = useIslandAccount((s) => s.view?.unread ?? 0);
   const navigate = useUiStore((s) => s.navigate);
+  const desk = useIslandDesktop();
   const quick = box === 'quick-chat';
+  // Switched on here: says so when it is there, or why it is not.
+  const asked = React.useRef(false);
+  const news = islandDesktopNews(desk);
+  React.useEffect(() => {
+    if (!asked.current || !news) return;
+    asked.current = false;
+    say(t(news));
+  }, [news, say, t]);
+  const onDesktop = (): void => {
+    const on = !desk?.on;
+    asked.current = on;
+    void setIslandDesktop({ on, via: 'town' });
+    if (!on) say(t('The island left your desktop.'));
+  };
 
   return (
     <>
@@ -103,6 +119,7 @@ export function Hud({ party, playerName, onView, say }: HudProps): React.ReactEl
           <>
             <Small icon="letter" label={t('Letters')} name={unread ? t('Letters, {n} new', { n: unread }) : undefined} onClick={toggleLetters} open={box === 'letters'} isNew={unread > 0} />
             <Small icon="view" label={t('View angle')} name={t('Flat or diagonal view')} onClick={onView} />
+            {desk?.supported ? <Small icon="desktop" label={t('Desktop')} name={t('Show island on desktop')} onClick={onDesktop} pressed={desk.on} /> : null}
             <Small icon="settings" label={t('Settings')} onClick={() => navigate({ kind: 'settings' })} />
             <Small icon="help" label={t('Labels')} name={t('Show all labels')} onClick={toggleLabels} pressed={labels} />
           </>

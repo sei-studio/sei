@@ -13,6 +13,8 @@
  * never the server's kick text.
  */
 import type { BotStatus, SessionEndReason } from '../shared/ipc';
+import type { CrashCause } from './crashCause';
+import { reportableErrorClass } from './errorFacts';
 
 const REASONS: ReadonlySet<SessionEndReason> = new Set<SessionEndReason>([
   'user_stop',
@@ -49,6 +51,10 @@ export interface SessionEndProps {
    * stop, user_stop, ...). The reason stays world_closed.
    */
   wait_end?: string;
+  /** T915: why the bot process died (closed lists, see crashCause.ts). */
+  crash_code?: string;
+  crash_class?: string;
+  crash_stage?: string;
 }
 
 function isReason(r: unknown): r is SessionEndReason {
@@ -92,7 +98,7 @@ export function sessionEndProps(
   ctx: { accountTeardown?: boolean } = {},
 ): SessionEndProps {
   if (status.kind === 'error') {
-    const props: SessionEndProps = { reason: errorEndReason(status), error_class: status.error };
+    const props: SessionEndProps = { reason: errorEndReason(status), error_class: reportableErrorClass(status.error) };
     const kick =
       typeof status.kickCode === 'string' && KICK_CODE_RE.test(status.kickCode)
         ? status.kickCode
@@ -102,6 +108,10 @@ export function sessionEndProps(
             ? 'unverified_username'
             : undefined;
     if (kick) props.kick_code = kick;
+    if (status.crash) {
+      const { crash_code, crash_class, crash_stage } = status.crash as CrashCause;
+      Object.assign(props, { crash_code, crash_class, crash_stage });
+    }
     return props;
   }
   if (ctx.accountTeardown) return { reason: 'account_switch' };

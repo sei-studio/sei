@@ -53,7 +53,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   q.show(false);
-  await rm(root, { recursive: true, force: true });
+  await rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 /** Somebody is in the world on these days, as the companion's own listener tells it. Winter is from day 21 to 35. */

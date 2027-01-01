@@ -2,7 +2,7 @@
  * What the guild asks for (T845). Three requests at a time and sometimes something new to try: one that is easy today, one to do
  * together, one that takes longer. What was begun waits as long as it takes. A place is filled again on the next day, so nothing is won by
  * doing the same thing all day. Only what the app can count is asked for (main/town/growFacts.ts), and only games somebody has played already;
- * calls, screen sharing, chess and drawing come with the app, so those can be suggested as new. Nothing is asked for that this player cannot
+ * calls, screen sharing, drawing and the board games come with the app, so those can be suggested as new. Nothing is asked for that this player cannot
  * finish now (`canFinish`), and what cannot be finished any more makes room.
  */
 import { DAY_KINDS, type Person, type Sitting } from './facts';
@@ -12,7 +12,9 @@ import { fitOf, hash, type Taste } from './taste';
 import type { Tuning } from './tuning';
 
 /** Come with the app, and need no other game. */
-const BUILT_IN: readonly Kind[] = ['call', 'chess', 'draw', 'watch'];
+const BUILT_IN: readonly Kind[] = ['call', 'chess', 'draw', 'watch', 'four', 'fleet'];
+/** Games that somebody wins. */
+const BOARDS: readonly Kind[] = ['chess', 'four', 'fleet'];
 export const EASY = 0;
 export const TOGETHER = 1;
 export const LONGER = 2;
@@ -28,7 +30,7 @@ const STALE: readonly number[] = [3, 7, Infinity, 14];
 
 /** Done within this many days of the island. */
 const recent = (g: Growth, k: Kind, days: number): boolean => (g.did[k] ?? 0) > 0 && g.clock.age - (g.last[k] ?? -999) <= days;
-const sittings = (k: Kind): boolean => k === 'chess' || k === 'draw';
+const sittings = (k: Kind): boolean => BOARDS.includes(k) || k === 'draw';
 
 /** The one who was asked for longest ago, among those who are here. */
 function whoNext(g: Growth, people: readonly Person[], n: number): string | undefined {
@@ -74,7 +76,7 @@ function drafts(place: number, g: Growth, people: readonly Person[], who: string
     out.push({ type: 'days', who, need: g.quests.long < 2 ? 2 : 3 });
     for (const k of known) if (!sittings(k)) out.push({ type: 'time', kind: k, need: k === 'call' ? 60 : 120 });
     // Beating them is asked for only after a game was played to its end.
-    if (recent(g, 'chess', 45) && (g.did.chess ?? 0) > 1) out.push({ type: 'win', kind: 'chess', need: 1 });
+    for (const k of BOARDS) if (recent(g, k, GAME_DAYS) && (g.did[k] ?? 0) > 1) out.push({ type: 'win', kind: k, need: 1 });
     if (known.length > 1) out.push({ type: 'friends', need: Math.min(4, Math.max(2, people.length)) });
     // Two of them at the same time: only for who has done such things.
     if (people.length > 1 && recent(g, 'call', 30)) out.push({ type: 'pair', need: 10 });

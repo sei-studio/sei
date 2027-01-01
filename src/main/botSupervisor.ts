@@ -63,6 +63,7 @@ import { loadConfig as loadUserConfig } from './configStore'; // UserConfig for 
 import { paths } from './paths';
 import { createLogRouter, type LogRouter } from './logRouter';
 import { bootPhaseProps, fabricSyncProps, type SummonFailureInfo, type SummonPhase } from './diagnostics';
+import { crashCause, crashHeadline, withoutStackFrames, type CrashCause } from './crashCause';
 import { goodbyeGame, noteCompanionGoodbye, noteGoodbyeHeld, noteGoodbyeStarted } from './sessionGoodbye';
 import { facesEnabled } from './facepack/facepackDev';
 import { emitFaceCue } from './facepack/faceEvents';
@@ -258,8 +259,8 @@ function classifyChildError(err: unknown): ErrorClass {
     : String(err);
   const lower = msg.toLowerCase();
   if (/keychain|safestorage|encryption.*unavailable|decrypt/i.test(lower)) return 'KEYCHAIN_LOCKED';
-  if (/invalid.*api.*key|401|unauthorized|x-api-key|authentication_error/i.test(lower)) return 'INVALID_API_KEY';
-  if (/429|rate.?limit|throttl/i.test(lower)) return 'RATE_LIMITED';
+  if (/invalid.*api.*key|(?<!\d)401(?!\d)|unauthorized|x-api-key|authentication_error/i.test(lower)) return 'INVALID_API_KEY';
+  if (/(?<!\d)429(?!\d)|rate.?limit|throttl/i.test(lower)) return 'RATE_LIMITED';
   if (/enotfound|enetunreach|getaddrinfo|fetch failed/i.test(lower)) return 'NETWORK_OFFLINE';
   // Online-mode rejection (261007) BEFORE the LAN branch: the kick is
   // "multiplayer.disconnect.unverified_username", which the LAN branch below
@@ -282,6 +283,18 @@ function classifyChildError(err: unknown): ErrorClass {
   if (/eaddrnotavail|multicast/i.test(lower)) return 'LAN_UNAVAILABLE';
   if (/timeout|did not signal ready/i.test(lower)) return 'BOT_START_TIMEOUT';
   return 'BOT_CRASH';
+}
+
+/**
+ * classifyChildError for the output of a process that died (T915). When the
+ * output names the error that ended it, only that line counts; otherwise
+ * everything but the stack frames does. Matching the whole tail called a
+ * TypeError thrown from a timer BOT_START_TIMEOUT (its stack says
+ * `Timeout.run`), and INVALID_API_KEY when a log line above it held "401".
+ */
+function classifyChildOutput(tail: string): ErrorClass {
+  if (!tail) return 'BOT_CRASH';
+  return classifyChildError(crashHeadline(tail) ?? withoutStackFrames(tail));
 }
 
 /**
@@ -700,6 +713,8 @@ interface ActiveSession {
    * summon diagnostics so a slow or stalled start shows WHERE it went.
    */
   bootMarks?: Record<string, number>;
+  /** T915: the cause the bot gave for its own death, for the exit handler. */
+  crash?: CrashCause;
   child: UtilityProcess;
   port1: Electron.MessagePortMain;
   router: LogRouter;
@@ -1049,10 +1064,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
   interface FailureReporter {
     /** Set once the backend kind is read, so even pre-fork failures carry it. */
     backend: AiBackendKind | null;
-    /** 261031: the bot's in-game name, once resolved; redacted to `[bot]`. */
-    botName: string | null;
-    /** 261031 (T278): the player's mc_username / preferred_name, once read; redacted to `[player]`. */
-    playerNames: string[];
     /**
      * 260926: set at fork. `marks` is read live from the session at fire
      * time, so a failure carries every phase the bot reached.
@@ -1069,6 +1080,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
       reclassifiedFrom?: string;
       /** 261203: the bot's Fabric registry sync outcome (lifecycle error). */
       fabricSync?: unknown;
+      /** T915: why the process died. */
+      crash?: CrashCause;
     }): void;
     /** 261213: this attempt's end is not a summon failure; nothing fires later. */
     quiet(): void;
@@ -1079,8 +1092,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     let fired = false;
     const reporter: FailureReporter = {
       backend: null,
-      botName: null,
-      playerNames: [],
       boot: null,
       fire(partial) {
         if (fired) return;
@@ -1096,10 +1107,9 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             stdoutTail: partial.stdoutTail ?? '',
             ...(partial.reclassifiedFrom ? { reclassifiedFrom: partial.reclassifiedFrom } : {}),
             ...(partial.fabricSync !== undefined ? { fabricSync: partial.fabricSync } : {}),
+            ...(partial.crash ? { crash: partial.crash } : {}),
             durationMs: Date.now() - startedAtMs,
             backend: reporter.backend,
-            ...(reporter.botName ? { botName: reporter.botName } : {}),
-            ...(reporter.playerNames.length ? { playerNames: reporter.playerNames } : {}),
             game,
             boot: reporter.boot
               ? { attemptStartMs: startedAtMs, forkAtMs: reporter.boot.forkAtMs, marks: reporter.boot.marks() ?? {} }
@@ -1152,7 +1162,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // module owns the naming rule and the collision test (Minecraft: compared
     // case-insensitively to match MC's username handling).
     const username = module.effectiveUsername(character);
-    reporter.botName = username;
     // 260909: some games seat ONE companion per world (Don't Starve Together's
     // helper runs a single body; a second offer replaced the first and, via a
     // link-reset race, left a brainless survivor standing). Refuse a second
@@ -1193,9 +1202,6 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
     // branch's key guard needs userCfg.provider: ollama is keyless by design
     // (260817, china-compat W10). Same-function load, just earlier.
     const userCfg = await loadUserConfig();
-    reporter.playerNames = [userCfg.mc_username, userCfg.preferred_name].filter(
-      (n): n is string => typeof n === 'string' && n.trim() !== '',
-    );
     // Every check that can refuse the launch before it looks for a world.
     const gate = await launchGate(characterId, userCfg, aiBackendKind);
     if (!gate.ok) {
@@ -1870,6 +1876,10 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           });
         }
       }
+      // T915: the bot names the error that ends it; its exit follows.
+      if (data.type === 'error' && data.error === 'BOT_CRASH') {
+        session.crash = crashCause({ facts: data.crash ?? {}, marks: session.bootMarks, live: wentLive });
+      }
       if (data.type === 'error' && !summonResolved) {
         summonResolved = true;
         clearTimeout(summonTimer);
@@ -1887,6 +1897,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           stdoutTail: tails.stdout,
           ...(reclassifiedFrom ? { reclassifiedFrom } : {}),
           ...(data.fabricSync !== undefined ? { fabricSync: data.fabricSync } : {}),
+          ...(session.crash ? { crash: session.crash } : {}),
         });
         summonReject(new Error(`${data.error}: ${data.message}`));
       }
@@ -1984,6 +1995,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         return;
       }
       const status = lifecycleToStatus(data, characterId, startedAtMs);
+      if (status?.kind === 'error' && status.error === 'BOT_CRASH' && session.crash) status.crash = session.crash;
       if (status) sendStatus(status);
     });
     port1.start();
@@ -2169,6 +2181,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             errorMessage: err.message,
             stderrTail: tails.stderr,
             stdoutTail: tails.stdout,
+            crash: crashCause({ facts: err, marks: session.bootMarks }),
           });
           sendStatus({ kind: 'error', error: ec, message: err.message, characterId });
           summonReject(err);
@@ -2205,6 +2218,20 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
               }
             })()
           : Promise.resolve();
+      const failedExit = code != null && code !== 0 && session.stopRequested !== true && !shuttingDown;
+      const crash = session.crash ?? crashCause({
+        tail: tails.stderr || tails.stdout,
+        exitCode: code,
+        marks: session.bootMarks,
+        live: wentLive,
+      });
+      if (failedExit || !summonResolved) {
+        // T915: the player's log gets it too. A process that failed before its
+        // own handlers existed, or was killed, left nothing there to go by.
+        try {
+          router.append(`[sei] bot process ended (exit code ${code ?? 'null'}): ${crash.crash_code}, ${crash.crash_class}, stage ${crash.crash_stage}`);
+        } catch { /* the log never blocks the exit handling */ }
+      }
       if (!summonResolved) {
         summonResolved = true;
         clearTimeout(summonTimer);
@@ -2221,7 +2248,8 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
         const message = tail ? `${baseMessage}\n${tail}` : baseMessage;
         // eslint-disable-next-line no-console
         console.error(`[sei] ${baseMessage}\n--- bot stderr tail ---\n${stderrTail || '(empty)'}\n--- bot stdout tail ---\n${stdoutTail || '(empty)'}`);
-        const ec = classifyChildError(message);
+        // The raw tail, not the cut one: the cut can lose the error's own line.
+        const ec = classifyChildOutput((tails.stderr || tails.stdout).trim());
         // Diagnostics (260720): the child forked but died before summon-ready —
         // the 'fork' phase, with the actual exit code and full tails attached.
         reporter.fire({
@@ -2231,9 +2259,10 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           exitCode: code ?? null,
           stderrTail: tails.stderr,
           stdoutTail: tails.stdout,
+          crash,
         });
-        sendStatus({ kind: 'error', error: ec, message, characterId });
-        summonReject(new Error(message));
+        sendStatus({ kind: 'error', error: ec, message, characterId, crash });
+        summonReject(new Error(`${ec}: ${message}`));
       } else {
         // The bot WAS live (reached summon-ready) and has now exited without
         // going through `_stop` — a spontaneous end: the player closed their
@@ -2268,7 +2297,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           // event exposes only `code` (no signal), but on POSIX a
           // signal-killed child reports the signal number as the code, so
           // name the common ones.
-          const classified: ErrorClass = tail ? classifyChildError(tail) : 'BOT_CRASH';
+          const classified: ErrorClass = classifyChildOutput(tail);
           let errorClass: ErrorClass;
           let message: string;
           if (classified === 'BOT_CRASH') {
@@ -2304,6 +2333,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
             exitCode: code,
             stderrTail: tails.stderr,
             stdoutTail: tails.stdout,
+            crash,
           });
           // Crash popup (260720): tell the renderer the LIVE session died —
           // before this, a mid-session death emitted only 'idle' and the GUI
@@ -2312,7 +2342,7 @@ export function createBotSupervisor(opts: BotSupervisorOptions): BotSupervisor {
           // route to their own modals renderer-side. The terminal error also
           // closes the play-session bookkeeping in broadcastStatus; the idle
           // push below still clears the widget.
-          sendStatus({ kind: 'error', error: errorClass, message, characterId, midSession: true, endReason: 'crash' });
+          sendStatus({ kind: 'error', error: errorClass, message, characterId, midSession: true, endReason: 'crash', crash });
         }
         // 260929: why it ended. A requested stop carries its caller's reason;
         // otherwise the bot left by itself: quit() says so on summon-stopped,

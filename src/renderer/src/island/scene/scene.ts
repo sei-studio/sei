@@ -35,7 +35,7 @@ const TALL = 1.42;
 
 export interface Stats { frames: number; /** ms of script and drawing calls of the last picture */ last: number; engine: Engine; crowd: Crowd }
 
-export interface SceneOptions { reducedMotion?: boolean; /** Opens in snow. */ winter?: boolean; items?: Item[] }
+export interface SceneOptions { reducedMotion?: boolean; /** Opens in snow. */ winter?: boolean; calm?: boolean; items?: Item[] }
 
 /** Contexts this module gave back, so the same canvas can be used again (React mounts twice while developing). */
 const given = new WeakMap<HTMLCanvasElement, { ext: WEBGL_lose_context; lost: Promise<void> }>();
@@ -77,7 +77,7 @@ export async function openScene(canvas: HTMLCanvasElement, o: SceneOptions = {})
 }
 
 async function start(canvas: HTMLCanvasElement, o: SceneOptions, free: () => void): Promise<{ scene: IslandScene; stats: Stats }> {
-  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance' });
+  const gl = canvas.getContext('webgl2', { antialias: false, alpha: false, depth: false, stencil: false, powerPreference: o.calm ? 'low-power' : 'high-performance' });
   if (!gl || gl.isContextLost()) throw new Error('island: WebGL 2 is not available');
   const items = o.items ?? ITEMS, stop = new AbortController();
   try {
@@ -142,6 +142,8 @@ class Living implements IslandScene {
   private quick = false;
   private recent: number[] = [];
   private fadeFrom = 0;
+  /** ms from one picture to the next at least (setPace). */
+  private gap = 0;
   private focused: { on: string; shift: number } | null = null;
   private glide: { from: [number, number]; to: [number, number] | null; start: number } | null = null;
   private dusk: { from: number; to: number; start: number } | null = null;
@@ -339,6 +341,12 @@ class Living implements IslandScene {
     this.wake();
   }
 
+  setPace(perSecond: number | null): void {
+    // A little less than that, or a screen that is a moment early costs a whole refresh.
+    this.gap = perSecond ? 1000 / perSecond - 4 : 0;
+    this.wake();
+  }
+
   setReducedMotion(b: boolean): void {
     if (this.gone || b === this.reduced) return;
     this.reduced = b;
@@ -497,7 +505,7 @@ class Living implements IslandScene {
     const smooth = !led && (live || !!this.glide || !!this.dusk || (e.ghost > 0 && e.ghost < 1) || (!e.ghostReady && !!e.fadeSet()) || this.fingers.size > 0 || e.dirty);
     // The idle camera: a picture for every refresh while it or somebody moves, and at rest only what else there is to see.
     const pace = !led ? WALK_MS : live ? (this.quick ? SWING_MS : GLIDE_MS) : this.crowd.moving || idle!.due || !!this.dusk || (e.ghost > 0 && e.ghost < 1) ? GLIDE_MS : this.crowd.playing ? PLAY_MS : IDLE_MS;
-    if (smooth || !walking || now - this.lastDraw > pace) {
+    if (now - this.lastDraw > Math.max(smooth || !walking ? -1 : pace, this.gap || -1)) {
       if (!live && !e.dirty && e.prepareGhost()) e.ghost = this.reduced ? 1 : clamp((this.clock - this.fadeFrom) / FADE, 0, 1);
       if (idle) { e.ghost *= idle.pose!.clear; idle.drew(); }
       this.lastDraw = now;
@@ -505,7 +513,10 @@ class Living implements IslandScene {
       if (this.mouse && !live) this.hover();
     }
     clearTimeout(this.timer);
-    if (smooth || walking) this.wake();
+    // With a slow pace nobody asks the screen for refreshes that are not drawn.
+    const wait = this.gap - (now - this.lastDraw);
+    if ((smooth || walking) && wait > 20) this.timer = setTimeout(() => this.wake(), wait - 10);
+    else if (smooth || walking) this.wake();
     else if (!this.reduced) this.timer = setTimeout(() => this.wake(), this.crowd.playing ? PLAY_MS : IDLE_MS); // the water
     else if (this.crowd.due < Infinity) this.timer = setTimeout(() => this.wake(), clamp(this.crowd.due * 1000 + 50, 250, 60_000)); // the next step of what somebody does
   };

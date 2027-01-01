@@ -137,6 +137,7 @@ import { setSupervisor as setAuthSupervisor } from './auth/authHandlers';
 import type { BotSupervisor } from './botSupervisor';
 import { noteSeilinkAvatarChanged } from './seilink/host/hostSignals';
 import { noteQuitReason } from './quitReason';
+import { islandDesktop } from './islandDesktop/current';
 import { cancelVoiceLine, openVoiceLine } from './voice/voiceRetry';
 
 // ── Moderation kill-switch ─────────────────────────────────────────────────
@@ -3580,6 +3581,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     return out;
   });
 
+  // T904: the island on the desktop.
+  ipcMain.handle(IpcChannel.islandDesktop.status, () => islandDesktop()?.status() ?? null);
+  ipcMain.handle(IpcChannel.islandDesktop.set, (_event, arg: unknown) => {
+    const c = z
+      .object({ on: z.boolean().optional(), display: z.string().max(40).optional(), season: z.enum(['winter', 'green']).optional(), via: z.enum(['settings', 'town']).optional() })
+      .parse(arg);
+    return islandDesktop()?.set(c) ?? null;
+  });
   // T845: the town of the island home. Every call is a no-op while it is off.
   {
     const placeOrNull = z.enum(TOWN_PLACES as [TownPlace, ...TownPlace[]]).nullable();

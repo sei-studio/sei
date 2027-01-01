@@ -1,0 +1,20 @@
+diff --git a/node_modules/prismarine-item/index.js b/node_modules/prismarine-item/index.js
+index 47a27b0..735b6f0 100644
+--- a/node_modules/prismarine-item/index.js
++++ b/node_modules/prismarine-item/index.js
+@@ -259,7 +259,14 @@ function loader (registryOrVersion) {
+       const useStoredEnchantments = registry.supportFeature('booksUseStoredEnchantments') && this.name === 'enchanted_book'
+ 
+       if (this.componentMap?.has('enchantments')) {
+-        return this.componentMap.get('enchantments').data
++        // Sei patch (T915): the 1.20.5+ component is { enchantments: [{ id, level }] }, but every
++        // reader (mineflayer digTime, prismarine-block, Item.anvil) expects [{ name, lvl }].
++        const data = this.componentMap.get('enchantments').data
++        const list = Array.isArray(data) ? data : (data?.enchantments ?? [])
++        return list.map((ench) => ({
++          lvl: ench.level ?? ench.lvl,
++          name: ench.name ?? registry.enchantments[ench.id]?.name ?? null
++        }))
+       }
+ 
+       if (typeOfEnchantLevelValue === 'short' && enchantNbtKey === 'ench') {

@@ -37,13 +37,16 @@ export interface SeilinkWinAddon {
   attach(hwnd: Buffer, rect: { x: number; y: number; w: number; h: number }): WinAttachResult;
   validate(hwnd: Buffer, size: { w: number; h: number }): WinValidateResult;
   shellStatus(): { progman: boolean; defView: boolean };
-  watchStart(cb: (json: string) => void): boolean;
+  /** 270102: `mouse` false = no mouse input at all (the island host). */
+  watchStart(cb: (json: string) => void, mouse?: boolean): boolean;
   setHitRect(rect: { x: number; y: number; w: number; h: number } | null): void;
   coverageNow(): { covered: boolean; kind: string };
   redrawDesktop(hwnd: Buffer | null, hard: boolean): boolean;
   doubleClickMs(): number;
   /** True once after Explorer's exit freed the room window (win.cc "room window guard"); clears on read. */
   roomLost(): boolean;
+  /** 270102: Windows' battery saver is on. */
+  powerSaver?(): boolean;
 }
 
 export interface SeilinkMacAddon {
@@ -52,13 +55,16 @@ export interface SeilinkMacAddon {
   windowLevel(handle: Buffer): number;
   onEvents(cb: (json: string) => void): boolean;
   /** 261110: `slot` 0 = her (default), 1 = the dock (when hitPanelSlots >= 2). */
-  hitPanel(rect: { x: number; y: number; w: number; h: number }, slot?: number): boolean;
+  /** 270102: `passive` lets every click through; it only says whether the area can be seen. */
+  hitPanel(rect: { x: number; y: number; w: number; h: number; passive?: boolean }, slot?: number): boolean;
   /** No slot: every panel. */
   hitPanelClose(slot?: number): void;
   /** 261110: how many hit panels this build has (absent = 1). */
   hitPanelSlots?: number;
   observeOcclusion(handle: Buffer, tag: string): boolean;
   doubleClickMs(): number;
+  /** 270102: Low Power Mode is on. */
+  powerSaver?(): boolean;
 }
 
 /**

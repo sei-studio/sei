@@ -3,6 +3,9 @@ import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { analyticsString } from '../analyticsText';
+import { NEW_FACE_ANSWERS } from '../../shared/newFace';
+import { NEW_FACE_STATES } from '../../shared/seilinkTelemetry';
 import { ANIMA_TRIGGERS, animaPackId, isAnimaPackId } from '../../shared/anima';
 import { lookPending } from '../../shared/seilinkEntrance';
 import { AnimaPackError, AnimaPackStore, sha256Hex, type SparePolicy } from './animaPacks';
@@ -519,6 +522,12 @@ describe('AnimaClient new faces (270102)', () => {
       { character_id: CHAR, action: 'asked', answer: 'making' },
       { character_id: CHAR, action: 'ready', wait_ms: 4_000 },
     ]);
+    // The strict check before PostHog (main/analyticsText.ts) leaves every value as it is.
+    for (const e of faceEvents(h) as Array<Record<string, unknown>>) {
+      for (const [k, v] of Object.entries(e)) if (typeof v === 'string') expect(analyticsString(k, v)).toBe(v);
+    }
+    for (const a of NEW_FACE_ANSWERS) expect(analyticsString('answer', a)).toBe(a);
+    for (const s of NEW_FACE_STATES) expect(analyticsString('state', s)).toBe(s);
     // Nothing went through the request that hands out what exists.
     expect(h.calls.map((c) => c.method)).toEqual(['POST', 'GET']);
   });

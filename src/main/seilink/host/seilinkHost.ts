@@ -23,16 +23,16 @@
  */
 import { app, nativeTheme } from 'electron';
 import { isBlankRoom, isPlainRoom } from '../../../shared/seilinkRoom';
-import { execFile, spawn, type ChildProcess } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { closeSync, mkdirSync, openSync, rmSync, statSync, truncateSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { HostSupervisor, type HostChild } from './supervisor';
 import { createLineReader, encodeLine, hostPipePath, isSeilinkHostCountKey, type FromHost, type ToHost } from './protocol';
-import { seilinkHostArgv } from './hostArgs';
+import { killHostProcess, spawnHostProcess } from './hostProcess';
 import { roomDisplayForSpawn } from '../roomDisplay';
 import { addonAvailability } from './native';
 import {
@@ -577,7 +577,7 @@ async function openSession(characterId: string, restored: boolean, trigger: Entr
   const children = new Map<number, ChildProcess>();
   const supervisor = new HostSupervisor({
     spawn: (n) => spawnHost(s, n),
-    kill: (pid) => killPid(pid),
+    kill: (pid) => killHostProcess(pid),
     // Answered by the host's main process from the pipe read (supervisor.ts: App Nap).
     ping: (pid, seq) => {
       if (s.connPid === pid) sendTo(s, { type: 'ping', seq });
@@ -722,8 +722,6 @@ async function playsImported(characterId: string): Promise<boolean> {
 }
 
 function spawnHost(s: Session, n: number): HostChild {
-  const userData = path.join(app.getPath('userData'), 'SeiLinkHost');
-  mkdirSync(userData, { recursive: true });
   // 261206 (T631): her room's display, read at every spawn (the remembered one, or the primary when it is not connected).
   let display: number | null = null;
   try {
@@ -733,64 +731,20 @@ function spawnHost(s: Session, n: number): HostChild {
   } catch {
     display = null;
   }
-  const hostArgs = seilinkHostArgv({ ipc: s.pipe, userData, test: testMode(), display });
-  // Packaged: the exe IS the app. Dev: electron + the app dir.
-  const argv = app.isPackaged ? hostArgs : [app.getAppPath(), ...hostArgs];
-  // Dev on Linux runs with --no-sandbox (no setuid chrome-sandbox); the host needs it too.
-  if (!app.isPackaged && app.commandLine.hasSwitch('no-sandbox')) argv.push('--no-sandbox');
-  const env: NodeJS.ProcessEnv = { ...process.env, SEI_SEILINK_TOKEN: s.token };
-  delete env.ELECTRON_RUN_AS_NODE;
-  const stdioFile = path.join(userData, 'stdio.log');
-  try {
-    if ((statSync(stdioFile, { throwIfNoEntry: false })?.size ?? 0) > 1024 * 1024) truncateSync(stdioFile, 0);
-  } catch {
-    /* ignore */
-  }
-  const fd = openSync(stdioFile, 'a');
-  let child: ChildProcess;
-  try {
-    child = spawn(process.execPath, argv, { stdio: ['ignore', fd, fd], env, windowsHide: true });
-  } finally {
-    closeSync(fd);
-  }
-  if (!child.pid) {
-    child.on('error', () => {});
-    throw new Error('no pid');
-  }
-  const pid = child.pid;
-  s.children.set(pid, child);
-  return {
-    pid,
-    onExit: (cb) => {
-      let done = false;
-      const fire = (code: number | null, signal: string | null): void => {
-        if (done) return;
-        done = true;
-        s.children.delete(pid);
-        if (s.connPid === pid) {
-          s.conn?.destroy();
-          s.conn = null;
-          s.connPid = null;
-        }
-        cb(code, signal);
-      };
-      child.once('exit', (code, signal) => fire(code, signal));
-      child.once('error', () => fire(null, 'error'));
+  return spawnHostProcess({
+    userData: path.join(app.getPath('userData'), 'SeiLinkHost'),
+    ipc: s.pipe,
+    token: s.token,
+    test: testMode(),
+    display,
+    children: s.children,
+    gone: (pid) => {
+      if (s.connPid !== pid) return;
+      s.conn?.destroy();
+      s.conn = null;
+      s.connPid = null;
     },
-  };
-}
-
-function killPid(pid: number): void {
-  if (process.platform === 'win32') {
-    // /T: the host's GPU and renderer children too.
-    execFile('taskkill', ['/PID', String(pid), '/T', '/F'], { windowsHide: true }, () => {});
-  } else {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {
-      /* gone */
-    }
-  }
+  });
 }
 
 function onConnection(s: Session, sock: net.Socket): void {
@@ -1257,7 +1211,7 @@ async function endSession(reason: SeilinkEndReason, failure?: SeilinkHostFailure
     if (child && child.exitCode === null && reason !== 'app_quit') {
       await new Promise<void>((resolve) => {
         const t = setTimeout(() => {
-          killPid(live);
+          killHostProcess(live);
           resolve();
         }, QUIT_GRACE_MS);
         child.once('exit', () => {
@@ -1267,7 +1221,7 @@ async function endSession(reason: SeilinkEndReason, failure?: SeilinkHostFailure
       });
     } else if (reason === 'app_quit') {
       // Quit does not wait: the host also leaves when the pipe closes with main.
-      setTimeout(() => killPid(live), QUIT_GRACE_MS).unref();
+      setTimeout(() => killHostProcess(live), QUIT_GRACE_MS).unref();
     }
   }
   s.conn?.destroy();

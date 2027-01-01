@@ -71,6 +71,30 @@ flush runs before `supervisor.shutdown()`, so it is bounded
 and with PostHog unreachable quit hung that long with the bot still in the
 world.
 
+**Why a bot process died (T915).** `bot_session_ended`, `bot_session_failed`
+and `summon_failed` carry `crash_code`, `crash_class` and `crash_stage` when the
+bot process ended in an error. All three are closed lists
+(`src/main/crashCause.ts`), never a message, path or name: an errno (`EBUSY`,
+`EPERM`, `EADDRINUSE`, ...) or a kind (`module_load`, `config_parse`,
+`json_parse`, `code_error`, `out_of_memory`, `native_crash`, `no_error_output`),
+the error's class, and the last boot phase reached (`start` = none, `in_world` =
+after the join). The bot sends the raw `{kind, name, code}` with its BOT_CRASH
+lifecycle error (`src/bot/crashFacts.js`); main validates it, and reads the exit
+code and the output only when the bot could not speak. The player's own bot log
+gets the same three values as its last line.
+
+- `exit_code: 1` with Chromium's reason `killed` is NOT an outside kill. Our own
+  crash handler exits with 1, and Windows calls every exit code 1 "killed".
+  `no_error_output` is the one that points outside the app.
+- `character_summoned` is sent after the join, so "died 0.5 s after
+  `character_summoned`" is 0.5 s into the world, not into the process start.
+- `error_class` of a dead process is decided on the line that names the error.
+  The whole tail used to be matched: a bug thrown from a timer became
+  BOT_START_TIMEOUT (`Timeout.run` in its stack) until T915, so do not read older
+  `mid_session` / `fork` classes as what happened.
+- A throw inside a timer or event callback of the body ends the whole bot. New
+  watchers catch and log, as `startAutoArmor` does.
+
 **World wait (261130).** A summon into a game whose world is not open waits
 for it (BotStatus `connecting` / `stage: 'waiting_world'`, "Waiting for your
 world...") instead of failing with LAN_NOT_OPEN / GAME_WORLD_NOT_OPEN, and a
@@ -1064,8 +1088,29 @@ read). Rules in `src/main/analyticsContext.ts` (pure, tested):
   They also carry `clip_that` / `clip_fps` (the Clip That setting), `_ended`
   `clips_saved`; `backseat_perf` (phase `first_minute` / `end`) is the
   share's CPU, memory and frame-rate health (`shared/backseatPerf.ts`).
-- `summon_failed` carries `game`, and redact() also scrubs the player's own
-  `mc_username` / `preferred_name` (`RedactOptions.playerNames`).
+- `summon_failed` carries `game`.
+
+**No text in any event (270102).** The privacy page says analytics never receive
+world names, chats or other content. Before 0.7.6 `summon_failed` sent the error
+message and the end of the bot's log after `redact()`. The log prints the LAN
+title (`<player> - <world>`) at every join, and no cleaning can recognize a world
+name. Now:
+
+- Every string passes `src/main/analyticsText.ts` right before the PostHog
+  client. It leaves only when it looks like one of our codes: ASCII, no space or
+  slash, no address, mail address or key. Otherwise it is sent as `text_removed`.
+  If that value shows up on a dashboard, a caller sends text: fix the caller, or
+  add the prop's own pattern to `SHAPES` when its values come from a closed list.
+- Props named like text (`error_message`, `stderr_tail`, `motd`, `world_name`,
+  `query`, ...) are dropped whatever they hold.
+- The check can not tell a one-word world name from a code. Send values from a
+  closed list; never "the message when it is short".
+- For a dead bot read `crash_code`, `crash_class`, `crash_stage`, and
+  `crash_frames`: up to six `file:line` of the stack, innermost first, only files
+  of the app (`src/bot/...`, `package/file.js`). `error_code` is the system error
+  of a failure that was not a crash. All from `src/main/errorFacts.ts`.
+- The text is still in the player's own bot log and in the crash popup. To get
+  it, ask the player for the log.
 
 **Launch timing (261108, `src/main/index.ts` noteStartupWindowShown).**
 `app_window_shown {startup_ms, update_screen}` once per process at the first

@@ -28,6 +28,7 @@ const h = vi.hoisted(() => ({
 vi.mock('electron', () => ({
   app: {
     isPackaged: true,
+    getVersion: () => '1.0.1',
     getPath: () => '/tmp',
     getAppPath: () => '/tmp',
     quit: () => void h.quits++,
@@ -199,6 +200,40 @@ describe('settleLoginLaunch', () => {
     vi.useRealTimers();
     await tick();
     expect(launchEvent()).toMatchObject({ reason: 'timed_out' });
+  });
+
+  it('T904: an island that never settles does not keep a hidden Sei running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    (await import('../islandDesktop/keeps')).setIslandSettled(new Promise(() => {}));
+    const settled = rt.settleLoginLaunch();
+    // Reading the profiles is real file work: let it finish under the pretended clock.
+    for (let i = 0; i < 50; i++) await new Promise((r) => setImmediate(r));
+    await vi.advanceTimersByTimeAsync(rt.SETTLE_TIMEOUT_MS - 1_000);
+    expect(h.quits).toBe(0);
+    await vi.advanceTimersByTimeAsync(1_001);
+    await settled;
+    expect(h.quits).toBe(1);
+  });
+
+  it('T904: the island is a reason to stay', async () => {
+    const keeps = await import('../islandDesktop/keeps');
+    keeps.setIslandSettled(tick(5).then(() => keeps.setIslandKeepsSei(true)));
+    await rt.settleLoginLaunch();
+    await tick();
+    expect(h.quits).toBe(0);
+  });
+
+  it('T904: a restart into an update for the island starts hidden, and is no start with the computer', async () => {
+    process.argv = ['Sei'];
+    (await import('../islandDesktop/quietStart')).askQuietStart(paths.paths.userData(), '1.0.0');
+    const l = rt.startOpenAtLoginAtReady();
+    expect([l.isHidden(), rt.launchedAtLogin()]).toEqual([true, false]);
+    (await import('../islandDesktop/keeps')).setIslandKeepsSei(true);
+    await rt.settleLoginLaunch();
+    await tick();
+    expect(h.quits).toBe(0);
+    expect(launchEvent()).toBeUndefined();
+    expect(rt.startOpenAtLoginAtReady().isHidden()).toBe(false);
   });
 
   it('T868: the room coming down in an account switch is judged after the next profile restored its own', async () => {

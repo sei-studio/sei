@@ -199,6 +199,7 @@ The detailed notes for each area live in `docs/agents/`. This file stays short s
 | [`docs/agents/island-home.md`](docs/agents/island-home.md) | Island home (flagged): screens as panels over a town, the scene interface, fallback |
 | [`docs/agents/island-account.md`](docs/agents/island-account.md) | What the account remembers of the island and the inbox: joining two computers, when it syncs, whose data it is |
 | [`docs/agents/island-quests.md`](docs/agents/island-quests.md) | The quest book: what proves a quest (never a model), points and titles, what the pages ask, which Minecraft player is ours |
+| [`docs/agents/island-desktop.md`](docs/agents/island-desktop.md) | The island on the desktop: whose process, when it rests, beside WorldLink, its events |
 | [`docs/agents/party-slots.md`](docs/agents/party-slots.md) | Party cap (4 slots), the Free a slot hint on every party-full surface, its analytics |
 | [`docs/agents/playtime.md`](docs/agents/playtime.md) | Playtime page: Sei / ChatGPT / API key tabs, switching, usage ledger and spend alert, Sei voices on the ChatGPT plan, analytics |
 | [`docs/agents/cloud-route.md`](docs/agents/cloud-route.md) | The second address of the Sei cloud when api.sei.gg stalls: when it switches, what is sent again, analytics |

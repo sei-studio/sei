@@ -68,6 +68,7 @@ import type { GameId, WorldState, WorldStates } from '../shared/gameIpc';
 import { callHasNoMic, isCallActive, wasCallRecentlyActive, activeCallIds, clearAllCalls, companionsOnCall, liveCallsNow } from './voice/callState';
 import { initCallOverlay, closeCallOverlay } from './callOverlay';
 import { trackScopedWrite, drainScopedWrites, isAccountTeardownActive, isScopeSwitchPending, onScopeSwitchStart } from './profile/scopeBarrier';
+import { reportableErrorClass } from './errorFacts';
 import { sessionEndProps, isSessionFailure, type SessionEndProps } from './sessionEnd';
 import { consumeGoodbye, consumeGoodbyesHeld, takeGoodbyeAtQuit, gameEndHookProps, callEndHookProps, goodbyePlanPlace } from './sessionGoodbye';
 import { callInterruptProps } from '../shared/callInterrupts';
@@ -105,7 +106,7 @@ import {
   runPendingQuitNextSteps,
 } from './quitNextStep';
 import { buildPlayRow, formatPlayDuration } from './chat/playSummary';
-import { flushUpdatePushes, handOffUpdatesToMigration, isUpdateReadyToInstall } from './updater';
+import { flushUpdatePushes, handOffUpdatesToMigration, installDownloadedUpdate, isUpdateReadyToInstall } from './updater';
 import {
   markProfileScopeReady,
   noteMainWindowClosed,
@@ -158,7 +159,11 @@ import { paths as bootPaths } from './paths';
 import { setInstalledAt } from './creditWall';
 import { setStorageAdapter } from './auth/supabaseClient';
 import { createSessionStorageAdapter } from './auth/sessionStore';
-import { noteQuitReason } from './quitReason';
+import { isQuitNoted, noteQuitReason } from './quitReason';
+import { islandDesktop } from './islandDesktop/current';
+import { islandKeepsSei, setIslandSettled } from './islandDesktop/keeps';
+import { askQuietStart } from './islandDesktop/quietStart';
+import { lastWindowClosed } from './lastWindowClosed';
 
 // The app name + userData (and the SEI_DEV_USERDATA dev override) are set in
 // boot.ts, before the single-instance lock.
@@ -414,6 +419,8 @@ function openMainWindowAgain(): void {
  * itself is waiting there: the renderer reads it back on mount.
  */
 function revealMainWindowForNotice(): void {
+  // A hidden login launch counts this as opened.
+  noteRevealVia('other');
   if (process.platform === 'darwin') app.focus({ steal: true });
   const w = mainWindow;
   if (w && !w.isDestroyed()) {
@@ -1133,7 +1140,7 @@ function broadcastStatus(status: BotStatus): void {
     // error with no live session → character_id + reason) moved to the
     // supervisor's onSummonFailure wiring (see createBotSupervisor below),
     // which ships the same event name enriched with phase, exit code, and
-    // redacted diagnostics. Capturing here too would double-count.
+    // crash codes. Capturing here too would double-count.
   }
 }
 
@@ -1212,6 +1219,36 @@ async function endGameSurfacesForQuit(): Promise<void> {
     (async () => (await import('./backseat/backseatService')).endAllBackseat('app_quit'))(),
   ]);
   await Promise.race([ends, new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS))]);
+}
+
+/**
+ * End every chat, call and game so each sends its `_ended` event (reason
+ * 'app_quit'); the bots themselves stop after it. For a quit, and for the last
+ * window closed while the island keeps Sei (lastWindowClosed.ts). Bounded;
+ * never throws.
+ */
+async function endSessionsForQuit(): Promise<void> {
+  // Close any open text-chat session BEFORE the flush below — quitting
+  // mid-conversation is the normal way a chat ends, and an event captured
+  // after shutdownAnalytics() would never be sent.
+  try { await (await import('./chat/chatSession')).endAllChatSessions(); } catch { /* best-effort */ }
+  // 261013 (T120): an out-of-game call keeps its window for the next
+  // launch's "next time" check. Synchronous, local disk, no LLM call.
+  try { persistCallsForQuit(); } catch { /* best-effort */ }
+  // 261023: a call open at quit never got its voice_call_ended (the renderer
+  // dies before it reports), so quitting mid-call was invisible. Close them
+  // from main with reason 'app_quit', bounded like the game surfaces below.
+  try {
+    await Promise.race([
+      endVoiceCallsFromMain('app_quit'),
+      new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS)),
+    ]);
+  } catch { /* best-effort */ }
+  try { endAllPlaySessionsForQuit(); } catch { /* best-effort */ }
+  // 261005: end chess, Draw! and backseat BEFORE the flush too. They used to
+  // be shut down after it (and backseat not at all), so their *_ended events
+  // were lost on every quit. Bounded: their closing rows write to disk.
+  await endGameSurfacesForQuit();
 }
 
 /**
@@ -1674,11 +1711,11 @@ async function bootstrap(): Promise<void> {
     onPlayerHere: (characterId) => {
       if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(IpcChannel.voice.playerHere, { characterId });
     },
-    // P0 failed-summon diagnostics (260720): ship a REDACTED diagnostic to
-    // PostHog at each terminal summon failure. Replaces the old thin
-    // summon_failed capture in broadcastStatus — same event name for dashboard
+    // P0 failed-summon diagnostics (260720): ship a diagnostic to PostHog at
+    // each terminal summon failure, codes only (270102: no log text).
+    // Replaces the old thin summon_failed capture in broadcastStatus — same event name for dashboard
     // continuity (`reason` kept as a legacy alias of error_class), now with
-    // phase, exit code, redacted stderr/stdout tails, and MC/world context.
+    // phase, exit code, crash codes and frames, and MC version context.
     // Note summon_phase == 'mid_session' rows are post-summon crashes; filter
     // them out of summon-failure-rate insights.
     // 260926: stash the boot breakdown for the character_summoned capture in
@@ -1712,7 +1749,7 @@ async function bootstrap(): Promise<void> {
         world_opened: ev.worldOpened,
         wait_ms: ev.waitMs,
         wait_bucket: worldWaitBucket(ev.waitMs),
-        ...(ev.errorClass ? { error_class: ev.errorClass } : {}),
+        ...(ev.errorClass ? { error_class: reportableErrorClass(ev.errorClass) } : {}),
         ...restartProps,
         ...worldWaitCauseProps(ev),
       });
@@ -1745,8 +1782,8 @@ async function bootstrap(): Promise<void> {
             `${info.characterId}:${info.errorClass}:${info.phase}`,
             {
               character_id: info.characterId,
-              reason: info.errorClass,
               ...diag,
+              reason: diag.error_class,
             },
           );
         } catch (err) {
@@ -1949,6 +1986,9 @@ async function bootstrap(): Promise<void> {
   void import('./seilink/desktopLines')
     .then((m) => m.initDesktopLines({ occupied: (id) => onlineIds.has(id) || isCallActive(id), onCall: isCallActive, pushChatMessage }))
     .catch((err) => console.warn(`[seilink] desktop lines not wired: ${(err as Error).message}`));
+  if (!app.isPackaged && process.env.SEI_ISLAND_SELFTEST && import.meta.env.VITE_SEI_ISLAND === '1') {
+    void import('./islandDesktop/selfTest').then((m) => m.runIslandSelfTest({ getMainWindow: () => mainWindow }));
+  }
   if (!app.isPackaged && process.env.SEI_SEILINK_SELFTEST) {
     void import('./seilink/host/selfTest').then((m) => m.runSeilinkSelfTest({ getMainWindow: () => mainWindow }));
   }
@@ -1976,9 +2016,11 @@ async function bootstrap(): Promise<void> {
   })().catch((err) => console.warn(`[seilink] game surface probe not wired: ${(err as Error).message}`));
   // T845: the town of the island home; only in a build that has it.
   if (import.meta.env.VITE_SEI_ISLAND === '1') {
-    void import('./town/townHost')
+    setIslandSettled(
+      import('./town/townHost')
       .then(async (m) => {
         const town = m.wireTown({
+          changed: () => void islandDesktop()?.show(),
           statusOf: (id) => currentStatuses.get(id),
           send: (channel, payload) => {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -1990,8 +2032,17 @@ async function bootstrap(): Promise<void> {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
           },
         });
+        await (await import('./islandDesktop/host')).wireIslandDesktop({
+          town: town.forDesk,
+          inGame: () => onlineIds.size > 0 || playStartedAt.size > 0,
+          openSei: revealMainWindowForNotice,
+          send: (channel, payload) => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+          },
+        });
       })
-      .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`));
+      .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`)),
+    );
     void import('./islandAccount/host')
       .then((m) =>
         m.wireIslandAccount({
@@ -2508,39 +2559,36 @@ async function bootstrap(): Promise<void> {
     });
   });
 
+  // What ends and what stays is in lastWindowClosed.ts; who keeps Sei running
+  // on Windows in seilink/loginLaunchRuntime.ts (her room, the island).
   app.on('window-all-closed', () => {
-    if (process.platform !== 'darwin') {
-      // 261107 Windows: her desktop room keeps Sei running when the user asked
-      // for Sei at login; it quits when she moves out with no window open
-      // (seilink/loginLaunchRuntime.ts). Otherwise closing quits, as before.
-      if (keepRunningOnLastWindowClosed()) return;
-      noteQuitReason('window_closed');
-      app.quit();
-      return;
-    }
-    // 261005: the app stays resident but the onboarding view is gone.
-    reportOnboardingAbandoned('window_closed', capture);
-    // macOS stays resident when the last window closes — which meant a
-    // downloaded update NEVER installed for anyone who "closed and reopened
-    // the app" (260909): Squirrel.Mac applies a staged update on process
-    // TERMINATION, and closing the window terminates nothing, so the staged
-    // update was thrown away and re-downloaded every session while the app
-    // kept running the old version. When an update is ready and no bot
-    // session is live (a call or game dies with the window), the closed last
-    // window is the end of the session in every way that matters: quit for
-    // real, Squirrel installs, and the next open launches the new version.
-    void (async () => {
-      try {
-        const { isUpdateReadyToInstall } = await import('./updater');
-        if (!isUpdateReadyToInstall()) return;
-        if (supervisor && supervisor.getActiveIds().length > 0) return;
-        logger.info('update ready and last window closed: quitting so it installs');
-        noteQuitReason('update_ready_window_closed');
+    // 261005: macOS stays resident but the onboarding view is gone.
+    if (process.platform === 'darwin') reportOnboardingAbandoned('window_closed', capture);
+    void lastWindowClosed({
+      platform: process.platform,
+      keepRunning: keepRunningOnLastWindowClosed,
+      islandOn: islandKeepsSei,
+      leaving: isQuitNoted,
+      endSessions: async () => {
+        await endSessionsForQuit();
+        try { await supervisor?.stop(undefined, 'app_quit'); } catch (err) { logger.warn(`stopping the companions failed: ${(err as Error).message}`); }
+        try { await tagGoodbyesAfterQuit(); } catch { /* best-effort */ }
+      },
+      tellOnce: () => islandDesktop()?.windowClosed(),
+      updateReady: isUpdateReadyToInstall,
+      companionsInGame: () => (supervisor?.getActiveIds().length ?? 0) > 0,
+      quit: (reason) => {
+        logger.info(`last window closed, quitting (${reason})`);
+        noteQuitReason(reason);
         app.quit();
-      } catch {
-        /* stay resident — the pill's restart still installs */
-      }
-    })();
+      },
+      restartForIsland: async (reason) => {
+        logger.info('update ready and last window closed: restarting into it, the island comes back');
+        noteQuitReason(reason);
+        askQuietStart(bootPaths.userData(), app.getVersion());
+        await installDownloadedUpdate();
+      },
+    }).catch((err) => logger.warn(`last window closed: ${(err as Error).message}`));
   });
 
   app.on('before-quit', async (e) => {
@@ -2550,27 +2598,7 @@ async function bootstrap(): Promise<void> {
     // was still on screen. Both before the flush below.
     try { captureAppQuit(); } catch { /* best-effort */ }
     reportOnboardingAbandoned('quit', capture);
-    // Close any open text-chat session BEFORE the flush below — quitting
-    // mid-conversation is the normal way a chat ends, and an event captured
-    // after shutdownAnalytics() would never be sent.
-    try { await (await import('./chat/chatSession')).endAllChatSessions(); } catch { /* best-effort */ }
-    // 261013 (T120): an out-of-game call keeps its window for the next
-    // launch's "next time" check. Synchronous, local disk, no LLM call.
-    try { persistCallsForQuit(); } catch { /* best-effort */ }
-    // 261023: a call open at quit never got its voice_call_ended (the renderer
-    // dies before it reports), so quitting mid-call was invisible. Close them
-    // from main with reason 'app_quit', bounded like the game surfaces below.
-    try {
-      await Promise.race([
-        endVoiceCallsFromMain('app_quit'),
-        new Promise((resolve) => setTimeout(resolve, QUIT_SURFACE_END_TIMEOUT_MS)),
-      ]);
-    } catch { /* best-effort */ }
-    try { endAllPlaySessionsForQuit(); } catch { /* best-effort */ }
-    // 261005: end chess, Draw! and backseat BEFORE the flush too. They used to
-    // be shut down after it (and backseat not at all), so their *_ended events
-    // were lost on every quit. Bounded: their closing rows write to disk.
-    await endGameSurfacesForQuit();
+    await endSessionsForQuit();
     // 261123 (review): a play row still waiting for its session's recap is
     // written now, with the session's last lines, and every tracked write
     // (play rows, memory lines) gets a bounded moment to land before the
@@ -2581,6 +2609,7 @@ async function bootstrap(): Promise<void> {
     // 261104 SeiLink: take her off the desktop (seilink_ended app_quit before the flush; the
     // move-in is kept, so she is back on the next start).
     try { stopSeilinkHostForQuit(); } catch { /* best-effort */ }
+    try { islandDesktop()?.quit(); } catch { /* best-effort */ }
     // Flush buffered analytics first so queued events survive the quit.
     try { await shutdownAnalytics(); } catch (err) { logger.warn(`analytics shutdown failed: ${(err as Error).message}`); }
     try { if (supervisor) await supervisor.shutdown(); } catch (err) { logger.warn(`supervisor shutdown failed: ${(err as Error).message}`); }

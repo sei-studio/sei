@@ -29,6 +29,8 @@ export interface ActivityInputs {
   suspended: boolean;
   /** Main asked for a still room. */
   held: boolean;
+  /** 270102: the battery saver is on (asked by the island host only). */
+  saver: boolean;
 }
 
 export interface Activity {
@@ -46,11 +48,12 @@ export const INITIAL_INPUTS: ActivityInputs = {
   locked: false,
   suspended: false,
   held: false,
+  saver: false,
 };
 
 export function computeActivity(i: ActivityInputs, capFps: number): Activity {
   const covered = i.winCovered || !i.roomVisible || (i.hasPanel && !i.panelVisible);
-  const paused = i.locked || i.suspended || i.held;
+  const paused = i.locked || i.suspended || i.held || i.saver;
   const reasons: string[] = [];
   if (i.winCovered) reasons.push('window');
   if (!i.roomVisible) reasons.push('room-occluded');
@@ -58,6 +61,7 @@ export function computeActivity(i: ActivityInputs, capFps: number): Activity {
   if (i.locked) reasons.push('locked');
   if (i.suspended) reasons.push('asleep');
   if (i.held) reasons.push('held');
+  if (i.saver) reasons.push('saver');
   return { covered, paused, fps: covered || paused ? 0 : Math.max(0, capFps), reason: reasons.join('+') || 'visible' };
 }
 
