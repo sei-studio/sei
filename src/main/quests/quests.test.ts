@@ -1,4 +1,5 @@
 /** The quest book with real files: transcripts as the app writes them, the island's own account file, and a new start in between. */
+import { EventEmitter } from 'node:events';
 import { appendFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -6,9 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { ChatMessage } from '../../shared/ipc';
 import type { Growth } from '../../shared/grow';
 import type { QuestsDone } from '../../shared/quests';
+import { watchDstDeeds } from '../../bot/adapter/dontstarve/deeds.js';
 import { IslandAccount, type AccountWorld } from '../islandAccount/account';
 import { rowsSince } from '../town/growRows';
 import { Quests, type QuestPerson } from './quests';
+import { questFacts } from './rows';
 
 vi.setConfig({ testTimeout: 60_000 });
 vi.mock('../paths', () => ({ getActiveScope: () => 'local', paths: {} }));
@@ -52,6 +55,22 @@ afterEach(async () => {
   q.show(false);
   await rm(root, { recursive: true, force: true });
 });
+
+/** Somebody is in the world on these days, as the companion's own listener tells it. Winter is from day 21 to 35. */
+async function days(all: number[]): Promise<void> {
+  const posts: unknown[] = [], events = new EventEmitter();
+  const state = { world: null as unknown, ents: new Map() };
+  let t = 0;
+  const off = watchDstDeeds({ events, state, session: 'w1', playerName: () => 'Kai', playerUserid: () => 'KU_1' }, (p: unknown) => posts.push(p), { now: () => (t += 2000) });
+  for (const day of all) {
+    const season = day < 21 ? 'autumn' : day < 36 ? 'winter' : 'spring';
+    state.world = { day, phase: 'day', season, seasonDays: (day < 21 ? 21 : day < 36 ? 36 : 56) - day, caves: false };
+    for (let i = 0; i < 3; i++) events.emit('obs');
+  }
+  off();
+  for (const p of posts) await q.deed('sui', JSON.parse(JSON.stringify(p)));
+}
+const range = (a: number, b: number): number[] => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 describe('the past', () => {
   it('counts once what the transcripts prove, and says it as one', async () => {
@@ -152,29 +171,34 @@ describe('the farm and the wild', () => {
     await q.look();
     await q.deed('sui', { game: 'stardew', deed: 'season' });
     await wild('fire', 2);
-    await wild('winter', 21);
-    for (let day = 21; day <= 30; day++) await wild('winterday', day);
+    await days(range(20, 30));
     later(HOUR);
     start();
-    for (let day = 31; day <= 35; day++) await wild('winterday', day);
-    await wild('spring', 36);
+    await days(range(31, 36));
     const done = (await q.look())!.quests.filter((x) => x.state === 'done').map((x) => x.id);
     expect(done).toEqual(expect.arrayContaining(['stardew.season', 'dst.fire', 'dst.winter', 'dst.whole_winter']));
     expect(done).not.toContain('dst.back');
   });
   it('does not when nobody was there for a part of it: the player may have died', async () => {
-    await wild('winter', 21);
-    for (const day of [21, 22, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35]) await wild('winterday', day);
-    await wild('spring', 36);
+    await days([...range(20, 22), ...range(27, 36)]);
     expect(await state('dst.winter')).toBe('done');
     expect(await state('dst.whole_winter')).toBe('open');
   });
+  it('lets three days of it go, its first and its last among them (product call 270102)', async () => {
+    await days([19, 20]);
+    // She is called again on the second day, misses one in the middle, and comes back when it is spring.
+    await days([...range(22, 27), ...range(29, 34)]);
+    expect(await state('dst.whole_winter')).toBe('open');
+    await days([37]);
+    expect(await state('dst.whole_winter')).toBe('done');
+    // It was there when she came: nobody saw it come.
+    expect(await state('dst.winter')).toBe('open');
+  });
   it('does not when the player died in it', async () => {
-    await wild('winter', 21);
-    for (let day = 21; day <= 35; day++) await wild('winterday', day);
+    await days(range(20, 25));
     await wild('died', 25);
     await wild('back', 25);
-    await wild('spring', 36);
+    await days(range(26, 36));
     expect(await state('dst.whole_winter')).toBe('open');
     expect(await state('dst.back')).toBe('done');
   });
@@ -242,8 +266,25 @@ describe('chess the companion gave up (T904 review)', () => {
     expect([await state('chess.win'), await state('chess.nobody'), await star()]).toEqual(['open', 'open', 'open']);
   });
   it('is one when the board says so', async () => {
-    await gaveUp('e2e4 e7e5 g1f3 d8g5 f3g5');
+    await gaveUp(`e2e4 e7e5 g1f3 d8g5 f3g5 ${'b8c6 b1c3 c6b8 c3b1 '.repeat(4).trim()}`);
     expect([await state('chess.win'), await star()]).toEqual(['done', 'won']);
+  });
+  it('is none before the tenth move, however good the board is (T904 recheck)', async () => {
+    await gaveUp('e2e4 e7e5 g1f3 d8g5 f3g5');
+    later(MIN);
+    await gaveUp(`e2e4 e7e5 g1f3 d8g5 f3g5 ${'b8c6 b1c3 c6b8 c3b1 '.repeat(3).trim()}`);
+    expect([await state('chess.win'), await state('chess.end'), await star()]).toEqual(['open', 'open', 'open']);
+  });
+  it('lets the app go on between one game and the next (T904 recheck)', async () => {
+    const moves = uci('g1f3 g8f6 f3g1 f6g8 '.repeat(10).trim());
+    const rows = Array.from({ length: 60 }, (_, i) => ({ id: `c${i}`, role: 'system', text: '', ts: T0 + i * HOUR, event: { kind: 'play', game: 'Chess', durationMs: 9 * MIN, chess: { moves, playerColor: 'w', result: { winner: 'w', reason: 'forfeit' }, aiElo: 2200 } } }) as unknown as ChatMessage);
+    let turns = 0, on = true;
+    const tick = (): void => void (on && (turns++, setImmediate(tick)));
+    setImmediate(tick);
+    const f = await questFacts('sui', rows, () => '2026-12-07');
+    on = false;
+    expect(f.sits).toHaveLength(60);
+    expect(turns).toBeGreaterThanOrEqual(60);
   });
 });
 
@@ -287,6 +328,35 @@ describe('the only person in the world is another one than before (T904 review)'
     await q.iAm(null);
     expect(await state('minecraft.diamond')).toBe('open');
   });
+  it('asks again after a no, once in every sitting in a world (T904 recheck)', async () => {
+    const ask = async (): Promise<string[] | undefined> => (await q.look())!.ask?.names;
+    const does = (who: string, what: string, since: number, more = {}): Promise<void> => q.deed(who, { game: 'minecraft', deed: what, by: 'Tom', people: ['Tom'], since, ...more });
+    await deed('sleep', 'Kai', ['Kai']);
+    const first = now;
+    await does('sui', 'diamond', first);
+    later(MIN);
+    await q.iAm(null);
+    later(MIN);
+    await does('sui', 'diamond', first);
+    // Another companion comes into the same world.
+    await does('marv', 'diamond', now, { joined: true });
+    expect(await ask()).toBeUndefined();
+    later(HOUR);
+    await does('sui', 'diamond', now);
+    expect(await ask()).toEqual(['Tom']);
+    later(MIN);
+    await does('sui', 'nether', now - MIN);
+    await q.iAm('Tom');
+    expect([await state('minecraft.diamond'), await state('minecraft.nether'), await ask()]).toEqual(['done', 'done', undefined]);
+  });
+  it('can be told that the no was wrong, without a question (T904 recheck)', async () => {
+    await deed('sleep', 'Kai', ['Kai']);
+    await deed('diamond', 'Tom', ['Tom']);
+    await q.iAm(null);
+    expect(await q.iAm('Tom')).not.toBeNull();
+    await deed('tame', 'Tom', ['Tom', 'Ben']);
+    expect(await state('minecraft.tame')).toBe('done');
+  });
 });
 
 describe('a deed that cannot be written down now (T904 review)', () => {
@@ -307,10 +377,7 @@ describe('a deed that cannot be written down now (T904 review)', () => {
   });
   it('waits when the disk is full, in its order, and says so once', async () => {
     const full = vi.spyOn(account, 'quests').mockRejectedValue(Object.assign(new Error('no space'), { code: 'ENOSPC' }));
-    const wild = (what: string, day: number): Promise<void> => q.deed('sui', { game: 'dontstarve', deed: what, world: 'w1', day });
-    await wild('winter', 21);
-    for (let day = 21; day <= 35; day++) await wild('winterday', day);
-    await wild('spring', 36);
+    await days(range(20, 36));
     expect(reports).toEqual([['quest_book_error', { op: 'save', error_class: 'ENOSPC' }]]);
     full.mockRestore();
     later(MIN);

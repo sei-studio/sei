@@ -16,15 +16,17 @@ export interface Local {
   names: { me: string[]; alone: string[]; others: string[] };
   /** Which one is you? With what waits for the answer. */
   ask: { names: string[]; deeds: { by: string; id: string; who: string; at: number }[] } | null;
-  /** Winters we saw come, by world: the day, the last day somebody was there, whether the player died, and whether days are missing. */
-  winters: Record<string, Winter>;
+  /** Where the seasons are in the worlds of Don't Starve Together, as far as somebody was there. */
+  winters: Record<string, Seasons>;
 }
-export interface Winter {
+export interface Seasons {
+  /** When we last heard of this world. */
   at: number;
+  /** The last day somebody was there, and the first day of the season after that one (0: the helper did not say). */
   day: number;
-  seen?: number;
-  died?: boolean;
-  gap?: boolean;
+  next: number;
+  /** Only while it is winter: when we first saw it, how many of its days nobody was there, whether the player was seen dead. */
+  winter: { at: number; missed: number; died: boolean } | null;
 }
 export const emptyLocal = (): Local => ({
   read: {}, zones: [], draw: { last: 0, run: 0, guess3: { n: 0, since: 0 }, shown3: { n: 0, since: 0 } },
@@ -35,7 +37,9 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v !== null && typeof v === 'object' && !Array.isArray(v) ? (v as Rec) : {});
 const num = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) ? v : 0);
 const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
-const MOST_NAMES = 20, MOST_DEEDS = 40, MOST_WINTERS = 10;
+const MOST_NAMES = 20, MOST_DEEDS = 40, MOST_WORLDS = 10;
+/** More missed days than any winter may have: nobody saw when it began. */
+const UNKNOWN = 99;
 /** A name in a game: short, on one line. */
 export const isGameName = (v: unknown): v is string => typeof v === 'string' && /^[^\s\p{C}]{1,32}$/u.test(v);
 const names = (v: unknown): string[] => list(v).filter(isGameName).slice(-MOST_NAMES);
@@ -55,7 +59,10 @@ export function readLocal(raw: unknown): Local {
         }
       : null,
     winters: Object.fromEntries(
-      Object.entries(rec(l.winters)).filter(([, w]) => num(rec(w).at) > 0).slice(-MOST_WINTERS).map(([k, w]) => [k, { at: num(rec(w).at), day: num(rec(w).day), ...(num(rec(w).seen) ? { seen: num(rec(w).seen) } : {}), ...(rec(w).died === true ? { died: true } : {}), ...(rec(w).gap === true ? { gap: true } : {}) }]),
+      Object.entries(rec(l.winters)).filter(([, w]) => num(rec(w).at) > 0 && num(rec(w).day) > 0).slice(-MOST_WORLDS).map(([k, w]) => {
+        const s = rec(w), v = rec(s.winter);
+        return [k, { at: num(s.at), day: num(s.day), next: num(s.next), winter: num(v.at) > 0 ? { at: num(v.at), missed: typeof v.missed === 'number' ? v.missed : UNKNOWN, died: v.died === true } : null }];
+      }),
     ),
   };
 }
@@ -80,11 +87,15 @@ const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCas
 const has = (all: readonly string[], name: string): boolean => all.some((x) => same(x, name));
 const add = (all: readonly string[], more: readonly string[]): string[] => [...all.filter((x) => !has(more, x)), ...more].slice(-MOST_NAMES);
 
-/** `you`: it was the player. `stranger`: it was not. `ask`: only the player can say. */
-export function whoIs(l: Local, by: string, people: readonly string[]): { is: 'you' | 'stranger' } | { is: 'ask'; names: string[] } {
+/**
+ * `you`: it was the player. `stranger`: it was not. `ask`: only the player can say. `again`: a "not me" may be asked once more. It is when
+ * nobody else is there, because a wrong "no" would else keep the player out for good.
+ */
+export function whoIs(l: Local, by: string, people: readonly string[], again = false): { is: 'you' | 'stranger' } | { is: 'ask'; names: string[] } {
   const all = has(people, by) ? people : [...people, by];
   const { me, alone, others } = l.names;
   if (all.some((n) => has(me, n))) return { is: has(me, by) ? 'you' : 'stranger' };
+  if (all.length === 1 && has(others, by)) return again || has(l.ask?.names ?? [], by) ? { is: 'ask', names: [by] } : { is: 'stranger' };
   const maybe = all.filter((n) => !has(others, n));
   if (!has(maybe, by)) return { is: 'stranger' };
   // They told us their name, and it is not here: another account of theirs, or somebody else.
@@ -102,13 +113,17 @@ export function noteAlone(l: Local, name: string): Local {
 export function waitForName(l: Local, names_: readonly string[], deed: { by: string; id: string; who: string; at: number }): Local {
   return { ...l, ask: { names: add(l.ask?.names ?? [], names_), deeds: [...(l.ask?.deeds ?? []), deed].slice(-MOST_DEEDS) } };
 }
-/** `name` null: none of these. Returns what was waiting and was the player's. */
+/**
+ * `name` null: none of these. A name they once said no to is taken at any time; a question about others stays open then. Returns what was
+ * waiting and was the player's.
+ */
 export function answerName(l: Local, name: string | null): { local: Local; proven: Proven[] } | null {
-  if (!l.ask || (name !== null && !has(l.ask.names, name))) return null;
+  const was = l.names.others.filter((n) => name === null || !same(n, name));
+  if (!l.ask || (name !== null && !has(l.ask.names, name))) return name === null || !has(l.names.others, name) ? null : { local: { ...l, names: { ...l.names, me: add(l.names.me, [name]), others: was } }, proven: [] };
   const { names: asked, deeds } = l.ask;
   const others = asked.filter((n) => name === null || !same(n, name));
   return {
-    local: { ...l, ask: null, names: { me: name === null ? l.names.me : add(l.names.me, [name]), alone: l.names.alone.filter((n) => !has(others, n)), others: add(l.names.others, others) } },
+    local: { ...l, ask: null, names: { me: name === null ? l.names.me : add(l.names.me, [name]), alone: l.names.alone.filter((n) => !has(others, n)), others: add(was, others) } },
     proven: name === null ? [] : deeds.filter((d) => same(d.by, name)).map((d) => ({ id: d.id, who: [d.who], from: d.at, at: d.at })),
   };
 }
@@ -120,25 +135,47 @@ export function answered(l: Local): ReturnType<typeof answerName> {
 
 // ── a winter in Don't Starve Together ───────────────────────────────────
 
-export function winterCame(l: Local, world: string, day: number, at: number): Local {
-  if (!world) return l;
-  return { ...l, winters: Object.fromEntries([...Object.entries(l.winters).filter(([k]) => k !== world), [world, { at, day, seen: day }]].slice(-MOST_WINTERS)) };
+/** So many days of a winter may be missing, the first and the last included: one slip does not cost a year of the game. */
+export const MOST_MISSED = 3;
+const LONGEST_WINTER = 45;
+
+export interface WildDay {
+  day: number;
+  season: string;
+  /** Days left of the season, this one included. 0: the helper did not say. */
+  left: number;
+  /** The player is a ghost. */
+  dead: boolean;
 }
-/** A day of winter with somebody there. Nobody knows what happened on a day that is missing. */
-export function winterDay(l: Local, world: string, day: number): Local {
-  const w = Object.hasOwn(l.winters, world) ? l.winters[world] : undefined;
-  if (!w) return l;
-  const was = w.seen ?? w.day;
-  return day <= was ? l : { ...l, winters: { ...l.winters, [world]: { ...w, seen: day, ...(day > was + 1 ? { gap: true } : {}) } } };
+/**
+ * A day with somebody there. Nobody knows what happened on a day that is missing, and what is not known counts as missed. `whole`: a winter
+ * is over that we saw (nearly) all of and nobody was seen dead in, and when we first saw it.
+ */
+export function wildDay(l: Local, world: string, { day, season, left, dead }: WildDay, at: number): { local: Local; whole: number | null } {
+  if (!world || !(day > 0)) return { local: l, whole: null };
+  const next = left > 0 ? day + left : 0;
+  const put = (s: Seasons): Local => ({ ...l, winters: Object.fromEntries([...Object.entries(l.winters).filter(([k]) => k !== world), [world, s] as const].slice(-MOST_WORLDS)) });
+  const was = Object.hasOwn(l.winters, world) ? l.winters[world] : null;
+  // The season they saw last is over: on the day the helper said, else no later than today.
+  const over = !!was?.next && day >= was.next;
+  const w = was?.winter;
+  if (was && w && season === 'winter' && !over) {
+    const more = Math.max(0, day - was.day - 1);
+    return { local: put({ at, day: Math.max(day, was.day), next: day < was.day ? was.next : next, winter: { ...w, missed: w.missed + more, died: w.died || dead } }), whole: null };
+  }
+  let whole: number | null = null;
+  if (was && w && day > was.day && !w.died && !dead) {
+    const more = (over ? was.next : day) - was.day - 1;
+    if (w.missed + more <= MOST_MISSED) whole = w.at;
+  }
+  if (season !== 'winter') return { local: put({ at, day, next, winter: null }), whole };
+  // It began since they were last here. Nothing is known of it when they never were, when that was another winter, or when the world was rolled back.
+  const missed = !was || w || day < was.day ? UNKNOWN : over ? day - was.next : Math.max(0, day - was.day - 1);
+  return { local: put({ at, day, next, winter: { at, missed, died: dead } }), whole };
 }
-export const diedIn = (l: Local, world: string): Local => (Object.hasOwn(l.winters, world) ? { ...l, winters: { ...l.winters, [world]: { ...l.winters[world], died: true } } } : l);
-/** Spring: whether it was one whole winter that we saw begin, were there on every day of, and nobody died in. */
-export function winterWent(l: Local, world: string, day: number): { local: Local; whole: boolean } {
-  const w = Object.hasOwn(l.winters, world) ? l.winters[world] : undefined;
-  if (!w) return { local: l, whole: false };
-  const { [world]: _gone, ...winters } = l.winters;
-  // More days than any winter has: this is another one, and we did not see it begin.
-  return { local: { ...l, winters }, whole: !w.died && !w.gap && day <= (w.seen ?? w.day) + 1 && day > w.day && day - w.day <= 45 };
+export function diedIn(l: Local, world: string): Local {
+  const s = Object.hasOwn(l.winters, world) ? l.winters[world] : undefined;
+  return s?.winter ? { ...l, winters: { ...l.winters, [world]: { ...s, winter: { ...s.winter, died: true } } } } : l;
 }
 
 // ── signing in ──────────────────────────────────────────────────────────
@@ -151,13 +188,17 @@ export function joinLocal(mine: Local, old: Local): Local {
   const me = add(old.names.me, mine.names.me), not = (n: string): boolean => !has(me, n);
   const others = add(old.names.others, mine.names.others).filter(not);
   const alone = [...mine.names.alone, ...old.names.alone.filter((n) => !has(mine.names.alone, n))].filter((n) => !has(others, n)).slice(0, MOST_NAMES);
-  const names_ = add(old.ask?.names ?? [], mine.ask?.names ?? []).filter((n) => !has(others, n));
+  // Asked a second time, a name is among the others already.
+  const open = (l: Local): string[] => (l.ask?.names ?? []).filter((n) => !has(others, n) || has(l.names.others, n));
+  const names_ = add(open(old), open(mine));
   const deeds = new Map([...(old.ask?.deeds ?? []), ...(mine.ask?.deeds ?? [])].map((d) => [`${d.by} ${d.id} ${d.who} ${d.at}`, d]));
   const winters = { ...old.winters };
   for (const [world, a] of Object.entries(mine.winters)) {
     const b = Object.hasOwn(winters, world) ? winters[world] : a;
-    const first = a.at <= b.at ? a : b;
-    winters[world] = { at: first.at, day: first.day, seen: Math.max(a.seen ?? a.day, b.seen ?? b.day), ...(a.died || b.died ? { died: true } : {}), ...(a.gap || b.gap ? { gap: true } : {}) };
+    const [last, before] = a.at >= b.at ? [a, b] : [b, a];
+    // The same winter, and the other one saw the player dead in it.
+    const died = last.winter && before.winter?.died && Math.abs(last.day - before.day) <= LONGEST_WINTER;
+    winters[world] = died ? { ...last, winter: { ...last.winter!, died } } : last;
   }
   const part = (k: 'guess3' | 'shown3'): { n: number; since: number } => {
     const [a, b] = [mine.draw[k], old.draw[k]];
@@ -169,7 +210,7 @@ export function joinLocal(mine: Local, old: Local): Local {
     draw: { last: Math.max(mine.draw.last, old.draw.last), run: mine.draw.last >= old.draw.last ? mine.draw.run : old.draw.run, guess3: part('guess3'), shown3: part('shown3') },
     names: { me, alone, others },
     ask: names_.length ? { names: names_, deeds: [...deeds.values()].sort((a, b) => a.at - b.at).slice(-MOST_DEEDS) } : null,
-    winters: Object.fromEntries(Object.entries(winters).sort((a, b) => a[1].at - b[1].at).slice(-MOST_WINTERS)),
+    winters: Object.fromEntries(Object.entries(winters).sort((a, b) => a[1].at - b[1].at).slice(-MOST_WORLDS)),
   };
 }
 

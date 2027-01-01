@@ -52,7 +52,8 @@ export const DAY_KINDS: readonly Kind[] = ['call', 'watch', 'world', 'farm', 'wi
 export const MOST_MINUTES = 240;
 const LEAST: Record<Kind, number> = { chat: 0, call: 2, watch: 5, world: 5, farm: 5, wild: 5, chess: 0, draw: 2 };
 const LEAST_LINES = 3;
-const LEAST_MOVES = 10;
+/** Of the player, in a game of chess that is not won. */
+export const LEAST_MOVES = 10;
 
 export function judge(f: Fact): Omit<Sitting, 'beside'> {
   const minutes = f.kind === 'chat' ? 0 : Math.max(0, Math.min(MOST_MINUTES, (Number.isFinite(f.ms) ? f.ms : 0) / 60_000));

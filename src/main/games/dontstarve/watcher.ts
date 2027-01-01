@@ -64,6 +64,8 @@ export interface DstWatcher {
   getState(): DstWorldState;
   /** The latest heartbeat (for the join target), or null when closed. */
   latestHeartbeat(): DstHeartbeat | null;
+  /** The master shard's session, whichever shard the host is on. Null while it is not heard. */
+  worldSession(): string | null;
   setSummonOffer(characterId: string, offer: DstSummonOffer | null): void;
   /** Close and bind again (walks the candidates from the top). */
   rebind(): Promise<void>;
@@ -331,6 +333,7 @@ export function createDstWatcher(opts: DstWatcherOptions = {}): DstWatcher {
     },
     getState: compute,
     latestHeartbeat: () => (bindError ? null : merged()?.hb ?? null),
+    worldSession: () => freshShards().find((s) => isDstMasterShard(s.hb))?.hb.session || null,
     setSummonOffer(characterId, offer) {
       if (offer) offers.set(characterId, offer);
       else offers.delete(characterId);

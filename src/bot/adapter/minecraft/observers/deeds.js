@@ -7,8 +7,9 @@
 // player and what it counts for (src/main/quests); this only says who did what
 // and who else is here. Nothing is sent about the companions.
 //
-//   {type:'deed', game:'minecraft', deed, by, people, how:'said'|'seen', creative?}
-//   {type:'deed', game:'minecraft', deed:'alone', by}   the only person here
+//   {type:'deed', game:'minecraft', deed, by, people, how:'said'|'seen', creative?, since, joined?}
+//   {type:'deed', game:'minecraft', deed:'alone', by, since, joined?}   the only person here
+//   since: when she came into this world. joined: another companion is here too
 import { parseAdvancement } from './advancements.js'
 import { droppedItemName } from './entities.js'
 import { tossSourceAt } from './itemSources.js'
@@ -37,6 +38,11 @@ export function watchDeeds(bot, config, post) {
   /** Items that she or somebody else threw down: picking one up is no find. */
   const thrown = new Set()
   let settle = null
+  const since = Date.now()
+  const sitting = () => {
+    const here = Object.keys(bot.players ?? {}).map(lower).filter((n) => n !== lower(bot.username))
+    return { since, ...((config?._seiCompanions ?? []).some((c) => here.includes(lower(c))) ? { joined: true } : {}) }
+  }
 
   const tell = (deed, by, how) => {
     if (!deed || !by || lower(by) === lower(bot.username)) return
@@ -47,7 +53,7 @@ export function watchDeeds(bot, config, post) {
     const key = `${deed} ${lower(by)} ${how} ${creative}`, now = Date.now()
     if (now - (said.get(key) ?? 0) < AGAIN_MS) return
     said.set(key, now)
-    post({ type: 'deed', game: 'minecraft', deed, by, people, how, ...(creative ? { creative: true } : {}) })
+    post({ type: 'deed', game: 'minecraft', deed, by, people, how, ...(creative ? { creative: true } : {}), ...sitting() })
   }
   const safe = (fn) => (...a) => { try { fn(...a) } catch { /* never into the event loop */ } }
 
@@ -83,7 +89,7 @@ export function watchDeeds(bot, config, post) {
     const people = peopleHere(bot, config?._seiCompanions)
     if (people.length !== 1 || alone.has(people[0])) return
     alone.add(people[0])
-    post({ type: 'deed', game: 'minecraft', deed: 'alone', by: people[0] })
+    post({ type: 'deed', game: 'minecraft', deed: 'alone', by: people[0], ...sitting() })
   })
   const later = () => {
     if (settle) clearTimeout(settle)

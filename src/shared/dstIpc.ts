@@ -247,6 +247,8 @@ export type DstLivesMessage = z.infer<typeof DstLivesMessageSchema>;
 export interface DstJoinTarget {
   /** The world's session identifier (fingerprint) and label. */
   session: string;
+  /** The master shard's session: one id for the world, forest and caves (T904). */
+  worldSession: string;
   label: string;
   day: number;
   season: string;

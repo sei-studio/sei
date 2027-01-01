@@ -47,12 +47,13 @@ describe('runtime exports', () => {
   it('names the body from the character and builds the adapter block from the join target', () => {
     expect(botUsernameFor({ name: '  Sui\nStar  ' })).toBe('Sui Star')
     expect(botUsernameFor({ name: '' })).toBe('Sei')
-    const jt = { session: 'S', label: 'W', nearName: 'Steve', announce: false, survivors: { c1: { prefab: 'wigfrid', brief: 'b' } }, defaultPrefab: 'wilson', defaultBrief: 'd' }
+    const jt = { session: 'S', worldSession: 'M', label: 'W', nearName: 'Steve', announce: false, survivors: { c1: { prefab: 'wigfrid', brief: 'b' } }, defaultPrefab: 'wilson', defaultBrief: 'd' }
     const block = adapterConfigFrom({ joinTarget: jt, botUsername: 'Sui', character: { id: 'c1' } })
-    expect(block).toMatchObject({ username: 'Sui', session: 'S', label: 'W', prefab: 'wigfrid', survivorBrief: 'b', nearName: 'Steve', announce: false })
+    expect(block).toMatchObject({ username: 'Sui', session: 'S', worldSession: 'M', label: 'W', prefab: 'wigfrid', survivorBrief: 'b', nearName: 'Steve', announce: false })
     // No stored pick for this character: the default row.
     expect(adapterConfigFrom({ joinTarget: jt, botUsername: 'Sui', character: { id: 'c2' } })).toMatchObject({ prefab: 'wilson', survivorBrief: 'd' })
     expect(adapterConfigFrom({ joinTarget: null, botUsername: 'Sui' }).prefab).toBe('wilson')
+    expect(createDstLink({ dst: block, logger: quiet })).toMatchObject({ session: 'S', worldSession: 'M' })
     expect(checkJoinTarget(null)?.error).toBe('GAME_WORLD_NOT_OPEN')
     expect(checkJoinTarget({ session: 'S' })).toBeNull()
   })

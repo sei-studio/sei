@@ -7,12 +7,14 @@
 // The player is the one who opened the world (`nearUserid`, `nearName`): the
 // helper only runs there. Without that name nothing is said.
 //
-//   {type:'deed', game:'dontstarve', deed, world, day}
+//   {type:'deed', game:'dontstarve', deed, world, day}   world: of the master
+//   shard, so the caves are the same world
 //   fire      dusk or night, and a fire burns near the player
 //   machine   a science machine stands near them
 //   meal      a cooked dish is ready in a pot near them
-//   winter / spring   the season turns while she is there
-//   winterday         a day of winter that she sees something of
+//   winter    it becomes winter while she is there
+//   day       {season, left?, dead?} a day she sees something of: the season,
+//             how many days are left of it with this one, the player is a ghost
 //   died / back       the player is a ghost (also when she comes) / alive again
 //   day100    a morning on day one hundred or later
 
@@ -22,13 +24,13 @@ const AGAIN_MS = 5 * 60_000
 const NEAR = 14
 
 export function watchDstDeeds(link, post, { now = Date.now } = {}) {
-  let checked = 0, season = '', day = 0, ghost = false, met = false
+  let checked = 0, season = '', day = 0, noticed = '', noted = '', ghost = false, met = false
   const said = new Map()
-  const tell = (deed, once = true) => {
+  const tell = (deed, once = true, more = {}) => {
     const at = now()
     if (once && at - (said.get(deed) ?? -Infinity) < AGAIN_MS) return
     said.set(deed, at)
-    post({ type: 'deed', game: 'dontstarve', deed, world: String(link.session ?? '').slice(0, 64), day: link.state.world?.day ?? 0 })
+    post({ type: 'deed', game: 'dontstarve', deed, world: String(link.worldSession || link.session || '').slice(0, 64), day: link.state.world?.day ?? 0, ...more })
   }
   const known = () => !!link.playerUserid?.() && !!link.playerName?.()
   const onObs = () => {
@@ -46,13 +48,16 @@ export function watchDstDeeds(link, post, { now = Date.now } = {}) {
       }
     }
     if (world.season) {
-      if (season && season !== world.season && !ghost) {
-        if (world.season === 'winter') tell('winter', false)
-        else if (season === 'winter' && world.season === 'spring') tell('spring', false)
-      }
+      if (season && season !== world.season && world.season === 'winter' && !ghost) tell('winter', false)
       season = world.season
+      // Seen twice: the day and the season do not always turn in the same moment.
+      const mark = `${world.day} ${world.season} ${world.seasonDays}`
+      if (mark === noticed && mark !== noted) {
+        noted = mark
+        tell('day', false, { season, ...(world.seasonDays > 0 ? { left: world.seasonDays } : {}), ...(ghost ? { dead: true } : {}) })
+      }
+      noticed = mark
     }
-    if (world.season === 'winter' && world.day !== day) tell('winterday', false)
     if (day && world.day > day && world.day >= 100 && !ghost) tell('day100', false)
     day = world.day
     if (!you || you.flags.includes('ghost') || ghost) return

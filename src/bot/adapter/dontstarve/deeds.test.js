@@ -39,16 +39,23 @@ describe('what happens in the wild', () => {
     expect(posts).toEqual([])
   })
   it('sees the seasons turn and the hundredth morning, not what was so already', () => {
-    obs({ season: 'winter', day: 30 })
-    obs({ season: 'winter', day: 30 })
-    expect(deeds()).toEqual(['winterday'])
-    posts.length = 0
-    obs({ season: 'spring', day: 36 })
-    obs({ season: 'autumn', day: 80 })
-    obs({ season: 'winter', day: 92 })
-    obs({ season: 'winter', day: 100 })
-    obs({ season: 'winter', day: 100 })
-    expect(deeds()).toEqual(['spring', 'winter', 'winterday', 'winterday', 'day100'])
+    for (const [season, day] of [['winter', 30], ['spring', 36], ['autumn', 80], ['winter', 92], ['winter', 100]]) for (let i = 0; i < 3; i++) obs({ season, day })
+    expect(deeds()).toEqual(['day', 'day', 'day', 'winter', 'day', 'day100', 'day'])
+    expect(posts[0]).toEqual({ type: 'deed', game: 'dontstarve', deed: 'day', world: 'w1', day: 30, season: 'winter' })
+  })
+  it('says the season of a day when both have turned, and what is left of it', () => {
+    obs({ season: 'autumn', day: 20, seasonDays: 1 })
+    obs({ season: 'autumn', day: 20, seasonDays: 1 })
+    obs({ season: 'autumn', day: 21, seasonDays: 1 })
+    obs({ season: 'winter', day: 21, seasonDays: 15 })
+    obs({ season: 'winter', day: 21, seasonDays: 15 })
+    expect(posts.filter((p) => p.deed === 'day').map((p) => [p.day, p.season, p.left])).toEqual([[20, 'autumn', 1], [21, 'winter', 15]])
+  })
+  it('names the world by its master shard, also when she came in the caves', () => {
+    link.session = 'caves'
+    link.worldSession = 'forest'
+    obs({ caves: true }, [thing(4, 'researchlab')])
+    expect(posts[0]).toMatchObject({ deed: 'machine', world: 'forest' })
   })
   it('knows the player died and came back, and nobody else', () => {
     link.events.emit('leaderghost', { userid: 'KU_1', ghost: false })
@@ -62,7 +69,8 @@ describe('what happens in the wild', () => {
     obs({ season: 'winter', day: 30 }, [], { ...you, flags: ['player', 'ghost'] })
     obs({ season: 'winter', day: 30 }, [], { ...you, flags: ['player', 'ghost'] })
     link.events.emit('leaderghost', { userid: 'KU_1', ghost: false })
-    expect(deeds()).toEqual(['winterday', 'died', 'back'])
+    expect(deeds()).toEqual(['died', 'day', 'back'])
+    expect(posts[1].dead).toBe(true)
   })
   it('says nothing when it is not known who the player is', () => {
     link.playerUserid = () => ''

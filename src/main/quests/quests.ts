@@ -13,7 +13,7 @@ import { dateOf, type Growth } from '../../shared/grow';
 import type { ChatMessage } from '../../shared/ipc';
 import { doInBook, isFinished, type BookCode } from '../../shared/islandAccount';
 import {
-  answered, answerName, canDoAgain, diedIn, isGameName, LOOK_BACK, noteAlone, noteZone, offsetAt, questDef, questView, solve, waitForName, whoIs, winterCame, winterDay, winterWent,
+  answered, answerName, canDoAgain, diedIn, isGameName, LOOK_BACK, noteAlone, noteZone, offsetAt, questDef, questView, solve, waitForName, whoIs, wildDay,
   type Facts, type Finished, type Island, type Local, type Proven, type QuestBookView, type QuestsDone,
 } from '../../shared/quests';
 import type { IslandAccount, Turn } from '../islandAccount/account';
@@ -70,7 +70,7 @@ interface Outcome {
 const MINECRAFT: Record<string, string> = {
   sleep: 'minecraft.sleep', iron_pick: 'minecraft.iron_pick', tame: 'minecraft.tame', diamond: 'minecraft.diamond', nether: 'minecraft.nether', end: 'minecraft.end', dragon: 'minecraft.dragon', wings: 'star.wings',
 };
-const WILD: Record<string, string> = { fire: 'dst.fire', machine: 'dst.machine', meal: 'dst.meal', back: 'dst.back', day100: 'dst.day100' };
+const WILD: Record<string, string> = { fire: 'dst.fire', machine: 'dst.machine', meal: 'dst.meal', winter: 'dst.winter', back: 'dst.back', day100: 'dst.day100' };
 
 export class Quests {
   private shown = false;
@@ -84,6 +84,10 @@ export class Quests {
   private scope = '';
   /** Goes up with every import, so a count that began before does not say it read what came meanwhile. */
   private imports = 0;
+  /** Names the player said no to, and when. */
+  private readonly saidNo = new Map<string, number>();
+  /** Since when a companion is in a Minecraft world, and since when somebody of them is there without a break. */
+  private readonly inWorld = new Map<string, { since: number; began: number }>();
 
   constructor(private readonly w: QuestWorld) {}
 
@@ -146,6 +150,7 @@ export class Quests {
     const r = await this.change((s) => {
       const a = answerName(s.quests, name);
       if (!a) return null;
+      for (const n of s.quests.ask?.names ?? []) this.saidNo.set(n.toLowerCase(), this.w.now());
       s.quests = a.local;
       return this.solved(s, { sits: [], typed: [] }, null, a.proven, false);
     });
@@ -334,11 +339,23 @@ export class Quests {
     const d = raw as Record<string, unknown>, at = this.w.now(), deed = String(d.deed);
     const here = (id: string, from = at): Proven => ({ id, who: [who], from, at });
     if (d.game === 'stardew') return deed === 'season' ? this.keep((t) => this.live(t, [here('stardew.season')])) : undefined;
-    if (d.game === 'dontstarve') return this.keep((t) => this.wild(t, here, deed, String(d.world ?? '').slice(0, 64), Number(d.day) || 0, at));
-    if (d.game === 'minecraft') return this.keep((t) => this.mined(t, here, who, d, deed, at));
+    if (d.game === 'dontstarve') return this.keep((t) => this.wild(t, here, deed, d, at));
+    if (d.game === 'minecraft') {
+      const began = this.worldBegan(who, Number(d.since) || 0, d.joined === true);
+      return this.keep((t) => this.mined(t, here, who, d, deed, at, began));
+    }
+  }
+  /** When the companions came into the world they are in. One who comes to another (`joined`) is in the same sitting. */
+  private worldBegan(who: string, since: number, joined: boolean): number {
+    const was = this.inWorld.get(who);
+    if (was?.since === since) return was.began;
+    const others = joined ? [...this.inWorld].filter(([id]) => id !== who).map(([, x]) => x.began) : [];
+    const began = others.length ? Math.min(since, Math.max(...others)) : since;
+    this.inWorld.set(who, { since, began });
+    return began;
   }
   /** False: not now. */
-  private async mined(t: Turn, here: (id: string) => Proven, who: string, d: Record<string, unknown>, deed: string, at: number): Promise<boolean> {
+  private async mined(t: Turn, here: (id: string) => Proven, who: string, d: Record<string, unknown>, deed: string, at: number, began: number): Promise<boolean> {
     if (!isGameName(d.by)) return true;
     const by = d.by, companions = new Set((await this.w.people()).flatMap((p) => this.w.mcNames(p.name)).map((n) => n.toLowerCase()));
     // The bot knows the others too, but it is told about them a moment after they are there.
@@ -354,7 +371,8 @@ export class Quests {
     const people = (Array.isArray(d.people) ? d.people : []).filter(isGameName).filter((n) => !companions.has(n.toLowerCase())).slice(0, 20);
     let is = '';
     const r = await this.change((s) => {
-      const w = whoIs(s.quests, by, people);
+      // At most once while they are in the same world.
+      const w = whoIs(s.quests, by, people, began > (this.saidNo.get(by.toLowerCase()) ?? 0));
       is = w.is;
       if (w.is === 'you') {
         if (people.every((n) => n.toLowerCase() === by.toLowerCase())) s.quests = noteAlone(s.quests, by);
@@ -368,18 +386,16 @@ export class Quests {
     if (r.out) this.tell(r.out);
     return is === 'you' || no(is === 'ask' ? 'unknown_player' : 'stranger');
   }
-  private async wild(t: Turn, here: (id: string, from?: number) => Proven, deed: string, world: string, day: number, at: number): Promise<boolean> {
+  private async wild(t: Turn, here: (id: string, from?: number) => Proven, deed: string, d: Record<string, unknown>, at: number): Promise<boolean> {
+    const world = String(d.world ?? '').slice(0, 64);
     if (Object.hasOwn(WILD, deed)) return this.live(t, [here(WILD[deed])]);
-    if (deed === 'winter') return this.live(t, [here('dst.winter')], (s) => void (s.quests = winterCame(s.quests, world, day, at)));
-    if (deed === 'winterday') return !!(await this.change((s) => void (s.quests = winterDay(s.quests, world, day)), t));
     if (deed === 'died') return !!(await this.change((s) => void (s.quests = diedIn(s.quests, world)), t));
-    if (deed !== 'spring') return true;
+    if (deed !== 'day') return true;
     const proven: Proven[] = [];
     return this.live(t, proven, (s) => {
-      const began = s.quests.winters[world]?.at;
-      const { local, whole } = winterWent(s.quests, world, day);
+      const { local, whole } = wildDay(s.quests, world, { day: Number(d.day) || 0, season: String(d.season), left: Number(d.left) || 0, dead: d.dead === true }, at);
       s.quests = local;
-      if (whole) proven.push(here('dst.whole_winter', began));
+      if (whole !== null) proven.push(here('dst.whole_winter', whole));
     });
   }
 }

@@ -103,7 +103,7 @@ describe('what the quest book is told', () => {
     for (const who of ['Kai', 'Sui', 'Marv', 'Gone']) say(bot, made(who, 'story.mine_diamond'))
     say(bot, made('Kai', 'story.mine_diamond'))
     say(bot, made('Kai', 'story.root'))
-    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'diamond', by: 'Kai', people: ['Kai', 'Tom'], how: 'said' }])
+    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'diamond', by: 'Kai', people: ['Kai', 'Tom'], how: 'said', since: Date.now(), joined: true }])
   })
   it('is not what a player typed', () => {
     const { bot, posts } = watched()
@@ -151,6 +151,7 @@ describe('what the quest book is told', () => {
     delete bot.players.Tom
     bot.emit('playerLeft', {})
     vi.advanceTimersByTime(SETTLE_MS + 1)
-    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'alone', by: 'Kai' }])
+    // Since she came, not since somebody left.
+    expect(posts).toEqual([{ type: 'deed', game: 'minecraft', deed: 'alone', by: 'Kai', since: Date.now() - 2 * SETTLE_MS - 1 }])
   })
 })

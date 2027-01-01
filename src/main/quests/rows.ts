@@ -1,5 +1,5 @@
 /** From the rows of a transcript to what the quests need (T904). What counts at all is the island's own rule (shared/grow `judge`), so there is one. */
-import { judge, type Fact } from '../../shared/grow';
+import { judge, LEAST_MOVES, type Fact } from '../../shared/grow';
 import type { ChatMessage } from '../../shared/ipc';
 import { chessDone, drawDone, type Facts, type Sit } from '../../shared/quests';
 import { classifyWatched } from '../backseat/watchedGame';
@@ -12,6 +12,8 @@ const LATE = 5 * 60_000;
 const LAST = 8.64e15 - 864e5, LONGEST = 7 * 864e5;
 /** A file can hold anything: what is read from here on is a row with a time. */
 const isRow = (m: ChatMessage | null): boolean => m !== null && typeof m === 'object' && Number.isFinite(m.ts) && m.ts > 0 && m.ts < LAST;
+
+const givenUp = (e: ChatMessage['event']): boolean => e?.kind === 'play' && e.chess?.result?.reason === 'forfeit';
 
 /** `bad`: a row that is not what it should be. It is left out, and the others count. */
 export async function questFacts(who: string, all: readonly ChatMessage[], date: (ms: number) => string, bad: () => void = () => {}): Promise<Facts> {
@@ -27,9 +29,9 @@ export async function questFacts(who: string, all: readonly ChatMessage[], date:
     if (e?.kind === 'play') {
       if (e.chess && f.kind === 'chess') {
         const c = e.chess, moves = Array.isArray(c.moves) ? c.moves : [];
-        s.chess = chessDone(c, c.result?.reason === 'forfeit' && clearlyWon(moves, c.playerColor)) ?? undefined;
+        // Given up by the companion: on the board's word only, and never in a game too short to count without a winner.
+        s.chess = chessDone(c, givenUp(e) && (f.moves ?? 0) >= LEAST_MOVES && clearlyWon(moves, c.playerColor)) ?? undefined;
         if (!s.chess) bad();
-        // A win on the board's word only, then it has to be long enough like any other.
         s.counts = judge({ ...f, won: s.chess?.won === true }).counts;
       }
       if (e.draw && f.kind === 'draw') {
@@ -48,6 +50,8 @@ export async function questFacts(who: string, all: readonly ChatMessage[], date:
   };
   for (const f of await factsInPieces(who, rows, 0, 0)) {
     try {
+      // Such a game is played again from its first move: many of them in one go would hold up the whole app.
+      if (givenUp(byId.get(f.id)?.event)) await new Promise((r) => setImmediate(r));
       one(f);
     } catch {
       bad();

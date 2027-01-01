@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { dateOf, HOUR } from '../grow';
 import { doInBook, emptyBook, mergeBooks, pointsWith, readBook, stable, type Book } from '../islandAccount';
 import {
-  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, winterCame, winterDay, winterWent, diedIn, answered, drawDone, joinLocal,
+  answerName, canDoAgain, chessDone, dayPoints, emptyLocal, noteAlone, noteZone, QUEST_NAMES, questDef, QUESTS, questView, readLocal, solve, TITLE_NAMES, TITLES, titleNeeds, waitForName, whoIs, wildDay, diedIn, answered, drawDone, joinLocal,
   type Facts, type Local, type Proven, type Sit,
 } from '.';
 
@@ -368,6 +368,27 @@ describe('which one is you', () => {
     expect(whoIs(answerName(asked, null)!.local, 'Tom', ['Tom'])).toEqual({ is: 'stranger' });
     expect(answerName(asked, 'Tom')!.proven).toHaveLength(1);
   });
+  it('can be asked again after a no, when nobody else is there (T904 recheck)', () => {
+    const no = answerName(waitForName(emptyLocal(), ['Kai'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T }), null)!.local;
+    expect(whoIs(no, 'Kai', ['Kai'])).toEqual({ is: 'stranger' });
+    expect(whoIs(no, 'Kai', ['Kai'], true)).toEqual({ is: 'ask', names: ['Kai'] });
+    expect(whoIs(no, 'Kai', ['Kai', 'Tom'], true)).toEqual({ is: 'stranger' });
+    // The question is open: what comes now waits with it.
+    const open = waitForName(no, ['Kai'], { by: 'Kai', id: 'minecraft.nether', who: 'a', at: T + 1 });
+    expect(whoIs(open, 'kai', ['kai']).is).toBe('ask');
+    const yes = answerName(open, 'Kai')!;
+    expect(yes).toMatchObject({ local: { ask: null, names: { me: ['Kai'], others: [] } }, proven: [{ id: 'minecraft.nether' }] });
+    expect(joinLocal(emptyLocal(), open).ask).toEqual(open.ask);
+    expect(joinLocal(open, no).ask).toEqual(open.ask);
+  });
+  it('takes a name they said no to at any time (T904 recheck)', () => {
+    const no: Local = { ...emptyLocal(), names: { me: ['Ben'], alone: [], others: ['Kai', 'Tom'] } };
+    expect(answerName(no, 'kai')).toEqual({ local: { ...no, names: { me: ['Ben', 'kai'], alone: [], others: ['Tom'] } }, proven: [] });
+    expect(answerName(no, 'Zoe')).toBeNull();
+    expect(answerName(no, null)).toBeNull();
+    const open = waitForName(no, ['Zoe'], { by: 'Zoe', id: 'minecraft.nether', who: 'a', at: T });
+    expect(answerName(open, 'Kai')!.local).toMatchObject({ ask: open.ask, names: { others: ['Tom'] } });
+  });
   it('is asked once, and what waited counts for the right one', () => {
     let l = waitForName(emptyLocal(), ['Kai', 'Tom'], { by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T });
     l = waitForName(l, ['Kai', 'Tom'], { by: 'Tom', id: 'minecraft.nether', who: 'a', at: T + 1 });
@@ -386,19 +407,61 @@ describe('which one is you', () => {
 });
 
 describe('a winter', () => {
-  it('is whole when it was seen from its beginning, without dying', () => {
-    let l = winterCame(emptyLocal(), 'w', 21, T);
-    // Nobody was there on those days: the player may have died and come back.
-    expect(winterWent(l, 'w', 36).whole).toBe(false);
-    for (let day = 21; day <= 35; day++) if (day !== 30) l = winterDay(l, 'w', day);
-    expect(winterWent(l, 'w', 36).whole).toBe(false);
-    l = winterCame(emptyLocal(), 'w', 21, T);
-    for (let day = 21; day <= 35; day++) l = winterDay(l, 'w', day);
-    expect(winterWent(l, 'w', 36).whole).toBe(true);
-    expect(winterWent(winterWent(l, 'w', 36).local, 'w', 36).whole).toBe(false);
-    expect(winterWent(diedIn(l, 'w'), 'w', 36).whole).toBe(false);
-    expect(winterWent(l, 'other', 36).whole).toBe(false);
-    expect(winterWent(l, 'w', 106).whole).toBe(false);
+  /** From day 21 to 35, seen on these days. `left`: the helper says how long the season is. */
+  const year = (days: number[], { left = true, from = emptyLocal() } = {}): { local: Local; whole: (number | null)[] } => {
+    let local = from;
+    const whole = days.map((day) => {
+      const season = day < 21 ? 'autumn' : day < 36 ? 'winter' : day < 56 ? 'spring' : 'summer';
+      const r = wildDay(local, 'w', { day, season, left: left ? { autumn: 21, winter: 36, spring: 56, summer: 71 }[season]! - day : 0, dead: false }, T + day);
+      local = r.local;
+      return r.whole;
+    });
+    return { local, whole };
+  };
+  const range = (a: number, b: number): number[] => Array.from({ length: b - a + 1 }, (_, i) => a + i);
+  const isWhole = (days: number[], o = {}): boolean => year(days, o).whole.some((x) => x !== null);
+  it('is whole when somebody was there, and says when they first saw it', () => {
+    for (const left of [true, false]) {
+      expect(year(range(18, 37), { left }).whole.filter((x) => x !== null)).toEqual([T + 21]);
+      expect(isWhole(range(20, 35), { left })).toBe(false);
+    }
+  });
+  it('may have three days that nobody saw, wherever they are, and not four', () => {
+    for (const left of [true, false]) {
+      for (const [gone, fine] of [[[21, 22, 23], true], [[33, 34, 35], true], [[21, 28, 35], true], [[27, 28, 29], true], [[21, 22, 23, 24], false], [[32, 33, 34, 35], false], [[21, 22, 34, 35], false], [[25, 27, 29, 31], false]] as const)
+        expect([gone, isWhole(range(20, 36).filter((d) => !(gone as readonly number[]).includes(d)), { left })]).toEqual([gone, fine]);
+    }
+  });
+  it('only counts days of the winter, when the helper says how long a season is', () => {
+    const days = [5, ...range(22, 34), 60];
+    expect(isWhole(days)).toBe(true);
+    // Else nobody knows when it began, and when it was over.
+    expect(isWhole(days, { left: false })).toBe(false);
+    expect(isWhole([5, ...range(24, 34), 60])).toBe(false);
+  });
+  it('is not whole when they came into it from nowhere, or back from a later day', () => {
+    expect(isWhole(range(21, 36))).toBe(false);
+    expect(isWhole([40, ...range(30, 36)])).toBe(false);
+    // The next one is another one.
+    const { local } = year(range(20, 30));
+    expect(wildDay(local, 'w', { day: 92, season: 'winter', left: 14, dead: false }, T).local.winters.w.winter!.missed).toBeGreaterThan(3);
+    expect(wildDay(local, 'other', { day: 36, season: 'spring', left: 20, dead: false }, T).whole).toBeNull();
+  });
+  it('is over with a death, seen while it happened or afterwards', () => {
+    const { local } = year(range(20, 34));
+    const spring = { day: 36, season: 'spring', left: 20, dead: false };
+    expect(wildDay(local, 'w', spring, T).whole).toBe(T + 21);
+    expect(wildDay(diedIn(local, 'w'), 'w', spring, T).whole).toBeNull();
+    expect(wildDay(local, 'w', { ...spring, dead: true }, T).whole).toBeNull();
+    expect(wildDay(wildDay(local, 'w', { day: 35, season: 'winter', left: 1, dead: true }, T).local, 'w', spring, T).whole).toBeNull();
+    // Not in the autumn before it.
+    expect(isWhole(range(21, 36), { from: diedIn(year([20]).local, 'w') })).toBe(true);
+  });
+  it('is kept as it is', () => {
+    const { local } = year(range(20, 30));
+    expect(readLocal(JSON.parse(JSON.stringify(local)))).toEqual(local);
+    expect(readLocal({ winters: { a: { at: T }, b: 4, c: { at: T, day: 3, winter: { at: T } } } }).winters).toEqual({ c: { at: T, day: 3, next: 0, winter: { at: T, missed: 99, died: false } } });
+    expect(wildDay(emptyLocal(), '__proto__', { day: 22, season: 'spring', left: 1, dead: false }, T).whole).toBeNull();
   });
 });
 
@@ -408,13 +471,13 @@ describe('signing in', () => {
     const old = at({
       read: { a: T }, names: { me: [], alone: ['Kai'], others: ['Tom'] }, draw: { last: T, run: 4, guess3: { n: 2, since: 0 }, shown3: { n: 1, since: 0 } },
       ask: { names: ['Kai', 'Ben'], deeds: [{ by: 'Kai', id: 'minecraft.diamond', who: 'a', at: T }] },
-      winters: { w1: { at: T, day: 21, seen: 24, died: true }, w2: { at: T, day: 21, seen: 22 } },
+      winters: { w1: { at: T, day: 24, next: 36, winter: { at: T - 5, missed: 1, died: true } }, w2: { at: T, day: 20, next: 21, winter: null } },
     });
-    const mine = at({ read: { b: T }, names: { me: ['Kai'], alone: [], others: [] }, winters: { w1: { at: T + 5, day: 22, seen: 23 } }, draw: { last: T - 5, run: 1, guess3: { n: 1, since: 0 }, shown3: { n: 2, since: 9 } } });
+    const mine = at({ read: { b: T }, names: { me: ['Kai'], alone: [], others: [] }, winters: { w1: { at: T + 5, day: 25, next: 36, winter: { at: T, missed: 2, died: false } } }, draw: { last: T - 5, run: 1, guess3: { n: 1, since: 0 }, shown3: { n: 2, since: 9 } } });
     const r = joinLocal(mine, old);
     expect(r).toMatchObject({
       read: { b: T }, names: { me: ['Kai'], alone: ['Kai'], others: ['Tom'] }, ask: old.ask, draw: { last: T, run: 4, guess3: { n: 2 }, shown3: { n: 2, since: 9 } },
-      winters: { w1: { at: T, day: 21, seen: 24, died: true }, w2: { at: T, day: 21, seen: 22 } },
+      winters: { w1: { at: T + 5, day: 25, winter: { at: T, missed: 2, died: true } }, w2: old.winters.w2 },
     });
     expect(joinLocal(r, old)).toEqual(r);
     expect(joinLocal(mine, emptyLocal())).toEqual(mine);
@@ -426,6 +489,6 @@ describe('signing in', () => {
 
 describe('the words', () => {
   it('say together where it may have been the companion', () => {
-    for (const id of ['dst.wild', 'dst.fire', 'dst.machine', 'dst.meal', 'dst.winter']) expect(QUEST_NAMES[id]).toMatch(/together/);
+    for (const id of ['dst.wild', 'dst.fire', 'dst.machine', 'dst.meal', 'dst.winter', 'minecraft.iron_pick', 'minecraft.diamond']) expect(QUEST_NAMES[id]).toMatch(/together/);
   });
 });
