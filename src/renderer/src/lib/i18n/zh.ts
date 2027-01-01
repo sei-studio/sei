@@ -217,6 +217,7 @@ export const ZH: Record<string, string> = {
   "Check microphone": "检查麦克风",
   "Just listening": "我只是听着",
   "The microphone you picked is not connected, so calls use the default one.": "你选择的麦克风未连接，通话将使用默认麦克风。",
+  "This microphone is quiet, so Sei turns it up on calls.": "这个麦克风声音偏小，通话时 Sei 会把它调大。",
   "[using the default microphone, the one picked in Settings is not connected]": "[正在使用默认麦克风，设置中选择的麦克风未连接]",
   // 261206: email + code login.
   "We already sent a code to this address. It still works.": "我们已经向这个地址发送过验证码，它仍然有效。",

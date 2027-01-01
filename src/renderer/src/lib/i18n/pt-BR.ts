@@ -2619,6 +2619,7 @@ export const PT_BR: Record<string, string> = {
   "Check microphone": "Verificar microfone",
   "Just listening": "Só estou ouvindo",
   "The microphone you picked is not connected, so calls use the default one.": "O microfone que você escolheu não está conectado, então as chamadas usam o padrão.",
+  "This microphone is quiet, so Sei turns it up on calls.": "Este microfone é baixo, então o Sei aumenta o volume dele nas chamadas.",
   "[using the default microphone, the one picked in Settings is not connected]": "[usando o microfone padrão, o escolhido nas Configurações não está conectado]",
   // T630: chat attachments + read replies aloud.
   "Read replies aloud": "Ler respostas em voz alta",

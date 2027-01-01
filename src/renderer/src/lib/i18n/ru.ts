@@ -2619,6 +2619,7 @@ export const RU: Record<string, string> = {
   "Check microphone": "Проверить микрофон",
   "Just listening": "Я просто слушаю",
   "The microphone you picked is not connected, so calls use the default one.": "Выбранный микрофон не подключен, поэтому в звонках используется микрофон по умолчанию.",
+  "This microphone is quiet, so Sei turns it up on calls.": "Этот микрофон тихий, поэтому Sei делает его громче в звонках.",
   "[using the default microphone, the one picked in Settings is not connected]": "[используется микрофон по умолчанию, выбранный в настройках не подключен]",
   // T630: chat attachments + read replies aloud.
   "Read replies aloud": "Читать ответы вслух",

@@ -25,7 +25,8 @@
  * within a minute that stay under the speech level, while she is silent,
  * nothing is shared and nothing has opened speech in the call.
  */
-import type { CallMicReport, MicDeviceKind, MicHintAction, MicMissing, MicPeak, MicProbe } from '@shared/callMic';
+import type { CallMicReport, MicDeviceKind, MicHintAction, MicLevel, MicMissing, MicPeak, MicProbe } from '@shared/callMic';
+import { QUIET_DB } from './micGain';
 
 export const NO_SIGNAL_MS = 20_000;
 /** A device change with this long without a sound opens the mic again. */
@@ -60,6 +61,9 @@ export interface MicFrame {
   voicedMs: (bar: number) => number;
 }
 
+const levelClass = (db: number | null): MicLevel =>
+  db === null ? 'unknown' : db >= -18 ? 'loud' : db >= QUIET_DB ? 'normal' : db >= QUIET_DB - 10 ? 'quiet' : 'very_quiet';
+
 interface Slice {
   since: number;
   mutedBase: number;
@@ -69,6 +73,7 @@ interface Slice {
   segments: number;
   transcripts: number;
   lines: number;
+  noWords: number;
   mutes: number;
   probe: MicProbe;
   hint: boolean;
@@ -160,7 +165,7 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
     join(id: string, now: number): void {
       slices.set(id, {
         since: now, mutedBase: mutedMs(now), frames: false, nonzero: false, peak: 0, segments: 0,
-        transcripts: 0, lines: 0, mutes: 0, probe: 'none', hint: false, action: 'none',
+        transcripts: 0, lines: 0, noWords: 0, mutes: 0, probe: 'none', hint: false, action: 'none',
         heardAfterHint: false, quiet: false, told: false, reopened: 0, missing, foundLater: false, typed: false, lost: false,
       });
     },
@@ -219,6 +224,10 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
     },
     transcript(): void {
       each((s) => (s.transcripts += 1));
+    },
+    /** A clip opened speech and held no word. */
+    noWords(): void {
+      each((s) => (s.noWords += 1));
     },
     /** Words of the player went to a companion. */
     line(): void {
@@ -310,8 +319,9 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
       const s = slices.get(id);
       if (s) s.told = true;
     },
-    /** A companion's slice, and forget it. */
-    take(id: string, open: boolean, now: number): CallMicReport | undefined {
+    /** A companion's slice, and forget it. `gain`: what the call learned about
+     *  the microphone's loudness (micGain.ts). */
+    take(id: string, open: boolean, now: number, gain?: { level: number | null; gain: number }): CallMicReport | undefined {
       const s = slices.get(id);
       if (!s) return undefined;
       slices.delete(id);
@@ -325,6 +335,9 @@ export function createMicHealth(opts: { muted: boolean; device: MicDeviceKind; n
         segments: s.segments,
         transcripts: s.transcripts,
         lines_sent: s.lines,
+        no_words: s.noWords,
+        level: levelClass(gain?.level ?? null),
+        gain_db: gain?.gain ?? 0,
         device,
         muted_pct: span > 0 ? Math.min(100, Math.round((100 * (mutedMs(now) - s.mutedBase)) / span)) : 0,
         in_app_mute: s.mutes,

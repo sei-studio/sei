@@ -1,0 +1,29 @@
+<!doctype html>
+<script>
+async function run(ms, agc) {
+  const { ipcRenderer } = require('electron');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: agc },
+    });
+    const ctx = new AudioContext({ sampleRate: 16000 });
+    const src = `registerProcessor('c', class extends AudioWorkletProcessor { process(i) { const c = i[0] && i[0][0]; if (c) this.port.postMessage(c.slice()); return true; } });`;
+    await ctx.audioWorklet.addModule(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    const node = new AudioWorkletNode(ctx, 'c');
+    const all = new Float32Array(Math.ceil(ms * 16));
+    let n = 0;
+    node.port.onmessage = (e) => {
+      if (n >= all.length) return;
+      all.set(e.data.subarray(0, Math.min(e.data.length, all.length - n)), n);
+      n += e.data.length;
+      if (n >= all.length) ipcRenderer.send('done', new Uint8Array(all.buffer), stream.getAudioTracks()[0].getSettings());
+    };
+    ctx.createMediaStreamSource(stream).connect(node);
+    const sink = ctx.createGain();
+    sink.gain.value = 0;
+    node.connect(sink).connect(ctx.destination);
+  } catch (e) {
+    ipcRenderer.send('fail', String(e));
+  }
+}
+</script>

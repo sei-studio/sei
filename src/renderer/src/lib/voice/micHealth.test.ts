@@ -293,9 +293,14 @@ describe('the report', () => {
       mic_opened: true, mic_frames: 'some', mic_peak: 'below_gate', mic_segments: 0, mic_transcripts: 0,
       mic_lines_sent: 0, mic_device: 'default', mic_muted_pct: 0, mic_in_app_mute: 0, mic_probe: 'none',
       mic_hint: 'none', mic_hint_action: 'none', mic_heard_after_hint: false, mic_quiet: false, mic_told: false,
-      mic_reopened: 0,
+      mic_reopened: 0, mic_no_words: 0, mic_level: 'unknown', mic_gain_db: 0,
       mic_missing: false, mic_missing_reason: 'none', mic_found_later: false, mic_typed: false, mic_lost: false,
     });
+    r.h.join('x', r.now());
+    r.h.noWords();
+    expect(callMicProps(r.h.take('x', true, r.now(), { level: -41.2, gain: 11 }))).toMatchObject({ mic_no_words: 1, mic_level: 'quiet', mic_gain_db: 11 });
+    r.h.join('x', r.now());
+    expect(callMicProps(r.h.take('x', true, r.now(), { level: -52, gain: 18 }))).toMatchObject({ mic_level: 'very_quiet' });
     expect(callMicProps({ device: 'Yeti Nano', peak: 0.2, segments: -1, muted_pct: 101, label: 'Yeti', hint: 'no_signal' })).toEqual({ mic_hint: 'no_signal' });
     expect(callMicProps('x')).toEqual({});
   });

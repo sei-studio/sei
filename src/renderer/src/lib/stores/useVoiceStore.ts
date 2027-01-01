@@ -77,6 +77,7 @@ import { localTtsModel, seiVoicesActive } from '@shared/ttsEngine';
 import { t, uiLanguage } from '../i18n';
 import { joinSentences } from '@shared/uiLanguage';
 import { currentResetLine } from '../useResetLine';
+import { micKeyOf, savedMicLevel, saveMicLevel } from '../voice/micGain';
 import { burstLanguageFor, cloudPassText, createDictation, type Dictation } from '../voice/dictation';
 import { micDeviceIdOf, micGateScale, openMicStream } from '../voice/micPrefs';
 import type { CloudPass, SttHint } from '../voice/sttArbiter';
@@ -3503,6 +3504,11 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
           // 261127 Settings > Microphone: device + sensitivity.
           micDeviceId: micDeviceIdOf(callCfg?.mic_device_id),
           gateScale: micGateScale(callCfg?.mic_sensitivity),
+          // 270102 (T916): a quiet mic is turned up; remembered per device.
+          micLevels: {
+            read: (track) => savedMicLevel(micKeyOf(track)),
+            write: (track, db) => saveMicLevel(micKeyOf(track), db),
+          },
           onMicFallback: () => {
             if (session !== mySession) return;
             callMicFellBack();
@@ -3584,8 +3590,9 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             pausedAt = Date.now();
             queue?.duck(true);
           },
-          onNoWords: () => {
+          onNoWords: (empty) => {
             if (session !== mySession) return;
+            if (empty) callMicNote.noWords();
             wordsBack();
             backseatCapture()?.noteNoWords();
           },

@@ -15,6 +15,10 @@ export const MIC_FRAMES = ['none', 'some'] as const;
 /** The loudest frame outside her own lines: digital zero, under 0.003,
  *  under the default speech level (0.012), or at it. */
 export const MIC_PEAKS = ['zero', 'very_low', 'below_gate', 'speech'] as const;
+/** 270102 (T916): how loud the player's own confirmed speech is on this
+ *  microphone, before Sei turns it up (lib/voice/micGain.ts). Loud half of a
+ *  line: over -18 dBFS, -34 or more, -44 or more, under that. */
+export const MIC_LEVELS = ['unknown', 'loud', 'normal', 'quiet', 'very_quiet'] as const;
 export const MIC_DEVICE_KINDS = ['default', 'picked', 'fallback'] as const;
 export const MIC_PROBES = ['none', 'silent', 'signal', 'failed'] as const;
 export const MIC_HINTS = ['none', 'no_signal'] as const;
@@ -26,6 +30,7 @@ export const MIC_MISSING_REASONS = ['none', 'not_found', 'busy'] as const;
 
 export type MicMissing = Exclude<(typeof MIC_MISSING_REASONS)[number], 'none'>;
 export type MicPeak = (typeof MIC_PEAKS)[number];
+export type MicLevel = (typeof MIC_LEVELS)[number];
 export type MicDeviceKind = (typeof MIC_DEVICE_KINDS)[number];
 export type MicProbe = (typeof MIC_PROBES)[number];
 export type MicHintAction = (typeof MIC_HINT_ACTIONS)[number];
@@ -41,6 +46,12 @@ export interface CallMicReport {
   segments: number;
   transcripts: number;
   lines_sent: number;
+  /** 270102 (T916): clips that opened speech and came back without a word,
+   *  the player's level, and what the microphone was turned up by (dB) as the
+   *  companion left the call. */
+  no_words: number;
+  level: MicLevel;
+  gain_db: number;
   device: MicDeviceKind;
   muted_pct: number;
   /** Times the player pressed mute. */
@@ -71,6 +82,7 @@ export interface CallMicReport {
 const ENUMS = {
   frames: MIC_FRAMES,
   peak: MIC_PEAKS,
+  level: MIC_LEVELS,
   device: MIC_DEVICE_KINDS,
   probe: MIC_PROBES,
   hint: MIC_HINTS,
@@ -81,6 +93,8 @@ const NUMBERS = {
   segments: 100_000,
   transcripts: 100_000,
   lines_sent: 100_000,
+  no_words: 100_000,
+  gain_db: 30,
   muted_pct: 100,
   in_app_mute: 10_000,
   reopened: 1_000,

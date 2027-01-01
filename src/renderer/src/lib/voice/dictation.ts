@@ -32,6 +32,7 @@ import { isJunkTranscript } from './pfcSteer';
 import { openMicStream } from './micPrefs';
 import type { SpeechTiming, SttTrace } from './sttTiming';
 import type { MicFrame } from './micHealth';
+import { createMicGain, createQuietVoice, loudHalfDb } from './micGain';
 
 export type DictationStatus = 'loading-model' | 'ready' | 'error';
 
@@ -67,6 +68,9 @@ export interface Dictation {
   /** The last frame's level and the level that opens speech (the in-call
    *  meter). Zero while muted. */
   micLevel(): { rms: number; openLevel: number };
+  /** 270102 (T916): how loud the player is on this microphone by itself, dBFS
+   *  (null: not heard yet), and what it is turned up by, dB. */
+  micGain(): { level: number | null; gain: number };
   /** Tear down mic, audio graph, and worker. */
   stop(): void;
 }
@@ -137,6 +141,13 @@ const CONTINUE_HOLD_DECAY_MS = 100;
 // (pushed before the threshold check), so this is trigger + 2 true
 // pre-trigger frames (~256ms of onset context).
 const PRE_ROLL_FRAMES = 3;
+// 270102 (T916): on a microphone nobody was heard on yet, a quiet voice opens
+// speech only after 400 ms of it (micGain.ts), so more is kept: that stretch
+// with its one gap, and the usual two frames before it.
+const QUIET_PRE_ROLL_FRAMES = 8;
+// How long after her line what the mic hears may still be her: late speakers
+// (speakerDelay.ts measures up to 2.6 s) and the room behind them.
+const HER_TAIL_MS = 3_000;
 // Barge-in (260705): while companion audio plays (hold), speech must clear a
 // stiffer bar than normal — echo cancellation removes most of the companion's
 // own voice from the mic, and the margin keeps the residue from
@@ -687,6 +698,8 @@ export function endThresholdOf(noiseFloor: number, gateScale = 1): number {
   return Math.max(START_RMS_FLOOR * 0.7 * gateScale, noiseFloor * 2 * Math.sqrt(gateScale));
 }
 
+const clip = (v: number): number => (v > 1 ? 1 : v < -1 ? -1 : v);
+
 function clampGateScale(v: unknown): number {
   return typeof v === 'number' && Number.isFinite(v)
     ? Math.min(GATE_SCALE_MAX, Math.max(GATE_SCALE_MIN, v))
@@ -758,8 +771,9 @@ export async function createDictation(opts: {
   /** 261213c: an utterance closed and nothing was delivered from it (no
    *  text, speaker echo, no voice under a duck): the mic heard something
    *  that was not the player talking. The screen companion uses it to stop
-   *  waiting on a mic that keeps opening with no words (playerFloor.ts). */
-  onNoWords?: () => void;
+   *  waiting on a mic that keeps opening with no words (playerFloor.ts).
+   *  `empty` (270102): recognition found no word in it at all. */
+  onNoWords?: (empty?: true) => void;
   /** Fires true when the player's live mic speech opens and false when it ends —
    * drives the "you're talking" ring on the caller's own avatar (same lit ring
    * the companions get while speaking). Edge-emitted, so it only fires on change. */
@@ -854,6 +868,12 @@ export async function createDictation(opts: {
    *  the threshold every earlier build used). */
   micDeviceId?: string;
   gateScale?: number;
+  /** 270102 (T916): what was learned about a microphone before (micGain.ts),
+   *  and where to put what this call learns. Absent: nothing is kept. */
+  micLevels?: {
+    read: (track: MediaStreamTrack | undefined) => number | null;
+    write: (track: MediaStreamTrack | undefined, db: number) => void;
+  };
   /** 270101 (T912): a mic that is already open, for a call that started
    *  without one. Used instead of opening `micDeviceId`; closed here when the
    *  rest of the setup fails. */
@@ -1151,6 +1171,41 @@ export async function createDictation(opts: {
   let inSpeech = false;
   let silenceMs = 0;
   let speechMs = 0;
+  /** 270102 (T916): a quiet microphone is turned up (micGain.ts), before
+   *  anything below looks at the frame. `gain` is what is applied. */
+  const micNow = (): MediaStreamTrack | undefined => stream.getAudioTracks?.()[0];
+  const gainOf = (): ReturnType<typeof createMicGain> => {
+    const track = micNow();
+    return createMicGain({
+      saved: opts.micLevels?.read(track) ?? null,
+      onLearned: (db) => opts.micLevels?.write(track, db),
+    });
+  };
+  let micGain = gainOf();
+  const quietVoice = createQuietVoice();
+  let gain = 10 ** (micGain.db() / 20);
+  /** The open utterance's frames over the end-of-speech level, before gain. */
+  let spoken: number[] = [];
+  /** When her audio last stopped, and the latest speech began. */
+  let holdEndedAt = -Infinity;
+  let onsetAt = 0;
+  /** This frame turned the microphone up for a voice that is already going. */
+  let raised = false;
+  /** Between utterances only: one clip has one gain. What was learned about
+   *  the room was measured through the old one. */
+  function applyGain(): void {
+    const next = 10 ** (micGain.db() / 20);
+    if (next === gain) return;
+    const by = next / gain;
+    gain = next;
+    // Early in a call the floor is still mostly the value it starts from, which
+    // says nothing about this room: turned up, it would shut the voice out.
+    noiseFloor = by > 1 ? Math.min(noiseFloor * by, Math.max(noiseFloor, NOISE_FLOOR_START)) : noiseFloor * by;
+    holdResidue *= by;
+    for (const f of preRoll) for (let i = 0; i < f.length; i += 1) f[i] = clip(f[i] * by);
+    console.log(`[sei/voice] mic_gain db=${Math.round(micGain.db())}`);
+  }
+  type SpokenLevel = { db: number; sure: boolean };
   const preRoll: Float32Array[] = [];
   let utterance: Float32Array[] = [];
   /** Rolling mic loudness contour for the echo gate (260807): ~32ms samples,
@@ -1372,6 +1427,9 @@ export async function createDictation(opts: {
     barge: BargeVerdict | null,
     echoCleared = false,
     timing?: SpeechTiming,
+    /** The player's own level in the clip (micGain.ts), when it is theirs
+     *  alone: no barge, no share. */
+    level?: SpokenLevel | null,
   ): void {
     // 261218 (T715): out of the continuation hold, into the echo gate.
     if (timing) timing.sentAt = Date.now();
@@ -1398,10 +1456,12 @@ export async function createDictation(opts: {
         }
       }
       if (!text) {
-        opts.onNoWords?.();
+        if (level) micGain.wordless();
+        opts.onNoWords?.(true);
         return;
       }
       if (echo) {
+        if (level) micGain.wordless(); // not the player's words either
         console.log(`[sei/voice] echo-gate: dropped speaker echo — "${text.slice(0, 80)}"`);
         opts.onNoWords?.();
         return;
@@ -1421,6 +1481,7 @@ export async function createDictation(opts: {
         return;
       }
       if (timing) timing.gateDoneAt = Date.now();
+      if (level) micGain.words(level.db, level.sure);
       opts.onUtterance(text, { t0, t1, ...(timing ? { speechEnd: timing.speechEnd, timing } : {}) });
     };
     const check = opts.echoCheck;
@@ -1474,8 +1535,9 @@ export async function createDictation(opts: {
     const timing: SpeechTiming = { speechEnd: Math.round(t1 - silenceMs), endpointAt: t1 };
     const fallback = s ? null : committedWord;
     committedWord = null;
+    const level = s || fallback ? null : levelOf();
     const send = (text: string): void =>
-      settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing);
+      settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing, level);
     // 261127: one loud frame inside a clip of pre-roll and silence is a click
     // or a breath, never a word (MIN_LOUD_FRAMES). A barge is exempt: the
     // barge machinery decides those (its utterances start at the bar).
@@ -1658,6 +1720,13 @@ export async function createDictation(opts: {
     graceMs = BARGE_GRACE_MS;
   }
 
+  /** The level of the utterance that is ending, or null when what is in it may
+   *  not be the player: she was audible, or a screen share is on. */
+  function levelOf(): SpokenLevel | null {
+    if (!spoken.length || hold || opts.shareActive?.() === true) return null;
+    return { db: loudHalfDb(spoken), sure: onsetAt - holdEndedAt > HER_TAIL_MS };
+  }
+
   function speechMsOf(frames: Float32Array[]): number {
     const samples = frames.reduce((n, f) => n + f.length, 0);
     return (samples / SAMPLE_RATE) * 1000;
@@ -1836,12 +1905,14 @@ export async function createDictation(opts: {
     speechMs = frameMs;
     silenceMs = 0;
     loudFrames = 1;
+    spoken = [frameRms / gain];
+    onsetAt = performance.now();
     // Both call sites push the trigger frame into preRoll BEFORE opening, so
     // preRoll already ends with it — spreading it alone is the whole
     // utterance head. Re-pushing the trigger frame here (the pre-260725 bug)
     // duplicated the first ~128ms of audio, and Scribe faithfully
     // transcribed the stutter ("I, I want...", "我-我今天...").
-    utterance = [...preRoll];
+    utterance = preRoll.slice(raised ? 0 : -PRE_ROLL_FRAMES);
     preRoll.length = 0;
     emitSpeech(true);
   }
@@ -1864,25 +1935,43 @@ export async function createDictation(opts: {
     }
     if (muted) {
       frameRms = 0;
+      quietVoice.cut();
       if (inSpeech) resetUtterance();
       preRoll.length = 0;
       tail = null; // muted: nothing after this continues what came before
       lastEnd = null;
       return;
     }
+    if (!inSpeech) applyGain();
+    if (gain !== 1) for (let i = 0; i < frame.length; i += 1) frame[i] = clip(frame[i] * gain);
     let sum = 0;
     for (let i = 0; i < frame.length; i += 1) sum += frame[i] * frame[i];
-    const rms = Math.sqrt(sum / frame.length);
+    let rms = Math.sqrt(sum / frame.length);
     const frameMs = (frame.length / SAMPLE_RATE) * 1000;
-    frameRms = rms;
-    opts.onFrame?.({
-      rms,
+    // What the microphone itself gives: levels before the gain.
+    const own = gain;
+    const heard = {
+      rms: rms / own,
       ms: frameMs,
-      hold,
-      openLevel: openThresholdOf(noiseFloor, gateScale),
-      noiseFloor,
-      voicedMs: (bar) => voicedMsOf(frame, bar),
-    });
+      noiseFloor: noiseFloor / own,
+      voicedMs: (bar: number) => voicedMsOf(frame, bar * own),
+    };
+    opts.onFrame?.({ ...heard, hold, openLevel: openThresholdOf(noiseFloor, gateScale) / own });
+    // Nobody was heard on this microphone yet, and a voice stays under the
+    // level: turn it up, and let what comes back decide whether it was them.
+    raised = false;
+    const keep = micGain.unknown() ? QUIET_PRE_ROLL_FRAMES : PRE_ROLL_FRAMES;
+    if (!micGain.unknown() || hold || opts.shareActive?.() === true || performance.now() - holdEndedAt < HER_TAIL_MS) quietVoice.cut();
+    else {
+      const quiet = quietVoice.note(heard, performance.now());
+      if (quiet && micGain.quietVoice(quiet) && !inSpeech) {
+        applyGain();
+        for (let i = 0; i < frame.length; i += 1) frame[i] = clip(frame[i] * gain);
+        rms *= gain;
+        raised = true;
+      }
+    }
+    frameRms = rms;
 
     // Echo-gate contour: 4 sub-windows per frame ≈ the gate's 32ms grid. The
     // frame's audio ENDS now; its sub-windows are stamped back across it.
@@ -1988,7 +2077,7 @@ export async function createDictation(opts: {
       const threshold = openThresholdOf(noiseFloor, gateScale);
       const copy = frame.slice();
       preRoll.push(copy);
-      if (preRoll.length > PRE_ROLL_FRAMES) preRoll.shift();
+      while (preRoll.length > keep) preRoll.shift();
       // 261202: what follows an utterance whose transcript is still out is
       // kept, so a continuation carries the whole pause with it.
       if (tail && !tail.settled) tail.gap.push(copy);
@@ -2003,7 +2092,10 @@ export async function createDictation(opts: {
     speechMs += frameMs;
     if (suspect) confirmBarge(rms);
     const endThreshold = endThresholdOf(noiseFloor, gateScale);
-    if (rms >= endThreshold) loudFrames += 1;
+    if (rms >= endThreshold) {
+      loudFrames += 1;
+      spoken.push(rms / gain);
+    }
     if (rms < endThreshold) {
       silenceMs += frameMs;
       // Provisional transcription: overlap Whisper with the rest of the
@@ -2065,9 +2157,10 @@ export async function createDictation(opts: {
             // a genuine interruption first.
             const barge = bargeOf(suspect);
             const fallback = suspect ? null : committedWord;
+            const level = suspect || fallback ? null : levelOf();
             suspect = null;
             resetUtterance();
-            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing);
+            settleDelivery(orCommitted(text, fallback), t0, t1, env, barge, false, timing, level);
           }
         });
         eager = e;
@@ -2128,6 +2221,7 @@ export async function createDictation(opts: {
             `vs bar ${holdPeakBar.toFixed(3)} (residue ${holdResidue.toFixed(3)}, floor ${noiseFloor.toFixed(3)})`,
         );
       }
+      if (!h && hold) holdEndedAt = performance.now();
       if (!h) holdRunArmed = false; // playback stopped: the next run starts cold
       // 261031: the pre-roll collected under hold is her voice, so it must not
       // become the head of the next utterance (a game hit just after her line
@@ -2185,12 +2279,16 @@ export async function createDictation(opts: {
       tail = null;
       lastEnd = null;
       noiseFloor = NOISE_FLOOR_START;
+      quietVoice.cut();
+      micGain = gainOf();
+      gain = 10 ** (micGain.db() / 20);
       return { fellBack: next.fellBack };
     },
     micTrack() {
       const t = stream.getAudioTracks?.()[0];
       return { deviceId: t?.getSettings?.().deviceId, ended: t?.readyState === 'ended' };
     },
+    micGain: () => ({ level: micGain.level(), gain: micGain.db() }),
     micLevel: () => ({ rms: frameRms, openLevel: openThresholdOf(noiseFloor, gateScale) }),
     stop() {
       stopped = true;

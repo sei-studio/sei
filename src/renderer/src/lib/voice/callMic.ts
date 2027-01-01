@@ -318,6 +318,7 @@ export const callMicNote = {
   },
   speech: () => current?.health.speech(),
   transcript: () => current?.health.transcript(),
+  noWords: () => current?.health.noWords(),
   /** Heard: the call keeps this mic from here on, so the check, whose list
    *  would no longer move it, closes. */
   line: () => {
@@ -335,7 +336,7 @@ export const callMicNote = {
 
 /** A companion's part of the report, for its hang-up. */
 export function callMicFor(id: string, open: boolean): { mic?: CallMicReport } {
-  const mic = current?.health.take(id, open, Date.now());
+  const mic = current?.health.take(id, open, Date.now(), current.dictation()?.micGain?.());
   return mic ? { mic } : {};
 }
 

@@ -2619,6 +2619,7 @@ export const JA: Record<string, string> = {
   "Check microphone": "マイクを確認",
   "Just listening": "聞いているだけ",
   "The microphone you picked is not connected, so calls use the default one.": "選んだマイクが接続されていないため、通話では既定のマイクを使います。",
+  "This microphone is quiet, so Sei turns it up on calls.": "このマイクは音が小さいため、通話ではSeiが音量を上げます。",
   "[using the default microphone, the one picked in Settings is not connected]": "[既定のマイクを使用中、設定で選んだマイクが接続されていません]",
   // T630: chat attachments + read replies aloud.
   "Read replies aloud": "返信を読み上げる",

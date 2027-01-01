@@ -33,7 +33,8 @@ import {
   micSensitivityOf,
   openMicStream,
 } from '../../lib/voice/micPrefs';
-import { openThresholdOf } from '../../lib/voice/dictation';
+import { openThresholdOf, voicedMsOf } from '../../lib/voice/dictation';
+import { createMicGain, createQuietVoice, micKeyOf, savedMicLevel } from '../../lib/voice/micGain';
 import { applyMicDeviceToCall } from '../../lib/voice/callMic';
 import { applyMicSensitivityToCall } from '../../lib/stores/useVoiceStore';
 import { MicDeviceSelect, MicMeter, micMissing, useMicDevices } from './MicParts';
@@ -71,6 +72,8 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
   const [testing, setTesting] = useState(false);
   const [level, setLevel] = useState(0);
   const [bar, setBar] = useState(0);
+  /** 270102 (T916): a call turns this microphone up, and so does the meter. */
+  const [raised, setRaised] = useState(false);
   const [hint, setHint] = useState<Hint>(null);
   const stopRef = useRef<(() => void) | null>(null);
   const sensRef = useRef(sens);
@@ -91,6 +94,7 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
     async (id: string | undefined) => {
       stopTest();
       setHint(null);
+      setRaised(false);
       if ((await micPreflight()) !== 'ok') {
         setHint('denied');
         track('mic_test', { result: 'denied' });
@@ -115,7 +119,8 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
       }
       // Labels appear once the mic is open.
       void refresh();
-      const ctx = new AudioContext();
+      // The call's own rate, so a frame means the same here.
+      const ctx = new AudioContext({ sampleRate: 16_000 });
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 2048;
       ctx.createMediaStreamSource(stream).connect(analyser);
@@ -123,15 +128,28 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
       // The call's noise floor, tracked the same way (dictation.ts): an EMA
       // over the frames that do not open speech.
       let floor = 0.008;
+      // What a call learned about this microphone; nothing is saved from here.
+      const micGain = createMicGain({ saved: savedMicLevel(micKeyOf(stream.getAudioTracks?.()[0])) });
+      const quietVoice = createQuietVoice();
+      const frameMs = (buf.length / 16_000) * 1000;
+      let frameAt = 0;
       let raf = 0;
       const tick = (): void => {
         analyser.getFloatTimeDomainData(buf);
         let sum = 0;
         for (let i = 0; i < buf.length; i += 1) sum += buf[i] * buf[i];
         const rms = Math.sqrt(sum / buf.length);
-        const open = openThresholdOf(floor, micGateScale(sensRef.current));
-        if (rms < open) floor = floor * 0.98 + rms * 0.02;
-        setLevel(rms);
+        const now = performance.now();
+        if (micGain.unknown() && now - frameAt >= frameMs) {
+          frameAt = now;
+          const quiet = quietVoice.note({ rms, ms: frameMs, noiseFloor: floor, voicedMs: (b) => voicedMsOf(buf, b) }, now);
+          if (quiet) micGain.quietVoice(quiet);
+        }
+        const gain = 10 ** (micGain.db() / 20);
+        if (gain > 1) setRaised(true);
+        const open = openThresholdOf(floor * gain, micGateScale(sensRef.current));
+        if (rms * gain < open) floor = floor * 0.98 + rms * 0.02;
+        setLevel(rms * gain);
         setBar(open);
         raf = requestAnimationFrame(tick);
       };
@@ -224,6 +242,11 @@ export function MicSettingsGroup({ deviceId, sensitivity, onSave }: MicSettingsG
         />
         <span className={`${styles.monoValue} ${mic.sensValue}`}>{sens}</span>
       </div>
+      {testing && raised && !shownHint ? (
+        <p className={styles.helper} role="status">
+          {t('This microphone is quiet, so Sei turns it up on calls.')}
+        </p>
+      ) : null}
       {shownHint ? (
         <p className={`${styles.helper} ${shownHint === 'denied' || shownHint === 'error' ? styles.helperError : ''}`} role="status">
           {shownHint === 'denied' ? (
