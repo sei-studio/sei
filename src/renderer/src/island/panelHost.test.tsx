@@ -239,7 +239,7 @@ describe('the return tile and the town', () => {
     const s = await open();
     await call(s);
     expect(tile()).not.toBeNull();
-    await page.act(() => scenes.hit({ kind: 'building', id: 'guild' }));
+    await page.act(() => scenes.hit({ kind: 'building', id: 'workshop' }));
     expect(tile()).toBeNull();
     await page.key('Escape');
     expect(tile()).not.toBeNull();
@@ -393,6 +393,108 @@ describe('quick chat', () => {
     await page.act(() => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }));
     await page.act(() => s.data.setState({ characters: [PARTY[0]] } as never));
     expect(s.island.getState().box).toEqual({ kind: 'quick-chat', characterId: 'a' });
+  });
+});
+
+describe('the quest book in the guild', () => {
+  const quest = (id: string, more: object = {}): object => ({ id, chapter: id.split('.')[0], state: 'open', points: 20, canReset: false, who: [], titles: [], ...more });
+  const BOOK = {
+    quests: [quest('chess.end'), quest('chess.win'), quest('minecraft.diamond'), quest('stardew.fish', { state: 'needs', needs: 'stardew_mod' })],
+    titles: [{ id: 'chess.bronze', set: 'chess', rank: 'bronze', state: 'open', progress: { have: 2, of: 3 } }, { id: 'island.bronze', set: 'island', rank: 'bronze', state: 'won', at: 5, progress: { have: 3, of: 3 } }],
+    worn: null, days: 3, ask: null,
+  };
+  const asked: unknown[] = [];
+  let told: (d: object) => void = () => {};
+  const visit = async (book: object | null = BOOK, party = PARTY): Promise<Stores> => {
+    asked.length = 0;
+    Object.assign(page.window.sei as object, {
+      quests: {
+        look: async () => book,
+        reset: async (id: string) => { asked.push(['reset', id]); return { code: 'ok', view: book }; },
+        wear: async (id: string | null) => { asked.push(['wear', id]); return { code: 'ok', view: { ...book, worn: id } }; },
+        iAm: async (name: string | null) => { asked.push(['i am', name]); return { ...book, ask: null }; },
+        onDone: (f: typeof told) => { told = f; return () => {}; },
+      },
+    });
+    const s = await open({}, party);
+    await page.act(() => scenes.hit({ kind: 'building', id: 'guild' }));
+    return s;
+  };
+  const shown = (): (string | null)[] => ['quests', 'quest', 'quest-state'].map((k) => page.find(`[data-${k}]`)?.getAttribute(`data-${k}`) ?? null);
+  const text = (sel: string): string => page.find(sel)?.textContent ?? '';
+  it('opens with what comes next, and a game opens on one press and closes with Escape before the book does', async () => {
+    await visit();
+    expect([panel(), ...shown()]).toEqual(['quests', 'all', 'chess.end', 'open']);
+    expect(text('[data-quest-group="arcade"]')).toContain('0 of 2');
+    await page.click(page.find('[data-quest-group="arcade"]'));
+    expect(shown()[0]).toBe('arcade');
+    await page.click(page.find('[data-quest-row="chess.win"]'));
+    expect(shown()[1]).toBe('chess.win');
+    expect(text('[data-quest-title]')).toContain('yours after this quest');
+    await page.key('Escape');
+    expect([panel(), shown()[0]]).toEqual(['quests', 'all']);
+    await page.key('Escape');
+    expect([panel(), focused()]).toEqual([null, 'place:guild']);
+  });
+  it('starts a quest with the companion that is chosen', async () => {
+    const s = await visit();
+    await page.click(page.find('[data-quest-group="minecraft"]'));
+    await page.click(page.find('[data-companions]')!.querySelectorAll('button')[1]);
+    await page.click(page.find('[data-quest-go]'));
+    expect([s.ui.getState().view, s.ui.getState().modal]).toEqual([expect.objectContaining({ kind: 'quests' }), expect.objectContaining({ kind: 'summon', characterId: 'bb' })]);
+  });
+  it('says when and with whom something was done, and opens it again', async () => {
+    await visit({ ...BOOK, quests: [quest('chess.end', { state: 'done', at: Date.UTC(2026, 11, 24, 12), who: ['a', 'bb', 'gone'], canReset: true }), quest('chess.win')] });
+    await page.click(page.find('[data-quest-group="arcade"]'));
+    await page.click(page.find('[data-quest-row="chess.end"]'));
+    expect(text('[data-quest-when]')).toBe('December 24, 2026, with Ann and Ben');
+    expect(page.find('[data-quest-go]')).toBeNull();
+    await page.click(page.find('[data-quest-again]'));
+    expect(asked).toEqual([['reset', 'chess.end']]);
+  });
+  it('asks once which player you are, here and nowhere else, and lets you put it right', async () => {
+    await visit({ ...BOOK, ask: { game: 'minecraft', names: ['Steve', 'Alex'] } });
+    expect(text('[data-who-are-you] p')).toBe('Who are you in Minecraft?');
+    await page.click(page.button('Alex'));
+    expect(text('[data-who-are-you] p')).toBe('You are Alex in Minecraft.');
+    await page.click(page.button('Change'));
+    await page.click(page.button('None of these'));
+    expect(asked).toEqual([['i am', 'Alex'], ['i am', null]]);
+  });
+  it('puts a won title on and takes it off; one that is not won has no button', async () => {
+    await visit();
+    await page.click(page.find('[data-quest-tab="titles"]'));
+    await page.click(page.find('[data-wear="island.bronze"]'));
+    await page.click(page.find('[data-wear="off"]'));
+    expect(asked).toEqual([['wear', 'island.bronze'], ['wear', null]]);
+    await page.click(page.find('[data-title="chess.bronze"]'));
+    expect(page.find('[data-wear]')).toBeNull();
+    expect(text('aside')).toContain('Chess: 3 quests');
+  });
+  it('has a first step for somebody without companions, and says it when the book cannot be read', async () => {
+    const s = await visit(BOOK, []);
+    expect(page.find('[data-companions]')).toBeNull();
+    await page.click(page.find('[data-quest-go]'));
+    expect(s.ui.getState().modal ?? s.ui.getState().view).toMatchObject({ kind: 'awaken' });
+    await page.unmount();
+    await visit(null);
+    expect(text('[data-quest-book]')).toContain('The quest book does not open right now.');
+    expect(page.button('Try again')).not.toBeNull();
+  });
+  it('tells what was finished on the bare town only, never over a page or a game, and once', async () => {
+    const s = await visit();
+    const moment = (): string | null => page.find('[data-quest-moment]')?.textContent ?? null;
+    await page.act(() => s.island.setState({ seen: { tour: 'done' } } as never));
+    await page.act(() => told({ quests: [{ id: 'chess.end', who: ['a'] }], titles: ['chess.bronze'], past: false }));
+    expect(moment()).toBeNull();
+    await page.key('Escape');
+    expect(moment()).toContain('Play a game to the end');
+    expect(moment()).toContain('20 hearts with Ann');
+    await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
+    expect(moment()).toBeNull();
+    await page.key('Escape');
+    expect(moment()).toBeNull();
+    expect(s.island.getState().seen!.quests!.done).toBeUndefined();
   });
 });
 
@@ -757,7 +859,7 @@ describe('the keyboard', () => {
   it('reaches every companion and every building, by name', async () => {
     const s = await open();
     const names = page.find('[aria-label="Places"]')!.querySelectorAll('button').map((b) => b.textContent);
-    expect(names).toEqual(['Ann', 'Ben', 'Big games', 'Small games', 'Your plans', 'Calls', 'Backseat', 'New companions', 'Looks and voice', 'Your house', 'Empty house', "Ann's house", "Ben's house", 'Empty house', 'Empty house']);
+    expect(names).toEqual(['Ann', 'Ben', 'Big games', 'Small games', 'Quests', 'Calls', 'Backseat', 'New companions', 'Looks and voice', 'Your house', 'Empty house', "Ann's house", "Ben's house", 'Empty house', 'Empty house']);
     await page.act(() => page.button('Campfire: Calls')!.focus());
     await page.key('Enter');
     expect(s.island.getState().box).toMatchObject({ kind: 'call' });
@@ -778,8 +880,8 @@ describe('the keyboard', () => {
     expect(panel()).toBe('chat');
     await page.key('Escape');
     expect(focused()).toBe('chat');
-    await from('Guild: Your plans');
-    expect(page.find('[data-island-box]')).not.toBeNull();
+    await from('Guild: Quests');
+    expect(panel()).toBe('quests');
     await page.key('Escape');
     expect(focused()).toBe('place:guild');
   });

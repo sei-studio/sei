@@ -1,7 +1,5 @@
-/**
- * The titles a player can wear (T904). Which ones there are is not decided yet: put their names here (as English strings, translated like
- * every other text), and the corner and the card show the one that is worn. Without a name there is no line.
- */
-const NAMES: Readonly<Record<string, string>> = {};
+/** The title a player wears (T904), by its id. Its look is quests/mark.ts. */
+import { TITLE_NAMES } from '@shared/quests/words';
 
-export const titleName = (id: string | null | undefined): string | null => (id ? (NAMES[id] ?? null) : null);
+/** Null: none, or one this version does not know. */
+export const titleName = (id: string | null | undefined): string | null => (id && Object.hasOwn(TITLE_NAMES, id) ? TITLE_NAMES[id] : null);

@@ -237,6 +237,18 @@ describe('requests', () => {
     }
     return all;
   }
+  it('never ask for what there is no page for', () => {
+    const t = { ...TUNING, hands: false };
+    let g = advance(newGrowth('seed', T0, TZ), { now: T0, tz: TZ, people: PEOPLE, facts: [] }, t).g;
+    expect(g.board.slice(0, 3).map((q) => q?.type)).toEqual(['talk', 'friends', 'days']);
+    for (let d = 1; d <= 60; d++) {
+      g = advance(g, { now: T0 + d * DAY, tz: TZ, people: PEOPLE, facts: [chat('ada', T0 + d * DAY, 20), chat('ben', T0 + d * DAY, 5)] }, t).g;
+      for (const q of g.board) {
+        expect(['make', 'plant', 'give', 'wish']).not.toContain(q?.type);
+        if (q && q.have >= q.need) g = does(g, { do: 'claim', quest: q.id });
+      }
+    }
+  });
   it('for somebody who only talks are never about a game', () => {
     const all = boards((d) => [chat('ada', T0 + d * DAY, 20), chat('ben', T0 + d * DAY, 5)], 100);
     const seen = all.flatMap((g) => g.board.slice(0, 3)).flatMap((q) => (q?.kind ? [q.kind] : []));

@@ -1,0 +1,37 @@
+/**
+ * A title as a pixel plate (T904): its sign on the left, the metal says how hard it was. The name is text, so it is right in every language.
+ * Three pictures make one: the left end with the sign, a middle that repeats, the right end.
+ */
+import React from 'react';
+import { titleDef, type Rank, type TitleDef } from '@shared/quests';
+import { useT } from '../../../lib/i18n';
+import type { MarkProps } from '../parts';
+import { titleName } from '../texts';
+import styles from './Plate.module.css';
+
+const FILES = import.meta.glob<string>('../art/plates/*.png', { eager: true, query: '?url&no-inline', import: 'default' });
+const file = (name: string): string => FILES[`../art/plates/${name}.png`];
+const SIGNS: Record<TitleDef['set'], string> = {
+  minecraft: 'pick', stardew: 'sprout', dst: 'fire', chess: 'rook', draw: 'brush', four: 'board', fleet: 'anchor', backseat: 'eye', island: 'house', together: 'heart', all: 'star',
+  first: 'house', company: 'heart', days: 'house',
+};
+export const plateFiles = (set: TitleDef['set'], rank: Rank): [string, string, string] => [file(`${rank}-l-${SIGNS[set]}`), file(`${rank}-m`), file(`${rank}-r`)];
+
+/** Whether the large plate fits beside the player's figure. Chinese and Japanese letters are twice as wide. */
+export const isShort = (name: string): boolean => [...name].reduce((n, c) => n + (c > '\u2e80' ? 2 : 1), 0) <= 12;
+
+export function Plate({ title, big, off }: MarkProps): React.ReactElement | null {
+  const t = useT();
+  const def = titleDef(title), name = titleName(t, title);
+  if (!def || !name) return null;
+  const [left, middle, right] = plateFiles(def.set, def.rank);
+  return (
+    <span className={styles.plate} data-rank={def.rank} data-big={big || undefined} data-off={off || undefined} title={name}>
+      <img src={left} alt="" draggable={false} />
+      <b style={{ backgroundImage: `url(${middle})` }}>
+        <span>{name}</span>
+      </b>
+      <img src={right} alt="" draggable={false} />
+    </span>
+  );
+}

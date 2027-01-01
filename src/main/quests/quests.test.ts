@@ -368,12 +368,12 @@ describe('a deed that cannot be written down now (T904 review)', () => {
   it('waits while the account is being opened, and keeps its time', async () => {
     switching = true;
     await deed('diamond', 'Kai', ['Kai']);
-    await q.gave('marv');
+    await deed('nether', 'Kai', ['Kai']);
     turn++;
     switching = false;
     later(MIN);
-    expect([await at('minecraft.diamond'), await at('first.give')]).toEqual([T0, T0]);
-    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest).sort()).toEqual(['first.give', 'minecraft.diamond']);
+    expect([await at('minecraft.diamond'), await at('minecraft.nether')]).toEqual([T0, T0]);
+    expect(reports.filter(([e]) => e === 'quest_completed').map(([, p]) => p.quest).sort()).toEqual(['minecraft.diamond', 'minecraft.nether']);
   });
   it('waits when the disk is full, in its order, and says so once', async () => {
     const full = vi.spyOn(account, 'quests').mockRejectedValue(Object.assign(new Error('no space'), { code: 'ENOSPC' }));

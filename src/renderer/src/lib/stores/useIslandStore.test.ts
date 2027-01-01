@@ -151,7 +151,7 @@ describe('the fallback', () => {
     const { useIslandStore, isIslandOn } = await import('./useIslandStore');
     const s = useIslandStore.getState();
     s.hydrate({ home_view: 'island' });
-    s.setBox({ kind: 'guild' });
+    s.setBox({ kind: 'workshop' });
     s.fail('scene_failed');
     s.fail('context_lost');
     expect(isIslandOn()).toBe(false);
@@ -194,7 +194,7 @@ describe('buildings', () => {
       tower: { kind: 'share-screen', characterId: 'a' },
       terminal: { kind: 'awaken' },
       yourHouse: { kind: 'your-house' },
-      guild: { kind: 'guild' },
+      guild: { kind: 'quests' },
       workshop: { kind: 'workshop' },
       house1: { kind: 'empty-house', at: 'house1' },
       house2: { kind: 'character', id: 'a' },

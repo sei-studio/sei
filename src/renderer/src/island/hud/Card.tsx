@@ -1,6 +1,6 @@
 /**
  * The player's own card (T904): their picture or their pixel look, their name, since when they are here and with whom. The account, the plan
- * and everything else stay in the settings. A title, and what they earned, come in here once there is any.
+ * and everything else stay in the settings. The title they wear stands under the name, and the others they won can be put on here.
  */
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { Character } from '@shared/characterSchema';
@@ -15,7 +15,10 @@ import { START } from '../look/maker';
 import { Figure } from '../look/Figure';
 import { byJoining } from '../people';
 import { PixelFace } from '../PlayerFace';
-import { openLook, openPage } from '../townActions';
+import { TitleMark } from '../quests/mark';
+import { titlesShown } from '../quests/model';
+import { useQuestBook, wearTitle } from '../quests/useQuests';
+import { openLook, openPage, openQuests } from '../townActions';
 import portal from './art/portal.png';
 import { titleName } from './titles';
 import { trackPart } from './track';
@@ -82,7 +85,9 @@ export function Card({ name, party }: { name: string; party: readonly Character[
   /** Until the account has answered; also what holds when it cannot be asked. */
   const [side, setSide] = useState<'picture' | 'pixel' | null>(null);
   const shown = side ?? view?.book.card.show.is ?? 'picture';
-  const title = titleName(view?.book.worn.is);
+  const worn = view?.book.worn.is;
+  const quests = useQuestBook().view;
+  const won = quests ? titlesShown(quests).filter((x) => x.state === 'won') : [];
   const since = view?.book.card.since ?? 0;
   const days = view?.days ?? 0;
   useEffect(() => ref.current?.focus({ preventScroll: true }), []);
@@ -145,7 +150,11 @@ export function Card({ name, party }: { name: string; party: readonly Character[
             <IslandIcon name="close" />
           </button>
         </div>
-        {title ? <p>{t(title)}</p> : null}
+        {worn && titleName(worn) ? (
+          <div className={styles.worn}>
+            <TitleMark title={worn} />
+          </div>
+        ) : null}
         {since || days ? (
           <ul className={styles.facts}>
             {since ? (
@@ -172,6 +181,32 @@ export function Card({ name, party }: { name: string; party: readonly Character[
                 </button>
               ))}
             </div>
+          </>
+        ) : null}
+        {quests ? (
+          <>
+            <h3>{t('Titles')}</h3>
+            {won.length ? (
+              <div className={styles.titles}>
+                {won.map((x) => (
+                  <button
+                    key={x.id}
+                    type="button"
+                    aria-pressed={x.id === worn}
+                    onClick={() => {
+                      trackPart('card', 'used', { what: 'title' });
+                      void wearTitle(x.id === worn ? null : x.id);
+                    }}
+                    data-card-title={x.id}
+                  >
+                    <TitleMark title={x.id} />
+                  </button>
+                ))}
+              </div>
+            ) : null}
+            <button type="button" className={`${island.quiet} ${styles.allTitles}`} onClick={() => openQuests('titles')} data-card-titles>
+              {t('All titles')}
+            </button>
           </>
         ) : null}
         <button type="button" className={`${island.main} ${styles.go} ${styles.look}`} onClick={openLook} data-card-look>

@@ -55,6 +55,8 @@ export interface Tuning {
   giftEvery: number;
   /** Companions make things of finds, and use the ground by their house. */
   remakes: boolean;
+  /** The player has a page to make, plant and give things. Without one the guild never asks for it. */
+  hands: boolean;
   yard: number;
 }
 
@@ -94,5 +96,6 @@ export const TUNING: Tuning = {
   giftDays: [2, 6, 11, 17, 24, 32, 41, 51, 62, 74],
   giftEvery: 12,
   remakes: true,
+  hands: true,
   yard: 3,
 };

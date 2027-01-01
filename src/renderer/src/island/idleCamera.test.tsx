@@ -74,7 +74,7 @@ describe('what keeps it off', () => {
     const s = await open();
     const each: [string, () => void, () => void][] = [
       ['panel', () => s.ui.getState().navigate({ kind: 'settings' }), () => s.ui.getState().navigate({ kind: 'home' })],
-      ['box', () => s.island.getState().setBox({ kind: 'guild' }), () => s.island.getState().setBox(null)],
+      ['box', () => s.island.getState().setBox({ kind: 'workshop' }), () => s.island.getState().setBox(null)],
       ['quick chat', () => s.island.getState().setBox({ kind: 'quick-chat', characterId: 'a' }), () => s.island.getState().setBox(null)],
       ['dialog', () => s.ui.setState({ modal: { kind: 'x' } } as never), () => s.ui.setState({ modal: null })],
       ['ringing', () => s.voice.setState({ status: 'connecting', participants: ['a'] } as never), () => s.voice.setState({ status: 'idle', participants: [] } as never)],

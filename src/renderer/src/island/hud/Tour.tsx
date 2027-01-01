@@ -71,7 +71,7 @@ function wordsOf(t: T, id: string, name: string): string {
     case 'play':
       return t('The Portal takes us into big games, like Minecraft. In the Arcade we play small ones right here.');
     case 'guild':
-      return t('Last stop, the guild. What we plan to do together waits here.');
+      return t('Last stop, the guild. The quests are here: what we could do next, and what we did already!');
     default:
       return t("That's the island! If you forget what a place is for, press the question mark up there.");
   }

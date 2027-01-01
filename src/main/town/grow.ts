@@ -12,7 +12,7 @@
 import { randomUUID } from 'node:crypto';
 import { stat } from 'node:fs/promises';
 import path from 'node:path';
-import { act, advance, DAY, factsSince, newGrowth, PARTS, type Action, type Code, type Fact, type Find, type Growth, type News, type Person, type Reaction } from '../../shared/grow';
+import { act, advance, DAY, factsSince, newGrowth, PARTS, TUNING, type Action, type Code, type Fact, type Find, type Growth, type News, type Person, type Reaction } from '../../shared/grow';
 import type { ChatMessage } from '../../shared/ipc';
 import { DEFAULT_CHARACTER_UUIDS } from '../../shared/defaultCharacters';
 import { paths } from '../paths';
@@ -125,6 +125,9 @@ async function peopleOf(w: GrowWorld, file: string): Promise<{ people: Person[];
   }
 }
 
+/** There is no page yet to make, plant or give things, so the guild asks for none of it. Take this out with the page, and `needs` off `first.give` (shared/quests/defs.ts). */
+const NOW = { ...TUNING, hands: false };
+
 /** Time passes. Asked when the island opens, when a game or a call ends, and when a day begins while it is open. */
 export function growLook(shown = true): Promise<GrowSnapshot & { news: News[] }> {
   return inTurn(async (w, file) => {
@@ -140,7 +143,7 @@ export function growLook(shown = true): Promise<GrowSnapshot & { news: News[] }>
     const { facts, unread } = await factsFor(w, file, people, from, now, tz);
     // Somebody else signed in while this was read: their days do not belong here.
     if (paths.growthPath() !== file) return { growth: null, problem: null, held: false, news: [] };
-    const { g, news } = advance(from, { now, tz, people, facts, unread: [...all.unread, ...unread] });
+    const { g, news } = advance(from, { now, tz, people, facts, unread: [...all.unread, ...unread] }, NOW);
     const held = g.clock.low !== null;
     if (held) fault(w, file, 'growth_clock', 'behind');
     const kept = await keep(w, file, g);

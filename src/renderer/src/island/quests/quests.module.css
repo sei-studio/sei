@@ -1,0 +1,75 @@
+/* What every look of the quest book uses (T904). Colours from Island.module.css .root, sizes 21 and 32 px. */
+.picture {
+  position: relative;
+  overflow: hidden;
+  min-width: 0;
+  min-height: 0;
+  background: var(--navy-solid);
+}
+
+.picture img {
+  position: absolute;
+  max-width: none;
+  image-rendering: pixelated;
+}
+
+/* The tabs at the right end of the bar: where one is stands on blue. */
+.tabs {
+  display: flex;
+  flex: 0 1 auto;
+  gap: 4px;
+  min-width: 0;
+}
+
+.tabs button {
+  flex: 0 1 auto;
+  min-width: 0;
+  height: 48px;
+  padding: 0 16px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tabs button:hover {
+  background: var(--lift);
+}
+
+.tabs button[aria-selected='true'] {
+  color: var(--isl-ink);
+  background: var(--isl-blue);
+}
+
+/* ── Which one is you ── */
+.ask {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 14px 20px;
+  background: var(--lift);
+}
+
+.ask p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+.ask button {
+  max-width: 100%;
+  min-height: 44px;
+  padding: 0 14px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  background: var(--lift);
+}
+
+.ask button:hover:enabled {
+  background: rgba(134, 190, 255, 0.3);
+}
+
+.ask button:disabled {
+  opacity: 0.5;
+}

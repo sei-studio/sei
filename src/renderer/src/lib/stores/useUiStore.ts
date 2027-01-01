@@ -9,6 +9,8 @@
  * view list) + 04-UI-SPEC.md §Interaction Contracts (modal lifecycle).
  */
 
+import type { Chapter } from '@shared/quests';
+import type { GroupId } from '../../island/quests/model';
 import { create } from 'zustand';
 import { rememberedBootTheme, type ThemeMode } from '../theme';
 import type { CheckoutSource, LanHost, LanHostWarning } from '@shared/ipc';
@@ -95,7 +97,9 @@ export type View =
   // T904: the island's two pages with games, with whom one plays and which
   // game is chosen (island/arcade, island/portal). `game`: an id of
   // shared/games.ts, or 'backseat' in the Portal.
-  | { kind: 'arcade' | 'portal'; characterId: string; game?: string };
+  | { kind: 'arcade' | 'portal'; characterId: string; game?: string }
+  // T904: the guild's quest book (island/quests). Where in it one is, and the title that is looked at.
+  | { kind: 'quests'; characterId?: string; tab?: 'titles'; title?: string; group?: GroupId; chapter?: Chapter; quest?: string };
 
 export type Modal =
   | null

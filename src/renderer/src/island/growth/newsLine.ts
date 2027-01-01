@@ -31,9 +31,10 @@ export function newsLine(news: readonly News[], nameOf: (id: string) => string |
     built.length === 1 ? t('{name} changed their house.', { name: built[0] })
       : built.length === 2 ? t('{a} and {b} changed their houses.', { a: built[0], b: built[1] })
         : built.length ? t('{name} and {n} others changed their houses.', { name: built[0], n: built.length - 1 }) : '',
-    done === 1 ? t('A request at the guild is done.') : done ? t('{n} requests at the guild are done.', { n: done }) : '',
+    done === 1 ? t("One of the guild's ideas is done.") : done ? t("{n} of the guild's ideas are done.", { n: done }) : '',
     of('grown').length ? t('The plants have grown.') : '',
-    of('part').length ? t('There is something new to put up.') : '',
+    // What an idea brought waits with the finds: there is no page yet where one could put it up.
+    of('part').some((n) => n.why !== 'quest') ? t('There is something new to put up.') : '',
   ].filter(Boolean);
   if (!all.length && coins > 0) all.push(t('The basket has {n} coins for you.', { n: coins }));
   return all.length ? all.slice(0, 2).join(' ') : null;

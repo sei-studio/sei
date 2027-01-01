@@ -1,0 +1,30 @@
+.moment > div {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+.moment small,
+.moment b {
+  display: block;
+}
+
+.moment b {
+  overflow-wrap: anywhere;
+}
+
+.moment p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.moment p svg {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  color: #e86a6f;
+}
+
+.moment > span {
+  flex: 0 1 auto;
+}

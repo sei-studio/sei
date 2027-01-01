@@ -1,0 +1,71 @@
+.plate {
+  /* Screen pixels for one of the drawing. */
+  --z: 2;
+  position: relative;
+  display: inline-flex;
+  max-width: 100%;
+  height: calc(34px * var(--z));
+  font-size: 21px;
+  white-space: nowrap;
+  vertical-align: top;
+}
+
+.plate[data-big] {
+  --z: 3;
+  font-size: 32px;
+}
+
+.plate img {
+  flex: none;
+  height: calc(34px * var(--z));
+  image-rendering: pixelated;
+}
+
+.plate b {
+  position: relative;
+  min-width: 0;
+  font-weight: 700;
+  line-height: calc(35px * var(--z));
+  background: repeat-x 0 0 / calc(8px * var(--z)) calc(34px * var(--z));
+  image-rendering: pixelated;
+}
+
+/* A name that is too long for its place ends in dots, and the plate stays whole. */
+.plate b span {
+  position: relative;
+  z-index: 1;
+  display: block;
+  margin: 0 calc(-3px * var(--z));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  text-shadow:
+    0 2px 0 #0d1430,
+    0 -1px 0 #0d1430,
+    1px 0 0 #0d1430,
+    -1px 0 0 #0d1430;
+}
+
+.plate[data-rank='bronze'] {
+  color: #ffdcb0;
+}
+
+.plate[data-rank='silver'] {
+  color: #fff;
+}
+
+.plate[data-rank='gold'] {
+  color: #fff3bd;
+}
+
+.plate[data-rank='star'] {
+  color: #e2f5ff;
+}
+
+.plate[data-rank='star'] b span {
+  margin-right: calc(3px * var(--z));
+}
+
+/* Not won yet: the same plate without its shine. */
+.plate[data-off] {
+  filter: brightness(0.6) saturate(0.6);
+}
