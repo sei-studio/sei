@@ -5,20 +5,78 @@
  */
 import React from 'react';
 import type { UserConfig } from '@shared/characterSchema';
+import type { IslandDesktopStatus } from '@shared/islandDesktop';
 import { islandOffered, type HomeViewMode } from '../lib/homeView';
 import { useT } from '../lib/i18n';
 import { seasonAt, type Season } from '../lib/islandSeason';
+import { setIslandDesktop, useIslandDesktop } from '../lib/stores/useIslandDesktop';
 import { useIslandStore } from '../lib/stores/useIslandStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import styles from '../screens/SettingsScreen.module.css';
 import { Button } from './Button';
 import { InfoTip } from './InfoTip';
+import { optionLabel } from './seilink/DisplayPicker';
 import { Seg } from './Seg';
 import { Toggle } from './Toggle';
 
 export interface HomeViewGroupProps {
   /** Settings keeps its own copy of the config; it must not write old values back. */
   onSaved: (patch: Partial<UserConfig>) => void;
+}
+
+/** T904: the island behind the windows, and on which screen. Nothing where the system has no place for it. */
+function DesktopRows(): React.ReactElement | null {
+  const t = useT();
+  const d = useIslandDesktop();
+  if (!d?.supported) return null;
+  const screens = d.displays?.options ?? [];
+  return (
+    <>
+      <div className={styles.row} data-island-desktop={d.state}>
+        <span className={styles.label}>
+          {t('Show island on desktop')}
+          <InfoTip
+            label={t('About the island on your desktop')}
+            text={t(
+              'The island lies behind your other windows and cannot be clicked. It rests while you play, share your screen or cover it. Sei stays open for it, and there is an icon next to the clock to switch it off.',
+            )}
+          />
+        </span>
+        <Toggle aria-label={t('Show island on desktop')} on={d.on} onChange={(on) => void setIslandDesktop({ on, via: 'settings' })} />
+      </div>
+      {d.on && screens.length > 1 ? (
+        <div className={styles.row}>
+          <span className={styles.label}>{t('Screen for the island')}</span>
+          <select
+            className={styles.langSelect}
+            aria-label={t('Screen for the island')}
+            value={d.displays!.selected}
+            onChange={(e) => void setIslandDesktop({ display: e.target.value })}
+          >
+            {screens.map((o) => {
+              const l = optionLabel(o, t);
+              return (
+                <option key={o.key} value={o.key}>
+                  {`${l.name} (${l.meta})`}
+                </option>
+              );
+            })}
+          </select>
+        </div>
+      ) : null}
+      {note(d) ? (
+        <p className={styles.helper} role="status">
+          {t(note(d)!)}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function note(d: IslandDesktopStatus): string | null {
+  if (d.state === 'failed') return 'The island could not be shown on your desktop. Switch it off and on to try again.';
+  if (d.state === 'waiting') return 'A companion is on this screen with WorldLink. The island comes back when they leave it.';
+  return d.moved ? 'A companion is on the chosen screen with WorldLink, so the island is on another one.' : null;
 }
 
 export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactElement | null {
@@ -74,6 +132,7 @@ export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactEleme
               onChange={setSeason}
             />
           </div>
+          <DesktopRows />
           <div className={styles.row}>
             <span className={styles.label}>{t('Show the side rail')}</span>
             <Toggle

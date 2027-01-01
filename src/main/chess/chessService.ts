@@ -390,6 +390,9 @@ function push(s: Session): ChessGameState {
 
 // ── public api (wired to IPC handlers) ──────────────────────────────────────
 
+/** A game with anybody runs. */
+export const anyChess = (): boolean => [...sessions.values()].some((s) => s.status !== 'ended');
+
 export function isChessActive(characterId: string): boolean {
   const s = sessions.get(characterId);
   return !!s && s.status !== 'ended';

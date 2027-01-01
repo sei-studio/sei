@@ -834,6 +834,9 @@ export function getDrawState(characterId: string): DrawGameState | null {
   return s ? toState(s) : null;
 }
 
+/** A game with anybody runs. */
+export const anyDraw = (): boolean => [...sessions.values()].some((s) => s.phase !== 'gallery');
+
 export function isDrawActive(characterId: string): boolean {
   const s = sessions.get(characterId);
   return !!s && s.phase !== 'gallery';

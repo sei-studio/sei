@@ -63,6 +63,8 @@ export interface LoginLaunchDeps {
   quit: (reason: LoginLaunchQuitReason) => void;
   capture: (event: string, props: Record<string, unknown>) => void;
   log: (msg: string) => void;
+  /** Something else is on the desktop (270102: the island), so there is a reason to stay. */
+  stay?: () => boolean;
   now?: () => number;
 }
 
@@ -157,7 +159,7 @@ export class LoginLaunch {
   }
 
   private end(reason: LoginLaunchQuitReason, why?: string): void {
-    if (!this.hidden || this.ended) return;
+    if (!this.hidden || this.ended || this.deps.stay?.()) return;
     this.ended = true;
     this.queued = [];
     this.deps.log(`login launch: ${reason}${why ? ` (${why})` : ''}, quitting quietly`);

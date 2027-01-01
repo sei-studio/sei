@@ -454,6 +454,9 @@ function slog(s: Session, msg: string, warn = false): void {
   s.log.line(msg);
 }
 
+/** The screen is shared with somebody. */
+export const anyBackseat = (): boolean => sessions.size > 0;
+
 export function getBackseatState(characterId: string): BackseatState | null {
   return sessions.get(characterId)?.state ?? null;
 }

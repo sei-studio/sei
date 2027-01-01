@@ -124,7 +124,12 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         // seilink-host: the SeiLink room host page (the desktop wallpaper,
         // src/main/seilink/host/hostEntry.ts), its own small bundle.
-        input: { index: path.resolve('src/renderer/index.html'), seilinkHost: path.resolve('src/renderer/seilink-host.html') },
+        input: {
+          index: path.resolve('src/renderer/index.html'),
+          seilinkHost: path.resolve('src/renderer/seilink-host.html'),
+          // T904: the island on the desktop, only where there is an island.
+          ...(loadEnv(mode, path.resolve('src/renderer'), 'VITE_').VITE_SEI_ISLAND === '1' ? { islandDesktop: path.resolve('src/renderer/island-desktop.html') } : {}),
+        },
       },
     },
     plugins: [react(), noIsland()],

@@ -150,3 +150,18 @@ describe('keepRunningWithoutWindows', () => {
     expect(keepRunningWithoutWindows({ platform: 'linux', roomUp: true, wanted: true, loginLaunch: true })).toBe(false);
   });
 });
+
+describe('the island on the desktop (T904)', () => {
+  it('keeps a hidden launch running without her room, and lets it go once the island is gone', () => {
+    const quit = vi.fn();
+    let island = true;
+    const l = new LoginLaunch(true, { quit, capture: () => {}, log: () => {}, stay: () => island });
+    l.startupSettled({ reason: 'no_saved_room' });
+    expect(quit).not.toHaveBeenCalled();
+    l.roomEnded();
+    expect(quit).not.toHaveBeenCalled();
+    island = false;
+    l.roomEnded();
+    expect(quit).toHaveBeenCalledTimes(1);
+  });
+});

@@ -439,7 +439,7 @@ All through `sei.track`; `main/analytics.ts` files them under the `credits` surf
 | `voice_call_ended` (added props) | `voice_route` (`device` / `elevenlabs` / `fish` / `sei_cloud` / `none`: what voiced the most lines; a line counts when main synthesized it, not when it played), `voice_lines`, `voice_lines_failed`, `voice_fail_class` | main: which voice spoke the call (`main/voice/callVoiceRoute.ts`) |
 | `chatgpt_plan_paused` | `kind` (`usage_limit` / `auth_rejected` / `request_rejected` / `not_eligible` / `forbidden`), `api_code` (OpenAI's error code token or null), `http_status`, `phase`, `replies_today`, `replies_week` (local ledger) | main: plan use paused or latched a block (once per transition, `chatgptPlan/session.ts` onPause) |
 | `chatgpt_plan_dialog` | `dialog` (`usage_limit` / `sign_in_again` / `request_rejected`), `action` (`shown` / `try_again` / `manage_usage` / `sign_in` / `sign_in_result` / `cancel` / `closed`), `result` (sign_in_result: `ok` or the failure reason) | `ChatgptPlanHost` dialogs |
-| `app_quit` (added prop) | `reason`: `window_closed`, `update_ready_window_closed`, `update`, `system_shutdown`, `os_logoff`, `factory_reset`, `permissions_restart`, `onboarding_close`, `desktop_room_closed`, else `user_quit` | main `captureAppQuit`, reason from `main/quitReason.ts` (first noted wins) |
+| `app_quit` (added prop) | `reason`: `window_closed`, `update_ready_window_closed`, `update`, `system_shutdown`, `os_logoff`, `factory_reset`, `permissions_restart`, `onboarding_close`, `desktop_room_closed`, `desktop_island_closed`, else `user_quit` | main `captureAppQuit`, reason from `main/quitReason.ts` (first noted wins) |
 
 ## Checks
 

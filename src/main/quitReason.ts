@@ -29,6 +29,8 @@ export type QuitReason =
   | 'onboarding_close'
   /** Windows login launch: her desktop room closed with no window open. */
   | 'desktop_room_closed'
+  /** The island on the desktop was switched off (or failed) with no window open. */
+  | 'desktop_island_closed'
   /** Nothing noted: app menu, Cmd+Q, Dock or taskbar Quit. */
   | 'user_quit';
 

@@ -159,6 +159,8 @@ import { setInstalledAt } from './creditWall';
 import { setStorageAdapter } from './auth/supabaseClient';
 import { createSessionStorageAdapter } from './auth/sessionStore';
 import { noteQuitReason } from './quitReason';
+import { islandDesktop } from './islandDesktop/current';
+import { setIslandSettled } from './islandDesktop/keeps';
 
 // The app name + userData (and the SEI_DEV_USERDATA dev override) are set in
 // boot.ts, before the single-instance lock.
@@ -414,6 +416,8 @@ function openMainWindowAgain(): void {
  * itself is waiting there: the renderer reads it back on mount.
  */
 function revealMainWindowForNotice(): void {
+  // A hidden login launch counts this as opened.
+  noteRevealVia('other');
   if (process.platform === 'darwin') app.focus({ steal: true });
   const w = mainWindow;
   if (w && !w.isDestroyed()) {
@@ -1910,6 +1914,9 @@ async function bootstrap(): Promise<void> {
   void import('./seilink/desktopLines')
     .then((m) => m.initDesktopLines({ occupied: (id) => onlineIds.has(id) || isCallActive(id), onCall: isCallActive, pushChatMessage }))
     .catch((err) => console.warn(`[seilink] desktop lines not wired: ${(err as Error).message}`));
+  if (!app.isPackaged && process.env.SEI_ISLAND_SELFTEST && import.meta.env.VITE_SEI_ISLAND === '1') {
+    void import('./islandDesktop/selfTest').then((m) => m.runIslandSelfTest({ getMainWindow: () => mainWindow }));
+  }
   if (!app.isPackaged && process.env.SEI_SEILINK_SELFTEST) {
     void import('./seilink/host/selfTest').then((m) => m.runSeilinkSelfTest({ getMainWindow: () => mainWindow }));
   }
@@ -1927,9 +1934,11 @@ async function bootstrap(): Promise<void> {
   })().catch((err) => console.warn(`[seilink] game surface probe not wired: ${(err as Error).message}`));
   // T845: the town of the island home; only in a build that has it.
   if (import.meta.env.VITE_SEI_ISLAND === '1') {
-    void import('./town/townHost')
+    setIslandSettled(
+      import('./town/townHost')
       .then(async (m) => {
         const town = m.wireTown({
+          changed: () => void islandDesktop()?.show(),
           statusOf: (id) => currentStatuses.get(id),
           send: (channel, payload) => {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
@@ -1941,8 +1950,17 @@ async function bootstrap(): Promise<void> {
             if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
           },
         });
+        await (await import('./islandDesktop/host')).wireIslandDesktop({
+          town: town.forDesk,
+          inGame: () => onlineIds.size > 0 || playStartedAt.size > 0,
+          openSei: revealMainWindowForNotice,
+          send: (channel, payload) => {
+            if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
+          },
+        });
       })
-      .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`));
+      .catch((err) => console.warn(`[town] not wired: ${(err as Error).message}`)),
+    );
     void import('./islandAccount/host')
       .then((m) =>
         m.wireIslandAccount({
@@ -2532,6 +2550,7 @@ async function bootstrap(): Promise<void> {
     // 261104 SeiLink: take her off the desktop (seilink_ended app_quit before the flush; the
     // move-in is kept, so she is back on the next start).
     try { stopSeilinkHostForQuit(); } catch { /* best-effort */ }
+    try { islandDesktop()?.quit(); } catch { /* best-effort */ }
     // Flush buffered analytics first so queued events survive the quit.
     try { await shutdownAnalytics(); } catch (err) { logger.warn(`analytics shutdown failed: ${(err as Error).message}`); }
     try { if (supervisor) await supervisor.shutdown(); } catch (err) { logger.warn(`supervisor shutdown failed: ${(err as Error).message}`); }
