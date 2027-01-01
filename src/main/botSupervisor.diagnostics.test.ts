@@ -284,6 +284,68 @@ describe('onSummonFailure — mid-session death (fake forked child)', () => {
     expect(info.errorMessage).not.toContain('antivirus');
   });
 
+  // T915. A TypeError thrown from a timer was reported as BOT_START_TIMEOUT:
+  // its stack says `Timeout.run` and `listOnTimeout`. Another one was
+  // INVALID_API_KEY, because a log line above it held "401".
+  it('a bug thrown from a timer is a crash with its cause, not a start timeout or a bad key', async () => {
+    const onSummonFailure = vi.fn();
+    const sendStatus = vi.fn<(status: unknown) => void>();
+    const { fake } = await summonToReady({ onSummonFailure, sendStatus });
+
+    fake.writeStderr(
+      '[sei] [sei/orch] prompt is 401 tokens over, rate limit ok\n' +
+        '[sei-bot unhandledRejection] TypeError: a.some is not a function\n' +
+        '    at Timeout.run [as _onTimeout] (armor.js:187:9)\n' +
+        '    at listOnTimeout (node:internal/timers:605:17)\n',
+    );
+    fake.emitPortMessage({
+      type: 'error',
+      error: 'BOT_CRASH',
+      message: 'unhandledRejection: TypeError: a.some is not a function',
+      crash: { name: 'TypeError' },
+    });
+    fake.emitExit(1);
+
+    const crash = { crash_code: 'code_error', crash_class: 'TypeError', crash_stage: 'in_world' };
+    expect(onSummonFailure).toHaveBeenCalledTimes(1);
+    expect(onSummonFailure.mock.calls[0][0]).toMatchObject({ phase: 'mid_session', errorClass: 'BOT_CRASH', crash });
+    const errors = sendStatus.mock.calls.map((c) => c[0] as { kind: string }).filter((x) => x.kind === 'error');
+    // The first closes the session (bot_session_ended), the second opens the popup.
+    expect(errors[0]).toMatchObject({ error: 'BOT_CRASH', crash });
+    expect(errors[1]).toMatchObject({ error: 'BOT_CRASH', midSession: true, crash });
+  });
+
+  it('a process that fails to load before it can speak says so, to analytics and to the summon caller', async () => {
+    const onSummonFailure = vi.fn();
+    const sendStatus = vi.fn<(status: unknown) => void>();
+    const sup = makeSupervisor({ onSummonFailure, sendStatus });
+    const fake = armFakeChild();
+    const p = sup.summon(A);
+    const rejected = expect(p).rejects.toThrow(/^BOT_CRASH: Bot exited before summon-ready/);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.writeStderr(
+      "Error [ERR_MODULE_NOT_FOUND]: Cannot find package 'x' imported from follow.js\n" +
+        '    at onTimeout (node:internal/modules/package_json_reader:301:9)\n',
+    );
+    fake.emitExit(1);
+    await rejected;
+    const crash = { crash_code: 'module_load', crash_class: 'Error', crash_stage: 'start' };
+    expect(onSummonFailure.mock.calls[0][0]).toMatchObject({ phase: 'fork', errorClass: 'BOT_CRASH', crash });
+    expect(sendStatus).toHaveBeenCalledWith(expect.objectContaining({ kind: 'error', error: 'BOT_CRASH', crash }));
+  });
+
+  it('digits of an exit code are not an HTTP status', async () => {
+    const onSummonFailure = vi.fn();
+    const sup = makeSupervisor({ onSummonFailure, sendStatus: vi.fn() });
+    const fake = armFakeChild();
+    const p = sup.summon(A);
+    const rejected = expect(p).rejects.toThrow(/BOT_CRASH/);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1));
+    fake.emitExit(4294930435); // holds "429"
+    await rejected;
+    expect(onSummonFailure.mock.calls[0][0]).toMatchObject({ errorClass: 'BOT_CRASH' });
+  });
+
   it('nonzero exit WITH connection-loss evidence in the tail keeps LAN_NOT_OPEN', async () => {
     const onSummonFailure = vi.fn();
     const sendStatus = vi.fn<(status: unknown) => void>();
