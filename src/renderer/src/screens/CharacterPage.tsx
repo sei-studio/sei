@@ -104,6 +104,7 @@ import { sharedVoiceMetadataToSave } from '../lib/sharedVoice';
 import { voicePitchRate } from '@shared/voicePitch';
 import styles from './CharacterPage.module.css';
 import { userFacingError } from '../lib/errors';
+import { pollFor } from '../lib/pollFor';
 import { PartyFullHint, usePartyMembers } from '../components/PartyFullHint';
 import { isPartyFullError, noteCompanionUnbound, partyIsFull } from '../lib/partyFull';
 
@@ -372,17 +373,17 @@ export function CharacterPage({ id }: CharacterPageProps): React.ReactElement {
     };
   }, [id, haveCharacter, shared, refreshKey]);
 
-  // The picture is being looked at (seconds): ask again until it is done.
+  // The picture is being looked at (seconds): ask again until it is done, for a few
+  // minutes at most. Opening the page again starts over.
   const shareWaiting = info?.share?.state === 'waiting';
   useEffect(() => {
     if (!shareWaiting) return;
-    const timer = setInterval(() => {
+    return pollFor(() => {
       void sei
         .charsOverviewInfo(id)
         .then((next) => setOverview((o) => (o?.id === id ? { id, info: next } : o)))
         .catch(() => undefined);
-    }, 10_000);
-    return () => clearInterval(timer);
+    });
   }, [id, shareWaiting]);
 
   // profile_viewed: once per opened companion.
