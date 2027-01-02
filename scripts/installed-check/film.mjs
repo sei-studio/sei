@@ -12,8 +12,8 @@ import path from 'node:path';
 const MAC = process.platform === 'darwin', OUT = process.env.OUT, PORT = 9333;
 const DATA = MAC ? path.join(os.homedir(), 'Library/Application Support/Sei') : path.join(process.env.APPDATA, 'Sei');
 const APP = '/Applications/Sei.app';
-// Windows Server has animations off; without a graphics card the town needs the software one.
-const HELP = [...(MAC ? ['--use-gl=angle', '--use-angle=swiftshader'] : []), '--force-prefers-no-reduced-motion', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
+// These machines have "reduce motion" on: water, fire and the camera would stand still.
+const FLAGS = ['--force-prefers-no-reduced-motion'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms, gap = 250) => { for (const end = Date.now() + ms; ; await sleep(gap)) { const v = await f(); if (v) return v; if (Date.now() + gap > end) return null; } };
 const result = { checks: {}, times: {}, notes: [] };
@@ -432,6 +432,13 @@ async function home() {
     if (i > 1) await press(q('[data-island-close]'), 500);
   }
 }
+/** What the idle camera does, with the second it begins. */
+async function moves(ms) {
+  for (let had = '', end = Date.now() + ms; Date.now() < end; await sleep(200)) {
+    const m = await page.eval(`(() => { const p = ${STAGE}.islandScene.idle?.pose; return p ? p.move + (p.turning ? ', turning' : '') : 'no camera'; })()`).catch(() => had);
+    if (m !== had) mark(`camera: ${(had = m)}`);
+  }
+}
 const fpsOfPage = () => page.eval(`new Promise((r) => { let n = 0; const s = ${STAGE}?.islandScene, f0 = s?.stats.frames, t0 = performance.now(); const f = (t) => { n += 1; t - t0 < 3000 ? requestAnimationFrame(f) : r({ page: Math.round(n / 3), town: Math.round((s?.stats.frames - f0) / 3) }); }; requestAnimationFrame(f); })`);
 const openNow = () => page.eval(`(() => { const p = document.querySelector('[data-island-panel]'); const b = document.querySelector('[data-island-box]'); return p ? 'page ' + p.getAttribute('data-island-panel') : b ? 'box ' + b.getAttribute('data-island-box') : document.querySelector('[role="dialog"]') ? 'a box: ' + document.querySelector('[role="dialog"]').innerText.replace(/\\s+/g, ' ').slice(0, 80) : null; })()`);
 
@@ -525,11 +532,11 @@ const SEGMENTS = {
       mark('nobody has touched it for almost five minutes');
       const on = await until(() => page.eval(`/idle/i.test(document.querySelector('[data-island-paused]').className.replace(/stage/gi, '').replace(/_?Idle_stage/gi, '')) || !!${STAGE}.islandScene.idle`).catch(() => null), 15_000, 200);
       mark(`idle camera ${on ? 'on' : 'not seen by the script'}`);
-      await sleep(66_000);
+      await moves(45_000);
     });
     // The same camera with shorter moves, so that one short film shows several of them.
-    await page.eval(`${STAGE}.islandScene.setIdle({ seconds: 9, quiet: () => 0, ended: () => {} })`);
-    await record(nameOf('m5b-idle-short'), async () => { mark('moves of nine seconds instead of thirty'); await sleep(50_000); });
+    note(`shorter moves: ${await page.eval(`(() => { const r = ${STAGE}.islandScene.idle?.round; if (!r) return 'no'; r.seconds = 9; return 'yes'; })()`)}`);
+    await record(nameOf('m5b-idle-short'), async () => { mark('moves of nine seconds instead of thirty'); await moves(60_000); });
   },
   async 'm6-sizes'() {
     await windowed(); await home();
@@ -550,7 +557,7 @@ const SEGMENTS = {
 const PART = process.env.PART, nameOf = (s) => `${s}-${PART}`;
 
 async function main() {
-  await start('first start');
+  await start('first start', FLAGS);
   await sleep(2500);
   check('first start', await onboard());
   await sleep(2000); await clear();
@@ -569,11 +576,12 @@ async function main() {
   fs.writeFileSync(cfgFile, JSON.stringify(cfg));
 
   page = null;
-  await start('second start'); await sleep(1500);
+  await start('second start', FLAGS); await sleep(1500);
   page.on = page.on ?? {};
   await press(byText(['Use my own API key']), 6000);
   check('town again', await town(60_000));
   await sleep(6000); await clear();
+  note(`reduced motion: ${await page.eval(`matchMedia('(prefers-reduced-motion: reduce)').matches`)}`);
   note(`people: ${JSON.stringify(await page.eval(`[...document.querySelectorAll('[data-key^="face:"]')].map((b) => b.innerText.trim())`))} ${JSON.stringify(await me())}`);
   note(`desktop: ${JSON.stringify(await size())}`);
   await fill(); await still(); await pointer(true);
