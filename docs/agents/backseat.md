@@ -450,6 +450,15 @@ The design and its measurements are committed at
   watch you play Valheim", events with the table's id and `named: true`. An
   entry goes in with its page, where the game's terms were checked, and out
   when the page goes. The name shown is the table's, never the typed text.
+  **The confirmation answers too (270102, T918)**: the row is easy to miss
+  while typing, so after a send the same answer leads the "Feedback sent"
+  screen (`sentAnswer` in FeedbackModal.tsx) with "Play <Game>" or "Share your
+  screen" as the main button and Close as the quiet one; a model without vision
+  gets the reason and only Close. Text that names no game, a companion that is
+  already watching, and the plain feedback form keep the plain confirmation.
+  Same two events with `where: 'sent'`, shown at most once per send (not when
+  locked); the row's own events carry no `where`, so one form can send both.
+  `game_hint_shown` / `backseat_hint_shown` on the submit still mean the row.
 - **THERE IS ONE CONVERSATION, NOT TWO (260804).** While a companion is sharing,
   `dispatchUserTurn` routes the player's utterance to `capture.sendUserTick`
   and SKIPS that companion's ordinary voice turn; anyone else on the call still

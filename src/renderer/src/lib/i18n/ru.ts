@@ -2502,6 +2502,8 @@ export const RU: Record<string, string> = {
   "Your companion can watch you play {game}": "Компаньон может смотреть, как ты играешь в {game}",
   "Your companion can watch you play it": "Компаньон может смотреть, как ты в неё играешь",
   "Share your screen": "Показать экран",
+  "Your companion can already watch you play {game} and talk along.": "Компаньон уже может смотреть, как ты играешь в {game}, и болтать с тобой.",
+  "Your companion can already watch you play it and talk along.": "Компаньон уже может смотреть, как ты в неё играешь, и болтать с тобой.",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "Профиль компаньона",
   "Custom image": "Своё изображение",

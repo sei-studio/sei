@@ -2502,6 +2502,8 @@ export const JA: Record<string, string> = {
   "Your companion can watch you play {game}": "コンパニオンが{game}のプレイを見てくれます",
   "Your companion can watch you play it": "コンパニオンがそのゲームのプレイを見てくれます",
   "Share your screen": "画面を共有する",
+  "Your companion can already watch you play {game} and talk along.": "コンパニオンはもう、{game}のプレイを見ながら一緒におしゃべりできます。",
+  "Your companion can already watch you play it and talk along.": "コンパニオンはもう、そのゲームのプレイを見ながら一緒におしゃべりできます。",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "コンパニオンのプロフィール",
   "Custom image": "カスタム画像",

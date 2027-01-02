@@ -7,7 +7,9 @@
  * No DOM here, so the form is server-rendered with three stand-ins: effects
  * run during the render (the hint events and flags live in them), store hooks
  * read the current state instead of the initial one, and Button / ModalShell
- * hand their props over so a click and a submit can be driven.
+ * hand their props over so a click and a submit can be driven. 270102 (T918):
+ * state and refs live in `slots`, so a second render after a submit shows the
+ * confirmation the player gets.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import React from 'react';
@@ -29,16 +31,30 @@ const feedbackSubmit = vi.fn(async (_args: Record<string, unknown>) => ({
   clearTimeout: () => undefined,
 };
 
+const hooks = vi.hoisted(() => ({ slots: [] as unknown[], next: 0 }));
 vi.mock('react', async (orig) => {
   const real = await orig<typeof import('react')>();
-  return { ...real, useEffect: (fn: () => unknown) => void fn() };
+  return {
+    ...real,
+    useEffect: (fn: () => unknown) => void fn(),
+    useState: (init: unknown) => {
+      const i = hooks.next++;
+      if (!(i in hooks.slots)) hooks.slots[i] = typeof init === 'function' ? init() : init;
+      return [hooks.slots[i], (v: unknown) => void (hooks.slots[i] = v)];
+    },
+    useRef: (init: unknown) => {
+      const i = hooks.next++;
+      if (!(i in hooks.slots)) hooks.slots[i] = { current: init };
+      return hooks.slots[i];
+    },
+  };
 });
 // zustand calls React.useSyncExternalStore on the shared module object.
 const cjsReact = ((await vi.importActual<{ default: typeof React }>('react')).default);
 vi.spyOn(cjsReact, 'useSyncExternalStore').mockImplementation(((_sub: unknown, get: () => unknown) =>
   get()) as never);
 
-type ButtonProps = { children?: React.ReactNode; onClick?: () => void; disabled?: boolean; type?: 'button' | 'submit' };
+type ButtonProps = { children?: React.ReactNode; onClick?: () => void; disabled?: boolean; type?: 'button' | 'submit'; kind?: string };
 let buttons: ButtonProps[] = [];
 vi.mock('./Button', () => ({
   Button: (p: ButtonProps) => {
@@ -66,17 +82,38 @@ const { DICTIONARIES } = await import('../lib/i18n');
 const LINE = 'Your companion can watch you play it';
 const NAMED = 'Your companion can watch you play {game}';
 const CTA = 'Share your screen';
+const SENT_LINE = 'Your companion can already watch you play it and talk along.';
+const SENT_NAMED = 'Your companion can already watch you play {game} and talk along.';
+const THANKS = 'Thank you. We read all comments within 24 hrs.';
+const NOTE = 'In the meantime, Backseat already works with any game on your screen.';
 const SUGGEST = 'modal:Suggest a game';
 const C = 'c1';
 
-function render(text: string): string {
+const onClose = vi.fn();
+const onKnownGame = vi.fn();
+const suggestForm = <SuggestGameForm characterId={C} onClose={onClose} onKnownGame={onKnownGame} />;
+
+/** Renders again with the state the last render and its events left. */
+function rerender(el = suggestForm): string {
   buttons = [];
-  setFeedbackDraft(SUGGEST, text);
-  const html = renderToStaticMarkup(
-    <SuggestGameForm characterId={C} onClose={() => undefined} onKnownGame={() => undefined} />,
-  );
-  clearFeedbackDraft(SUGGEST);
+  hooks.next = 0;
+  return renderToStaticMarkup(el);
+}
+
+function render(text: string, el = suggestForm, draft = SUGGEST): string {
+  hooks.slots = [];
+  setFeedbackDraft(draft, text);
+  const html = rerender(el);
+  clearFeedbackDraft(draft);
   return html;
+}
+
+/** Types, sends, and returns what is on screen afterwards. */
+async function send(text: string, el = suggestForm, draft = SUGGEST): Promise<string> {
+  render(text, el, draft);
+  await submit();
+  track.mockClear();
+  return rerender(el);
 }
 
 function click(label: string): void {
@@ -98,6 +135,8 @@ async function submit(): Promise<Record<string, unknown>> {
 beforeEach(() => {
   track.mockClear();
   feedbackSubmit.mockClear();
+  onClose.mockClear();
+  onKnownGame.mockClear();
   useUiStore.setState({ modal: { kind: 'games-picker', characterId: C }, llmVision: 'yes', llmModel: null });
   useBackseatStore.setState({ active: {}, sharingFor: null, watch: null });
   useDataStore.setState({ summons: {} });
@@ -157,9 +196,7 @@ describe('Suggest a game: the Backseat row', () => {
   });
 
   it('is not in the general feedback form', () => {
-    setFeedbackDraft('modal:Submit feedback', 'Apex Legends');
-    const html = renderToStaticMarkup(<FeedbackModal onClose={() => undefined} />);
-    clearFeedbackDraft('modal:Submit feedback');
+    const html = render('Apex Legends', <FeedbackModal onClose={onClose} />, 'modal:Submit feedback');
     expect(html).toContain('Apex Legends');
     expect(html).not.toContain(LINE);
     expect(track).not.toHaveBeenCalled();
@@ -236,14 +273,110 @@ describe('Suggest a game: the Backseat row', () => {
   });
 
   it('is translated everywhere, with no dash or exclamation mark', () => {
-    for (const key of [LINE, NAMED, CTA]) {
+    for (const key of [LINE, NAMED, CTA, SENT_LINE, SENT_NAMED]) {
       expect(key).not.toMatch(/[—–!]/);
       for (const [lang, dict] of Object.entries(DICTIONARIES)) {
         if (!dict || lang === 'en') continue;
         expect(dict[key], `${lang}: ${key}`).toBeTruthy();
         expect(dict[key]).not.toMatch(/[—–!！]/);
-        if (key === NAMED) expect(dict[key], lang).toContain('{game}');
+        if (key === NAMED || key === SENT_NAMED) expect(dict[key], lang).toContain('{game}');
       }
     }
+  });
+});
+
+describe('Suggest a game: the confirmation', () => {
+  const kinds = (): [unknown, unknown][] => buttons.map((b) => [b.children, b.kind]);
+  const PLAIN = [['Close', 'accent']];
+
+  it('a game we do not have leads with Backseat, and its button starts it', async () => {
+    const html = await send('Apex Legends');
+    expect(html.indexOf(SENT_LINE)).toBeGreaterThan(-1);
+    expect(html.indexOf(THANKS)).toBeGreaterThan(html.indexOf(SENT_LINE));
+    expect(html).not.toContain(NOTE);
+    expect(html).not.toContain('Apex');
+    expect(kinds()).toEqual([['Close', 'quiet'], [CTA, 'accent']]);
+    rerender();
+    expect(track.mock.calls).toEqual([['suggest_game_hint_shown', { game: 'backseat_any', where: 'sent' }]]);
+    track.mockClear();
+    click(CTA);
+    expect(useUiStore.getState().modal).toEqual({ kind: 'share-screen', characterId: C });
+    expect(track.mock.calls).toEqual([
+      ['suggest_game_hint_clicked', { game: 'backseat_any', has_query: false, where: 'sent' }],
+    ]);
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('names a game that has a page, from the list and not from the text', async () => {
+    const html = await send('pls add valhiem :)');
+    expect(html).toContain('>Your companion can already watch you play Valheim and talk along.<');
+    expect(html).not.toContain('valhiem');
+    click(CTA);
+    expect(track.mock.calls).toEqual([
+      ['suggest_game_hint_shown', { game: 'valheim', named: true, where: 'sent' }],
+      ['suggest_game_hint_clicked', { game: 'valheim', named: true, has_query: false, where: 'sent' }],
+    ]);
+  });
+
+  it('a game we have leads with that, and its button opens it', async () => {
+    const html = await send('Roblox Forsaken');
+    expect(html.indexOf(THANKS)).toBeGreaterThan(html.indexOf('Roblox already works in Sei'));
+    expect(html).not.toContain(CTA);
+    expect(kinds()).toEqual([['Close', 'quiet'], ['Play Roblox', 'accent']]);
+    click('Play Roblox');
+    expect(onKnownGame.mock.calls).toEqual([[expect.objectContaining({ gameId: 'roblox', query: 'Forsaken' })]]);
+    expect(track.mock.calls).toEqual([
+      ['suggest_game_hint_shown', { game: 'roblox', where: 'sent' }],
+      ['suggest_game_hint_clicked', { game: 'roblox', has_query: true, where: 'sent' }],
+    ]);
+  });
+
+  it('a model that cannot see images gets the reason and only Close, not counted', async () => {
+    useUiStore.setState({ llmVision: 'no', llmModel: 'text-only' });
+    const html = await send('Apex Legends');
+    expect(html.indexOf(THANKS)).toBeGreaterThan(html.indexOf('(text-only) does not support vision.'));
+    expect(kinds()).toEqual(PLAIN);
+    expect(track).not.toHaveBeenCalled();
+  });
+
+  it('text that names no game keeps the plain confirmation', async () => {
+    for (const s of ['game', 'ab']) {
+      const html = await send(s);
+      expect(html, s).toBe(`<div><p>${THANKS}</p><p>${NOTE}</p><div><button>Close</button></div></div>`.replace(
+        /<p>/g, html.match(/<p[^>]*>/)![0]));
+      expect(kinds()).toEqual(PLAIN);
+    }
+    expect(track).not.toHaveBeenCalled();
+  });
+
+  it('offers nothing while this companion is already watching', async () => {
+    useBackseatStore.setState({ active: { [C]: true } });
+    const html = await send('Apex Legends');
+    expect(html).toContain(THANKS);
+    expect(html).not.toContain(SENT_LINE);
+    expect(kinds()).toEqual(PLAIN);
+    expect(track).not.toHaveBeenCalled();
+  });
+
+  it('the general feedback form keeps the plain confirmation', async () => {
+    for (const s of ['Apex Legends', 'roblox']) {
+      const html = await send(s, <FeedbackModal onClose={onClose} />, 'modal:Submit feedback');
+      expect(html.match(/<p/g)).toHaveLength(1);
+      expect(html).toContain(THANKS);
+      expect(kinds()).toEqual(PLAIN);
+    }
+    expect(track).not.toHaveBeenCalled();
+    click('Close');
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it('a failed send stays on the form and claims nothing', async () => {
+    feedbackSubmit.mockResolvedValueOnce({ ok: false, code: 'PROXY_NETWORK' } as never);
+    const html = await send('Apex Legends');
+    expect(html).toContain('Feedback could not be sent.');
+    expect(html).toMatch(/<button type="submit">/);
+    expect(html).not.toContain(THANKS);
+    expect(html).not.toContain(SENT_LINE);
+    expect(track).not.toHaveBeenCalled();
   });
 });
