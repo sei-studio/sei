@@ -62,6 +62,8 @@ http.createServer((req, res) => {
 const hosts = new Set();
 let n = 0, page = null, starts = 0;
 
+/** What a mouse position has to be multiplied with (see sharp). */
+let kf = 1;
 async function connect(url) {
   const ws = new WebSocket(url), waiting = new Map();
   await new Promise((r, x) => { ws.onopen = r; ws.onerror = () => x(new Error('no debugging socket')); });
@@ -70,6 +72,7 @@ async function connect(url) {
   p.send = (method, params = {}, ms = 60_000) => new Promise((r, x) => {
     const i = ++id, t = setTimeout(() => { waiting.delete(i); x(new Error(`${method}: no answer`)); }, ms);
     waiting.set(i, (m) => { clearTimeout(t); m.error ? x(new Error(`${method}: ${m.error.message}`)) : r(m.result); });
+    if (kf !== 1 && method === 'Input.dispatchMouseEvent') params = { ...params, x: params.x * kf, y: params.y * kf };
     ws.send(JSON.stringify({ id: i, method, params }));
   });
   ws.onclose = () => { p.open = false; };
@@ -278,7 +281,7 @@ async function castStop(file) {
 }
 let way = 'screencapture', now = null, startedAt = 0;
 const mark = (s) => { const t = (Date.now() - startedAt) / 1000; if (now) now.marks.push([+t.toFixed(1), s]); console.log(`     ${now?.name ?? ''} ${t.toFixed(1)} ${s}`); save(); };
-async function record(name, f) {
+async function record(name, f, again = false) {
   const file = path.join(OUT, `${name}.${way === 'cast' ? 'mp4' : WAYS[way].ext}`);
   let p = null, gone = null;
   if (way === 'cast') await castStart(file);
@@ -300,6 +303,7 @@ async function record(name, f) {
     const [h, m, sec] = (now.seconds ?? '0:0:1').split(':').map(Number); now.fps = +(now.different / Math.max(0.1, h * 3600 + m * 60 + sec)).toFixed(1);
   }
   const done = now; now = null;
+  if (p && !done.bytes && !again) { note(`${name}: no file, once more`); return record(name, f, true); }
   note(`${name}: ${JSON.stringify({ ...done, marks: undefined })}`);
   return done;
 }
@@ -310,20 +314,40 @@ async function record(name, f) {
  * The page at 1280x720 with two pixels for each, like on a Mac's own screen, over the whole 1920x1080 screen. Mouse positions stay in
  * page pixels; whether they do is looked at, and if not the plain picture is used.
  */
-let sharpOn = false;
+let sharpOn = false, sharpWay = 0;
 async function sharp(on) {
   if (on === sharpOn) return true;
-  if (!on) { await page.send('Emulation.clearDeviceMetricsOverride'); sharpOn = false; await sleep(1500); return true; }
+  if (!on) { await page.send('Emulation.clearDeviceMetricsOverride'); kf = 1; sharpOn = false; await sleep(1500); return true; }
+  if (sharpWay === 3) return false;
   const s = await page.eval(`({ w: innerWidth, h: innerHeight })`);
-  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 2, mobile: false, scale: s.w / 1280, screenWidth: 1280, screenHeight: 720 });
-  sharpOn = true; await sleep(2500);
-  await page.eval(`(window.__at = null, addEventListener('mousemove', (e) => { window.__at = [e.clientX, e.clientY]; }, { once: true, capture: true }))`);
-  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 120 }); await sleep(400);
-  const at = await page.eval(`window.__at`), now = await size();
-  note(`sharp: ${JSON.stringify(now)}, a move to 600,120 arrives at ${JSON.stringify(at)}`);
-  desktop('sharp');
-  if (now.w !== 1280 || !at || Math.abs(at[0] - 600) > 3) { note('sharp does not work here'); await sharp(false); return false; }
-  return true;
+  for (sharpWay ||= 1; sharpWay < 3; sharpWay++) {
+    kf = 1;
+    await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 2, mobile: false, scale: s.w / 1280, screenWidth: 1280, screenHeight: 720, dontSetVisibleSize: sharpWay === 1 });
+    if (sharpWay === 2) await page.send('Emulation.setVisibleSize', { width: s.w, height: s.h }).catch((e) => note(e.message));
+    sharpOn = true; await sleep(2500);
+    const probe = async () => {
+      await page.eval(`(window.__at = null, addEventListener('mousemove', (e) => { window.__at = [e.clientX, e.clientY]; }, { once: true, capture: true }))`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 300 + Math.random() * 20, y: 90 }); await sleep(400);
+      const x = 600; await page.eval(`(window.__at = null, addEventListener('mousemove', (e) => { window.__at = [e.clientX, e.clientY]; }, { once: true, capture: true }))`);
+      await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y: 120 }); await sleep(400);
+      return page.eval(`window.__at`);
+    };
+    const first = await probe();
+    if (first?.[0] > 50) kf = 600 / first[0];
+    const at = await probe(), now = await size();
+    desktop(`sharp-${sharpWay}`);
+    // Is there a picture down to the last corner? An empty one has a single colour.
+    const shot = path.join(OUT, `${String(n).padStart(2, '0')}-screen-sharp-${sharpWay}.png`), raw = path.join(OUT, 'corner.raw');
+    ff(['-y', '-i', shot, '-vf', `crop=300:120:${s.w - 700}:${s.h - 130}`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', raw]);
+    const px = fs.existsSync(raw) ? fs.readFileSync(raw) : Buffer.alloc(3); fs.rmSync(raw, { force: true });
+    let other = 0; for (let i = 3; i < px.length; i += 3) if (px[i] !== px[0] || px[i + 1] !== px[1]) other += 1;
+    note(`sharp ${sharpWay}: ${JSON.stringify(now)}, factor ${kf}, 600,120 arrives at ${JSON.stringify(at)}, corner has ${other} other pixels`);
+    if (now.w === 1280 && at && Math.abs(at[0] - 600) < 2 && Math.abs(at[1] - 120) < 2 && other > 500) return true;
+    await page.send('Emulation.clearDeviceMetricsOverride'); kf = 1; sharpOn = false; await sleep(1200);
+  }
+  note('sharp does not work here: a smaller screen instead');
+  await full(false); display('1280x720'); await sleep(2500); await full(true);
+  return false;
 }
 const display = (...a) => { const o = run(path.join(process.cwd(), 'display'), a, 20_000) ?? 'no answer'; note(o.split('\n').slice(1).join(' ')); return o; };
 /** The machine's own pointer, out of the picture at the right edge. */
@@ -512,6 +536,7 @@ const SEGMENTS = {
     const s = await size(), W = s.sw - 60, H = s.sh - 90;
     await place(30, 50, W, H); await still(); await pointer(true);
     const before = await size();
+    park();
     await page.eval(`window.__size = (w1, h1, ms) => new Promise((r) => { const w0 = outerWidth, h0 = outerHeight, t0 = performance.now(); const f = (t) => { const k = Math.min(1, (t - t0) / ms), q = k * k * (3 - 2 * k); resizeTo(Math.round(w0 + (w1 - w0) * q), Math.round(h0 + (h1 - h0) * q)); __ptr.x = innerWidth - 9; __ptr.y = innerHeight - 9; __ptr.draw(); k < 1 ? requestAnimationFrame(f) : r([outerWidth, outerHeight]); }; requestAnimationFrame(f); })`);
     await glide(before.w - 9, before.h - 9, 300);
     await record(nameOf('m6-sizes'), async () => {
@@ -552,7 +577,7 @@ async function main() {
   note(`people: ${JSON.stringify(await page.eval(`[...document.querySelectorAll('[data-key^="face:"]')].map((b) => b.innerText.trim())`))} ${JSON.stringify(await me())}`);
   note(`desktop: ${JSON.stringify(await size())}`);
   await fill(); await still(); await pointer(true);
-  note(`pictures a second, not recording: ${JSON.stringify(await fpsOfPage())}`);
+  const f0 = fpsOfPage(); await glide(500, 600, 1400); await glide(700, 600, 1200); note(`pictures a second with the pointer on the move: ${JSON.stringify(await f0)}`);
 
   for (const s of process.env.SEGMENTS.split(' ')) {
     if (s.startsWith('mode:')) { await windowed(); display(s.slice(5)); await sleep(3000); continue; }

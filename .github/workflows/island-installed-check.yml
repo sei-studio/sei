@@ -25,7 +25,7 @@ jobs:
       matrix:
         include:
           - { name: film-a, os: macos-15, asset: Sei-mac-arm64.dmg, mode: 1920x1080, sharp: 1, season: green, segments: 'm1-town m2-places m4-daynight' }
-          - { name: film-b, os: macos-15, asset: Sei-mac-arm64.dmg, mode: 1344x756, season: green, segments: 'm3-desktop m1-town m2-places mode:1600x900 m6-sizes' }
+          - { name: film-b, os: macos-15, asset: Sei-mac-arm64.dmg, mode: 1344x756, season: green, segments: 'm1-town m3-desktop mode:1600x900 m6-sizes' }
           - { name: film-c, os: macos-15, asset: Sei-mac-arm64.dmg, mode: 1920x1080, sharp: 1, season: green, segments: 'm5-idle' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
