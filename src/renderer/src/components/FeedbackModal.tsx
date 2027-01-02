@@ -358,7 +358,7 @@ export function FeedbackSent({
       <p className={styles.framing}>{t('Thank you. We read all comments within 24 hrs.')}</p>
       {note && !answer ? <p className={styles.framing}>{t(note)}</p> : null}
       <ModalFooter>
-        <Button kind={action ? 'ghost' : 'accent'} size="md" onClick={onClose}>
+        <Button kind={action ? 'quiet' : 'accent'} size="md" onClick={onClose}>
           {t('Close')}
         </Button>
         {action ? (

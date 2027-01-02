@@ -295,7 +295,7 @@ describe('Suggest a game: the confirmation', () => {
     expect(html.indexOf(THANKS)).toBeGreaterThan(html.indexOf(SENT_LINE));
     expect(html).not.toContain(NOTE);
     expect(html).not.toContain('Apex');
-    expect(kinds()).toEqual([['Close', 'ghost'], [CTA, 'accent']]);
+    expect(kinds()).toEqual([['Close', 'quiet'], [CTA, 'accent']]);
     rerender();
     expect(track.mock.calls).toEqual([['suggest_game_hint_shown', { game: 'backseat_any', where: 'sent' }]]);
     track.mockClear();
@@ -322,7 +322,7 @@ describe('Suggest a game: the confirmation', () => {
     const html = await send('Roblox Forsaken');
     expect(html.indexOf(THANKS)).toBeGreaterThan(html.indexOf('Roblox already works in Sei'));
     expect(html).not.toContain(CTA);
-    expect(kinds()).toEqual([['Close', 'ghost'], ['Play Roblox', 'accent']]);
+    expect(kinds()).toEqual([['Close', 'quiet'], ['Play Roblox', 'accent']]);
     click('Play Roblox');
     expect(onKnownGame.mock.calls).toEqual([[expect.objectContaining({ gameId: 'roblox', query: 'Forsaken' })]]);
     expect(track.mock.calls).toEqual([
