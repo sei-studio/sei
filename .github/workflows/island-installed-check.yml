@@ -15,7 +15,6 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  TAG: v0.7.7-island.2
   SINK_NAMES: us.i.posthog.com us-assets.i.posthog.com eu.i.posthog.com us.posthog.com eu.posthog.com app.posthog.com
 
 jobs:
@@ -28,6 +27,8 @@ jobs:
           - { name: mac-arm64, os: macos-15, asset: Sei-mac-arm64.dmg }
           - { name: mac-x64, os: macos-15-intel, asset: Sei-mac-x64.dmg }
           - { name: win-x64, os: windows-2022, asset: Sei-win-x64.exe }
+          # The first screen of a published version, to tell what is not new in the island build.
+          - { name: mac-x64-published, os: macos-15-intel, asset: Sei-mac-x64.dmg, tag: v0.7.6-beta.8 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -35,6 +36,8 @@ jobs:
         shell: bash
     env:
       OUT: ${{ github.workspace }}/out
+      TAG: ${{ matrix.tag || 'v0.7.7-island.2' }}
+      FIRST_SCREEN_ONLY: ${{ matrix.tag && '1' || '' }}
     steps:
       - uses: actions/checkout@v6
         with:

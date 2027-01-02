@@ -211,6 +211,12 @@ async function main() {
   await sleep(2500);
   await shot('first-screen');
   desktop('first-start');
+  if (MAC) {
+    await sleep(8000);
+    desktop('first-start-later'); // does the system ask something before anything was pressed?
+    note(`sound devices: ${(run('system_profiler', ['SPAudioDataType']) ?? '').split('\n').map((l) => l.trim()).filter((l) => /:$|Default|Channels/.test(l)).join(' ')}`);
+    if (process.env.FIRST_SCREEN_ONLY) return void (await quit('first screen'));
+  }
   note(`graphics: ${await graphics()}`);
   check('gets through the first start without an account', await onboard(), (await text()).slice(0, 120));
   await sleep(2500);
@@ -331,11 +337,14 @@ try { await main(); } catch (err) { check('the run', false, String(err.stack ?? 
 await sleep(1000);
 
 // ---- what was sent, what broke
-check('no request to an analytics host (main process and page)', !sink.some((x) => /posthog/.test(x.name)) && ![...hosts].some((h) => /posthog/.test(h)), JSON.stringify(sink));
+// A published version does send: there its requests have to arrive here, which shows that the sink works for the app too.
+const asked = sink.some((x) => /posthog/.test(x.name));
+if (process.env.FIRST_SCREEN_ONLY) check('a published version does reach the sink', asked, JSON.stringify(sink));
+else check('no request to an analytics host (main process and page)', !sink.some((x) => /posthog/.test(x.name)) && ![...hosts].some((h) => /posthog/.test(h)), JSON.stringify(sink));
 note(`hosts the page asked for: ${[...hosts].filter((h) => !/^(127\.|localhost)/.test(h)).join(', ') || 'none'}`);
 const logs = fs.readdirSync(OUT).filter((f) => /^app-\d+\.log$/.test(f)).map((f) => fs.readFileSync(path.join(OUT, f), 'utf8')).join('\n');
 const said = logs.split('\n').filter((l) => /analytics:/.test(l));
-check('the app says that it sends nothing', said.some((l) => /nothing is sent|analytics disabled/.test(l)), [...new Set(said)].join(' | '));
+if (!process.env.FIRST_SCREEN_ONLY) check('the app says that it sends nothing', said.some((l) => /nothing is sent|analytics disabled/.test(l)), [...new Set(said)].join(' | '));
 const asar = MAC ? path.join(APP, 'Contents/Resources/app.asar') : path.join(path.dirname(process.env.SEI_EXE), 'resources/app.asar');
 try { note(`analytics hosts in the app: ${[...new Set([...fs.readFileSync(asar).toString('latin1').matchAll(/POSTHOG_HOST\s*=[^;\n]{0,90}/g)].map((m) => m[0]))].join(' | ')}`); } catch (err) { note(`asar: ${err.message}`); }
 const dumps = [path.join(DATA, 'Crashpad'), ...(MAC ? [path.join(os.homedir(), 'Library/Logs/DiagnosticReports')] : [])]
