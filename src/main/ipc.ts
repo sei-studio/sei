@@ -1503,6 +1503,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         if (c.metadata?.voiceId === NO_VOICE_ID) return null;
         return bundledSampleVoiceId(previewVoiceIdFor(c));
       },
+      // An error (older server, offline) reads as "nothing to say".
+      pictureState: async (characterId) => {
+        // With the login in hand: the shared client can send a request without it.
+        const jwt = (await getClient().auth.getSession()).data.session?.access_token;
+        if (!jwt) return null;
+        const { getAuthedClient } = await import('./auth/supabaseClient');
+        const { data, error } = await getAuthedClient(jwt).rpc('my_picture_states', { character_ids: [characterId] });
+        return error ? null : ((data as { state: string; reason: string | null }[] | null)?.[0] ?? null);
+      },
     });
   });
   ipcMain.handle(IpcChannel.chars.portraitSelect, async (_event, argsRaw: unknown): Promise<PortraitVersionsState> => {

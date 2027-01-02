@@ -16,11 +16,14 @@
  *     with no TTS call. Null for "no voice" and for an own ElevenLabs voice
  *     you may hear (that one is synthesized through voicePreview).
  *
+ *   - share: your own companion's picture is being looked at, or cannot be
+ *     shown to others (and why), from `my_picture_states`.
+ *
  * Never throws: every part is best-effort and an unknown reads as null, so the Overview just leaves that line out.
  */
 
 import type { Character } from '../../shared/characterSchema';
-import type { CharacterOverviewInfo } from '../../shared/ipc';
+import { SHARE_BLOCK_REASONS, type CharacterOverviewInfo, type ShareBlockReason, type ShareState } from '../../shared/ipc';
 
 export interface OverviewDeps {
   getCharacter: (id: string) => Promise<Character | null>;
@@ -30,9 +33,11 @@ export interface OverviewDeps {
   addCounts: ((ids: string[]) => Promise<Map<string, number> | null>) | null;
   /** The pool voice a sample plays, or null (see sampleVoiceId above). */
   sampleVoiceId: (c: Character) => string | null;
+  /** The cloud's word on your own companion's picture (`my_picture_states`). */
+  pictureState: (id: string) => Promise<{ state: string; reason: string | null } | null>;
 }
 
-const NONE: CharacterOverviewInfo = { creatorName: null, addCount: null, sampleVoiceId: null };
+const NONE: CharacterOverviewInfo = { creatorName: null, addCount: null, sampleVoiceId: null, share: null };
 
 async function settle<T>(p: Promise<T>, fallback: T): Promise<T> {
   try {
@@ -47,15 +52,27 @@ export async function characterOverviewInfo(id: string, deps: OverviewDeps): Pro
   if (!character) return NONE;
   const owner = character.owner ?? null;
   const foreignAuthor = !character.is_default && owner !== null && owner !== deps.currentUserId();
-  const [names, counts] = await Promise.all([
+  const own = !character.is_default && owner !== null && owner === deps.currentUserId();
+  const [names, counts, picture] = await Promise.all([
     foreignAuthor ? settle(deps.profileNames([owner]), new Map<string, string>()) : Promise.resolve(new Map<string, string>()),
     deps.addCounts ? settle(deps.addCounts([id]), null) : Promise.resolve(null),
+    own ? settle(deps.pictureState(id), null) : Promise.resolve(null),
   ]);
   return {
     creatorName: foreignAuthor && owner ? (names.get(owner) ?? null) : null,
     addCount: counts?.get(id) ?? null,
     sampleVoiceId: sampleOf(deps, character),
+    share: shareOf(picture, character.shared === true),
   };
+}
+
+function shareOf(p: { state: string; reason: string | null } | null, shared: boolean): ShareState | null {
+  if (p?.state === 'blocked') {
+    const reason = SHARE_BLOCK_REASONS.find((r): r is ShareBlockReason => r === p.reason) ?? null;
+    return { state: 'blocked', reason };
+  }
+  // A private companion's picture is never looked at, so "waiting" means nothing there.
+  return p?.state === 'waiting' && shared ? { state: 'waiting' } : null;
 }
 
 function sampleOf(deps: OverviewDeps, character: Character): string | null {
