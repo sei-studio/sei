@@ -264,8 +264,8 @@
   z-index: 1;
   flex-direction: row;
   width: 900px;
-  /* The buttons in the other corner stay free. */
-  max-width: calc(100% - 268px);
+  /* The five buttons in the other corner stay free. */
+  max-width: calc(100% - 300px);
   height: 600px;
   max-height: calc(100% - 2 * var(--edge));
   overflow: hidden;

@@ -444,8 +444,8 @@
     top: 8px;
   }
 
-  /* No room for both. */
-  .stage:has(> p) .ahead {
+  /* No room for these with the hint. */
+  .stage:has(> p) :is(.ahead, .words small) {
     display: none;
   }
 
