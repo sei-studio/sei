@@ -509,7 +509,7 @@ describe('the quest book in the guild', () => {
     expect(moment()).toBeNull();
     await page.key('Escape');
     expect(moment()).toContain('Play a game to the end');
-    expect(moment()).toMatch(/\d+ hearts with Ann/);
+    expect(moment()).toMatch(/\+\d+ points with Ann/);
     await page.act(() => s.ui.getState().navigate({ kind: 'settings' }));
     expect(moment()).toBeNull();
     await page.key('Escape');
@@ -1102,5 +1102,28 @@ describe('the end of a call', () => {
     await page.act(() => s.ui.getState().navigate({ kind: 'voice-call', characterId: 'a' }));
     await page.act(() => leaveCallView('a'));
     expect(s.ui.getState().view).toEqual({ kind: 'chat', characterId: 'a' });
+  });
+});
+
+describe('small ways home', () => {
+  it('the whole picture of a call leads back to it', async () => {
+    const s = await open();
+    await call(s);
+    await page.act(() => s.ui.getState().navigate({ kind: 'home' }));
+    const tile = page.find('[data-mini-tile]')!;
+    expect([tile.tagName.toLowerCase(), tile.getAttribute('aria-label'), tile.querySelectorAll('button').length]).toEqual(['button', 'Call', 0]);
+    await page.click(tile.querySelector('img') ?? tile.querySelector('span'));
+    expect(s.ui.getState().view).toMatchObject({ kind: 'voice-call', characterId: 'a' });
+  });
+  it('choosing a home view leads to that home', async () => {
+    const s = await open();
+    const { HomeViewGroup } = await import('../components/HomeViewGroup');
+    await page.mount(<HomeViewGroup onSaved={() => {}} />);
+    for (const [name, v] of [['Classic', 'classic'], ['Island', 'island']]) {
+      await page.act(() => s.ui.setState({ view: { kind: 'settings' }, homeTab: 'world' } as never));
+      await page.click(page.button(name));
+      await page.act();
+      expect([s.island.getState().homeView, s.ui.getState().view, s.ui.getState().homeTab]).toEqual([v, { kind: 'home' }, 'home']);
+    }
   });
 });

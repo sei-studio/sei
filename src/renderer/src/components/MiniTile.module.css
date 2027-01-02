@@ -1,6 +1,6 @@
 /* MiniTile — bottom-right return tile (Summoning Terminal).
  * A fixed-size static card (Discord-activity style): game picker art or the
- * call portraits, with the labeled back chip as the only interactive element.
+ * call portraits. All of it is one button; the chip only says where it goes.
  * The inline `right` offset moves the tile left of the chat profile panel
  * when that panel is open. */
 
@@ -16,6 +16,9 @@
   background: var(--bg2);
   box-shadow: var(--shadow-pop);
   overflow: hidden;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
   transition:
     right 300ms var(--ease),
     bottom 200ms var(--ease);
@@ -30,8 +33,8 @@
   pointer-events: none;
 }
 
-/* "‹ Chess" return chip, top-left, the tile's only control. */
-.backBtn {
+/* "‹ Chess" return chip, top-left. */
+.back {
   position: absolute;
   top: 6px;
   left: 6px;
@@ -43,19 +46,17 @@
   border: 1px solid var(--border-strong);
   background: color-mix(in srgb, var(--bg) 72%, transparent);
   color: var(--text);
-  font: inherit;
   font-size: 12px;
-  cursor: pointer;
 }
 
-.backBtn:hover {
+.tile:hover .back {
   background: var(--bg);
   color: var(--accent);
 }
 
-.backBtn:focus-visible {
-  outline: 1px solid var(--accent);
-  outline-offset: 1px;
+.tile:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
 }
 
 /* Call tile: portraits only (never the player's own), centered. */
@@ -84,6 +85,6 @@
 :root[data-home-view='island'] .tile {
   background: #2b4275;
 }
-:root[data-home-view='island'] .backBtn {
+:root[data-home-view='island'] .back {
   background: var(--window);
 }

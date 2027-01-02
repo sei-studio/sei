@@ -7,7 +7,6 @@ import type { Character } from '@shared/characterSchema';
 import type { Chapter, QuestBookView, QuestView } from '@shared/quests';
 import { useT } from '../../../lib/i18n';
 import { Face } from '../../Face';
-import { HeartIcon } from '../../hud/Hearts';
 import { IslandIcon } from '../../IslandIcon';
 import page from '../../page.module.css';
 import { useArrows } from '../../useArrows';
@@ -130,7 +129,7 @@ function Stage({ view, quest, label, help, party, who, nameOf, note, wayOf, lock
           {label ? <small>{label}</small> : null}
           <h2>{questName(t, quest.id)}</h2>
           {done ? <p data-quest-when>{whenText(t, quest.at!, names)}</p> : hint ? <p>{hint}</p> : null}
-          {again ? <p>{t('Hearts only with somebody who has not done it yet.')}</p> : null}
+          {again ? <p>{t('Points only with somebody who has not done it yet.')}</p> : null}
           {quest.progress && quest.progress.of > 1 ? <p>{t('{have} of {of}', { have: quest.progress.have, of: quest.progress.of })}</p> : null}
         </div>
         {!done && way?.faces && who ? <Company quest={quest} party={party} who={who} onPick={onPick} /> : null}
@@ -158,7 +157,7 @@ function Stage({ view, quest, label, help, party, who, nameOf, note, wayOf, lock
   );
 }
 
-/** Who comes along, and the hearts they would get. */
+/** Who comes along, and the points they would get. The heart is the sign of the level alone. */
 function Company({ quest, party, who, onPick }: { quest: QuestView; party: readonly Character[]; who: Character; onPick: (id: string) => void }): React.ReactElement {
   const t = useT();
   return (
@@ -166,14 +165,13 @@ function Company({ quest, party, who, onPick }: { quest: QuestView; party: reado
       {party.map((c) => {
         const points = pointsFor(quest, c.id), on = c.id === who.id;
         return (
-          <button key={c.id} type="button" aria-pressed={on} aria-label={points ? t('{name}, {n} hearts', { name: c.name, n: points }) : t('{name} has done it', { name: c.name })} title={c.name} onClick={() => onPick(c.id)}>
+          <button key={c.id} type="button" aria-pressed={on} aria-label={points ? t('{name}, {n} points', { name: c.name, n: points }) : t('{name} has done it', { name: c.name })} title={c.name} onClick={() => onPick(c.id)}>
             <i>
               <Face who={c} />
             </i>
             {on ? (
               <b aria-hidden="true">
-                {points ? <HeartIcon /> : <IslandIcon name="check" />}
-                {points || null}
+                {points ? `+${points}` : <IslandIcon name="check" />}
               </b>
             ) : null}
           </button>

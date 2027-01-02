@@ -194,6 +194,7 @@ describe('three shots a turn on the board', () => {
   it('keeps the picks when main turns the turn down, and unmarks each one as it lands', async () => {
     const b = board(battle({ shotsThisTurn: 2 }), async () => false);
     await b.r.settle();
+    expect(b.turnLine()).toBe('Your first turn: only 2 shots');
     expect(b.text()).toContain('The first turn of a game has 2 shots, every turn after it has 3.');
     await b.click(0, 0);
     await b.click(0, 1);

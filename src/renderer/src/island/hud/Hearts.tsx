@@ -14,7 +14,7 @@ import styles from './Hearts.module.css';
 const SHAPE = PIXELS.heart.flatMap((row, y) => [...row].map((c, x) => (c === '#' ? `M${x} ${y}h1v1h-1z` : ''))).join('');
 
 /** The heart alone, in the colour of the text beside it. */
-export function HeartIcon(): React.ReactElement {
+function HeartIcon(): React.ReactElement {
   return (
     <svg viewBox="-1 -1 13 12" shapeRendering="crispEdges" fill="currentColor" aria-hidden="true">
       <path d={SHAPE} />

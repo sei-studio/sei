@@ -265,9 +265,16 @@ describe('the tour', () => {
     await page.click(page.button("Meet other people's companions"));
     expect([s.ui().view.kind, s.ui().homeTab]).toEqual(['home', 'world']);
   });
+  it('without her, it is the others the player can talk to', async () => {
+    await open({ tour: 'talk', homes: ['a'] }, PARTY.filter((c) => c.id !== SUI));
+    expect(page.find('[data-island-tour]')?.textContent).toContain('everyone who lives here');
+    await page.click(page.find('[data-key="chat"]'));
+    expect(step()).toBeNull();
+  });
   it('can be left at any step, also without her or anybody', async () => {
     const s = await open({ tour: 'backseat' }, []);
     expect(step()).toBe('backseat');
+    expect(page.find('[data-island-tour]')?.textContent).toContain('your companion sees your screen');
     await page.click(page.find('[data-tour-skip]'));
     expect([step(), s.isl().seen?.tour]).toEqual([null, 'done']);
     expect(parts()).toContain('tour closed backseat');

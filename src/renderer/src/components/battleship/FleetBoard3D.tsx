@@ -628,7 +628,10 @@ export function FleetBoard3D({
             : game.turn === 'player'
               ? landing
                 ? t('Your shots')
-                : t('Your turn')
+                : // Here too: a low board has no room for the note that says it in full.
+                  game.shotsThisTurn < game.shotsPerTurn && !game.history.some((h) => h.by === 'player')
+                  ? t('Your first turn: only {n} shots', { n: shotsNow })
+                  : t('Your turn')
               : t("{name}'s turn", { name: companionName });
 
   // Until the player's first shot: where to click and what the pegs mean.

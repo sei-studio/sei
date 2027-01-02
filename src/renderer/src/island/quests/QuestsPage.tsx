@@ -133,7 +133,7 @@ export function QuestsPage({ view: place }: { view: QuestsView }): React.ReactEl
           nameOf={nameOf}
           ideas={ideas}
           plan={plan}
-          help={<FirstHelp id="questbook">{t('You never tick anything off here: the games tell when a quest is done. Each one brings you hearts with whoever was there.')}</FirstHelp>}
+          help={<FirstHelp id="questbook">{t('You never tick anything off here: the games tell when a quest is done. Each one brings you points with whoever was there.')}</FirstHelp>}
           question={question}
           note={note}
           wayOf={(q) => wayOf(q, members.length)}

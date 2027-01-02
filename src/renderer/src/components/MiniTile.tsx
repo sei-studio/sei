@@ -9,8 +9,8 @@
  *   game — the game's own picker art (lib/games.ts tile image).
  *   call — the AI participants' portraits (never the player's own).
  *
- * The ONLY interactive element is the labeled back button in the top-left
- * ("‹ Chess", "‹ Call"); the rest of the tile is inert. A live game tile
+ * The whole tile is one button that goes back; its label stands in the top-left
+ * ("‹ Chess", "‹ Call"). A live game tile
  * replaces the call tile when both are away: the call already shows its
  * cluster inside the game surface's own chrome row.
  *
@@ -209,11 +209,15 @@ export function MiniTile(): React.ReactElement | null {
   );
 }
 
-function BackChip({ label, onClick }: { label: string; onClick: () => void }): React.ReactElement {
+/** The tile: a click anywhere on it goes back. */
+function Tile({ label, onClick, right, bottom, children }: { label: string; onClick: () => void; right: number; bottom: number; children: React.ReactNode }): React.ReactElement {
   return (
-    <button type="button" className={styles.backBtn} onClick={onClick}>
-      <BackIcon size={12} />
-      <span>{label}</span>
+    <button type="button" className={styles.tile} style={{ right, bottom }} onClick={onClick} aria-label={label} data-mini-tile>
+      {children}
+      <span className={styles.back}>
+        <BackIcon size={12} />
+        <span>{label}</span>
+      </span>
     </button>
   );
 }
@@ -232,12 +236,11 @@ function GameTile({
   };
 
   return (
-    <div className={styles.tile} style={{ right, bottom }}>
+    <Tile label={t(def?.name ?? 'Back to game')} onClick={open} right={right} bottom={bottom}>
       {def?.image ? (
         <img src={def.image} alt="" aria-hidden="true" className={styles.art} />
       ) : null}
-      <BackChip label={t(def?.name ?? 'Back to game')} onClick={open} />
-    </div>
+    </Tile>
   );
 }
 
@@ -255,8 +258,8 @@ function CallTile({ right, bottom }: { right: number; bottom: number }): React.R
   };
 
   return (
-    <div className={styles.tile} style={{ right, bottom }}>
-      <div className={styles.callRow}>
+    <Tile label={t('Call')} onClick={open} right={right} bottom={bottom}>
+      <span className={styles.callRow}>
         {participants.map((id) => {
           const c = characters.find((x) => x.id === id);
           if (!c) return null;
@@ -278,8 +281,7 @@ function CallTile({ right, bottom }: { right: number; bottom: number }): React.R
             </span>
           );
         })}
-      </div>
-      <BackChip label={t('Call')} onClick={open} />
-    </div>
+      </span>
+    </Tile>
   );
 }

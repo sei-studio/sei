@@ -186,6 +186,16 @@
   justify-content: center;
 }
 
+/* The player's face on the island is drawn for 48 px: its edge is cut here, so that its pixels stay whole. */
+.islandFace {
+  display: flex;
+  flex: none;
+}
+
+.quoteAvatar .islandFace {
+  zoom: 0.3334;
+}
+
 .msgBody {
   min-width: 0;
 }

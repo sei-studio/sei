@@ -3,7 +3,6 @@ import React, { useEffect } from 'react';
 import { questDef } from '@shared/quests';
 import { useT } from '../../lib/i18n';
 import { useUiStore } from '../../lib/stores/useUiStore';
-import { HeartIcon } from '../hud/Hearts';
 import { trackPart } from '../hud/track';
 import { IslandIcon } from '../IslandIcon';
 import type { PartyMember } from '../people';
@@ -34,10 +33,7 @@ export function QuestMoment({ now, party, onClose }: { now: Moment; party: reado
             <small>{t('Quest done')}</small>
             <b>{questName(t, now.id)}</b>
             {points && names.length ? (
-              <p>
-                <HeartIcon />
-                {t('{n} hearts with {names}', { n: points, names: listText(names) })}
-              </p>
+              <p>{t('+{n} points with {names}', { n: points, names: listText(names) })}</p>
             ) : null}
           </>
         ) : now.kind === 'title' ? (

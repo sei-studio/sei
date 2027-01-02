@@ -28,11 +28,12 @@
  * Source: docs/design/UI-REDESIGN-PARTY.md §4.5.
  */
 
-import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { HeartLine } from '../island/hud/Hearts';
 import { rowsBefore, useQuestRows } from '../island/quests/chatRows';
 import { useT, uiLanguage, uiLocale } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
+import { useIslandOn } from '../lib/stores/useIslandStore';
 import { resolvedScheme } from '../lib/theme';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { isAppRow, ownKeyRowReason, useChatStore } from '../lib/stores/useChatStore';
@@ -1539,6 +1540,9 @@ function CompanionAvatar({
   );
 }
 
+/** The island's face of the player: their picture or their figure (T904). Apart, so that the classic home loads nothing of it. */
+const PlayerFace = lazy(() => import('../island/PlayerFace').then((m) => ({ default: m.PlayerFace })));
+
 /** Picks the right avatar for a message row by author role. */
 function MessageAvatar({
   role,
@@ -1551,6 +1555,16 @@ function MessageAvatar({
   theme: 'light' | 'dark';
   userProfile: UserProfile | null;
 }): React.ReactElement {
+  const island = useIslandOn();
+  if (role === 'user' && island) {
+    return (
+      <Suspense fallback={null}>
+        <span className={styles.islandFace}>
+          <PlayerFace />
+        </span>
+      </Suspense>
+    );
+  }
   if (role === 'user') {
     const src = portraitSrc(userProfile?.profilePicture);
     return src ? (

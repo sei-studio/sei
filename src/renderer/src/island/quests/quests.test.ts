@@ -53,7 +53,7 @@ describe('the book', () => {
     expect(countOf(v, ['chess'])).toEqual({ have: 3, of: 8 });
     expect(listOf(v, 'chess').map((q) => q.id)).toEqual(['chess.end', 'chess.queen', 'chess.black', 'chess.nobody', 'chess.again', 'chess.without_queen', 'chess.castle', 'chess.win']);
   });
-  it('gives hearts only with somebody who has not done it', () => {
+  it('gives points only with somebody who has not done it', () => {
     const q = questIn(made(NEW, { 'chess.end': { state: 'open', again: true, who: ['a'] } }), 'chess.end')!;
     expect([pointsFor(q, 'a'), pointsFor(q, 'b'), pointsFor(q, undefined)]).toEqual([0, q.points, 0]);
   });

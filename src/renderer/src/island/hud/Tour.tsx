@@ -56,18 +56,19 @@ function useOpen(): string | null {
 }
 
 type T = ReturnType<typeof useT>;
-function wordsOf(t: T, id: string, name: string): string {
+/** `here`: she lives here. If not, she shows the way, and the companions who do are the ones to talk to. */
+function wordsOf(t: T, id: string, name: string, here: boolean): string {
   switch (id) {
     case 'hello':
       return t("Hi, I'm {name}! This whole island is yours. Come on, I'll show you around.", { name });
     case 'talk':
-      return t('You can write to us or call us, any time. Chat and Call are down here.');
+      return here ? t('You can write to us or call us, any time. Chat and Call are down here.') : t('You can write to everyone who lives here or call them, any time. Chat and Call are down here.');
     case 'terminal':
       return t('New companions arrive at the Terminal. Meet the ones other people made, or create your own!');
     case 'workshop':
       return t('Companions you made can look and sound different any time. You change that here, in the workshop.');
     case 'backseat':
-      return t('Press Call and turn on Backseat. Then I see your screen and talk along while you play!');
+      return here ? t('Press Call and turn on Backseat. Then I see your screen and talk along while you play!') : t('Press Call and turn on Backseat. Then your companion sees your screen and talks along while you play!');
     case 'play':
       return t('The Portal takes us into big games, like Minecraft. In the Arcade we play small ones right here.');
     case 'guild':
@@ -161,7 +162,7 @@ export function Tour({ step, party, partyFull, scene, drawn }: TourProps): React
           </div>
           <p role="status">
             <b>{name}</b>
-            {wordsOf(t, step.id, name)}
+            {wordsOf(t, step.id, name, sui !== undefined)}
           </p>
         </div>
         {step.id === 'terminal' ? (

@@ -107,7 +107,11 @@ export function HomeViewGroup({ onSaved }: HomeViewGroupProps): React.ReactEleme
           value={value}
           onChange={(next) => {
             onSaved({ home_view: next });
-            void setHomeView(next);
+            // What was chosen is the home: show it, instead of these settings in another frame.
+            void setHomeView(next).then(() => {
+              useUiStore.getState().setHomeTab('home');
+              navigate({ kind: 'home' });
+            });
           }}
         />
       </div>

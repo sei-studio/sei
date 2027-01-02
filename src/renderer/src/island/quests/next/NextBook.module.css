@@ -303,8 +303,7 @@
   position: absolute;
   inset: auto 0 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  align-items: last baseline;
   justify-content: space-between;
   gap: 0 12px;
   padding: 40px 16px 10px;
@@ -318,6 +317,7 @@
 }
 
 .groups small {
+  flex: none;
   font-size: inherit;
 }
 
