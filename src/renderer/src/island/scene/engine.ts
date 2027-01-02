@@ -9,7 +9,7 @@ import {
   UnsignedByteType, Vector2, Vector3, Vector4, WebGLRenderer, WebGLRenderTarget, type IUniform, type ShaderMaterialParameters,
 } from 'three';
 import * as S from './shaders';
-import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin } from './camera';
+import { AXIS, camera, project, STEP, viewOf, type Cam, type Origin, startSteps } from './camera';
 import { FALLS, LAND, LIGHTS, lowerBy, MODELS, PIVOT, ROCKS, UNDER, WATER, type Item } from './layout';
 import { lab, R, type Vec3 } from './math';
 import { CELL_H, CELL_W, points, type Data, type FallPicture, type Figure, type Land } from './load';
@@ -64,7 +64,10 @@ export class Engine {
   /** screen pixels per picture pixel */
   k = 1;
   /** the k that shows the whole island */
-  fit = 1;
+  private whole = 1;
+  private near = 1;
+  /** The k the whole town is seen with. The idle camera and the desktop keep the smaller one. */
+  get fit(): number { return this.roomy && !this.glides ? this.near : this.whole; }
   /** the k that shows every land too; the same where that fits in */
   private least = 1;
   cw = 1;
@@ -129,7 +132,7 @@ export class Engine {
   private sky: DataTexture;
   private zoomed = false;
 
-  constructor(canvas: HTMLCanvasElement, private readonly data: Data, private readonly items: Item[], private readonly frost = new Frost()) {
+  constructor(canvas: HTMLCanvasElement, private readonly data: Data, private readonly items: Item[], private readonly frost = new Frost(), /** In a window, where a large one is filled. */ private readonly roomy = false) {
     const r = (this.r = new WebGLRenderer({ canvas, antialias: false, alpha: false, depth: false, stencil: false, powerPreference: 'high-performance', preserveDrawingBuffer: false }));
     r.autoClear = false;
     this.sky = data.sky;
@@ -371,9 +374,8 @@ export class Engine {
     this.r.setPixelRatio(1);
     this.r.setSize(w, h, false);
     const f = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP));
-    const iw = 2 * Math.max(...f.map((e) => Math.max(e[1], -e[0]))), ih = 2 * Math.max(...f.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])));
-    this.fit = Math.max(1, Math.floor(Math.min((w * 1.02) / iw, h / (ih * 1.02))));
-    if (this.more.length) { const g = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP, true)); this.least = Math.min(this.fit, Math.max(1, Math.floor(Math.min(w / (2 * Math.max(...g.map((e) => Math.max(e[1], -e[0])))), h / (2 * Math.max(...g.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])))))))); } else this.least = this.fit;
+    ({ whole: this.whole, near: this.near } = startSteps(f, w, h));
+    if (this.more.length) { const g = [0, 1, 2, 3, 4, 5, 6, 7].map((n) => this.reach(n * STEP, true)); this.least = Math.min(this.whole, Math.max(1, Math.floor(Math.min(w / (2 * Math.max(...g.map((e) => Math.max(e[1], -e[0])))), h / (2 * Math.max(...g.map((e) => Math.max(e[3] - AXIS, AXIS - e[2])))))))); } else this.least = this.whole;
     this.applyK(this.zoomed ? Math.max(this.k, this.least) : this.fit);
   }
 
@@ -392,7 +394,7 @@ export class Engine {
   /** the largest k there is */
   get most(): number { return Math.max(this.fit + 2, Math.ceil(2.7 * this.dpr)); }
   /** Another k where the pan is left as it is, for a view that is put together elsewhere. */
-  level(k: number, sunk = k > this.fit ? 0 : 1): void { this.sunk = sunk; if (k !== this.k) { this.zoomed = k !== this.fit; this.applyK(k); } }
+  level(k: number, sunk = k > this.fit ? 0 : 1): void { this.sunk = sunk; this.zoomed = k !== this.fit; if (k !== this.k) this.applyK(k); }
   /** How much of `low` counts while the camera is on its way from the whole town to a closer look. */
   private sunk = 1;
 

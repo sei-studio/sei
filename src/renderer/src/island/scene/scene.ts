@@ -85,7 +85,7 @@ async function start(canvas: HTMLCanvasElement, o: SceneOptions, free: () => voi
     const frost = new Frost();
     // The cold colours are made while the shaders are.
     if (o.winter) { void frost.palette(data.palette); void frost.sky((data.sky.image as { data: Uint8Array }).data, false); }
-    const s = new Living(canvas, gl, new Engine(canvas, data, items, frost), items, o.reducedMotion ?? false, free);
+    const s = new Living(canvas, gl, new Engine(canvas, data, items, frost, !o.calm), items, o.reducedMotion ?? false, free);
     if (o.winter) await s.setWinter(true); // so that it does not open green
     return { scene: s, stats: s.stats };
   } catch (e) {

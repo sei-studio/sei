@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AXIS, camera, dragged, facingRow, inView, nearest, panFor, project, toViewer, unproject, viewOf, yawFor, type Origin } from './camera';
+import { AXIS, camera, dragged, facingRow, inView, nearest, panFor, project, startSteps, toViewer, unproject, viewOf, yawFor, type Origin } from './camera';
 
 const O: Origin = [7.75, 6.5, 500, 400];
 
@@ -51,5 +51,23 @@ describe('camera', () => {
       expect(q[0] - (O[2] + (X - Y) * 24)).toBeCloseTo(-200, 3);
       expect(q[1] - (O[3] + AXIS + (X + Y) * 12)).toBeCloseTo(30, 3);
     }
+  });
+});
+
+describe('the step the town starts with', () => {
+  // The island of today from its eight sides.
+  const REACH = [[-508, 482, -456, 221], [-329, 450, -484, 255], [-313, 371, -479, 273], [-355, 440, -371, 246], [-482, 508, -298, 202], [-450, 329, -333, 287], [-371, 313, -458, 311], [-440, 355, -454, 240]] as const;
+  it.each([
+    ['the smallest window', 1000, 560, 1, 1],
+    ['a laptop', 1440, 900, 1, 1],
+    ['the same with a fine screen', 2880, 1800, 2, 2],
+    ['full HD', 1920, 1080, 1, 1],
+    ['a large window', 2400, 1322, 1, 2],
+    ['a large screen', 2560, 1440, 1, 2],
+    ['full HD with a fine screen', 3840, 2160, 2, 3],
+    ['wide and low', 3440, 1000, 1, 1],
+    ['narrow and high', 900, 1400, 1, 1],
+  ])('%s', (_, w, h, whole, near) => {
+    expect(startSteps(REACH, w, h)).toEqual({ whole, near });
   });
 });

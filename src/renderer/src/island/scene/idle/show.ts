@@ -55,8 +55,10 @@ export class IdleShow {
   private readonly world: World;
 
   constructor(private readonly s: Stage, o: IdleOptions) {
-    const e = s.engine, [u, v] = uvOf(e.pan, e.yaw);
+    const e = s.engine, [u, w] = uvOf(e.pan, e.yaw), low = e.low;
     e.glides = true;
+    // A large window starts closer than this camera does (engine.ts, fit): then the town no longer stands lower, and the view has to.
+    const v = low && e.k > e.fit ? w - low : w;
     this.had = { yaw: e.yaw, k: e.k, pan: e.pan };
     this.round = new Round({ seed: o.seed ?? Date.now(), seconds: o.seconds, from: { k: e.k, yaw: e.yaw, u, v } });
     const shows = (p: Vec3, thick: number, look: (x: number, y: number) => ReturnType<Engine['look']>): boolean => {

@@ -63,6 +63,19 @@ export function panFor(p: Vec3, yaw: number, dx: number, dy: number, o: Origin):
   return [X * cam[0] + Y * cam[1], -X * cam[1] + Y * cam[0]];
 }
 
+/** How much of the height a large window has to have room for: what is left out is the end of the rock below (the town itself stands lower, lowerBy). */
+const ROCK_SEEN = 0.82;
+/**
+ * The steps the island starts with in a window of `w` x `h`, in whole numbers, so that pixels stay square. `reach`: left, right, top and bottom from each side.
+ * `whole`: with room to spare all round. `near`: one that fills a large window, where `whole` would be a small island in a wide sky.
+ */
+export function startSteps(reach: readonly (readonly [number, number, number, number])[], w: number, h: number): { whole: number; near: number } {
+  const most = (of: (e: readonly [number, number, number, number]) => number): number => Math.max(...reach.map(of));
+  const iw = 2 * most((e) => Math.max(e[1], -e[0])), ih = 2 * most((e) => Math.max(e[3] - AXIS, AXIS - e[2]));
+  const whole = Math.max(1, Math.floor(Math.min((w * 1.02) / iw, h / (ih * 1.02))));
+  return { whole, near: Math.max(whole, Math.floor(Math.min(w / (iw * 1.08), h / (most((e) => e[3] - e[2]) * ROCK_SEEN)))) };
+}
+
 export const viewOf = (yaw: number): number => ((Math.round(yaw / STEP) % VIEWS) + VIEWS) % VIEWS;
 
 /** The town is shown from two sides only: flat, with every door in front, and diagonal, as it opens. The others show its back,
