@@ -20,7 +20,7 @@
 import React, { useEffect, useState } from 'react';
 import { useConnect4Store } from '../../lib/stores/useConnect4Store';
 import { useDataStore } from '../../lib/stores/useDataStore';
-import { requestGameLaunch } from '../../lib/gameLaunch';
+import { requestGameLaunch, takeStart } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
@@ -124,6 +124,11 @@ export function CONNECT4Panel({ characterId }: CONNECT4PanelProps): React.ReactE
       setStartErr(startErrorText(err, name, t('Four in a Row is not available in this build yet.'), t));
     }
   };
+
+  // Chosen in the Arcade, with whom to play: nothing is left to ask.
+  useEffect(() => {
+    if (takeStart(characterId, 'CONNECT4')) void doStart(colorChoice);
+  }, [characterId]);
 
   const showLaunch = !game || (game.status === 'ended' && rematchScreen);
   const result = game?.status === 'ended' && game.result ? resultCopy(game.result, game, name, t) : null;

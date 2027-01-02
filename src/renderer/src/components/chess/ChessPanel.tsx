@@ -40,7 +40,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useChessStore, boardUiFor } from '../../lib/stores/useChessStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
 import { useUiStore } from '../../lib/stores/useUiStore';
-import { requestGameLaunch } from '../../lib/gameLaunch';
+import { requestGameLaunch, takeStart } from '../../lib/gameLaunch';
 import { sei } from '../../lib/ipcClient';
 import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
@@ -169,6 +169,11 @@ export function ChessPanel({ characterId }: ChessPanelProps): React.ReactElement
       }
     }
   };
+
+  // Chosen in the Arcade, with whom to play: nothing is left to ask.
+  useEffect(() => {
+    if (takeStart(characterId, 'chess')) void doStart(colorChoice);
+  }, [characterId]);
 
   const onConfirmDisconnect = async (): Promise<void> => {
     setMcConflict(false);

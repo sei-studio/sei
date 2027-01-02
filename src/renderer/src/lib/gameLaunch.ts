@@ -195,7 +195,19 @@ export function dropIdleBoardPanels(characterId: string, keep?: LaunchGameId): v
  * precedence in ChatScreen's ordering). Never clears a LIVE session — the
  * cross-launch confirm has already ended it by the time this runs.
  */
-export function openGame(characterId: string, gameId: LaunchGameId): void {
+/** What the surface that opens next is to start by itself. */
+let startNext: { characterId: string; gameId: LaunchGameId } | null = null;
+
+/** Asked once by the surface of a game of ours when it opens: is it to start without another click? */
+export function takeStart(characterId: string, gameId: LaunchGameId): boolean {
+  const yes = startNext?.characterId === characterId && startNext.gameId === gameId;
+  if (yes) startNext = null;
+  return yes;
+}
+
+/** `start`: it is clear who plays what, so one of our own games begins at once. One that still runs is only shown. */
+export function openGame(characterId: string, gameId: LaunchGameId, start = false): void {
+  startNext = start && OWN_GAME_IDS.includes(gameId) && activeGameFor(characterId)?.id !== gameId ? { characterId, gameId } : null;
   // A screen share has no surface to open here. Nothing routes to it any more
   // either: its entry point is the call controls' share button, not a tile.
   if (gameId === 'backseat') return;
@@ -291,9 +303,9 @@ export function launchBackseat(characterId: string): void {
  * own but a way into the screen share, through the one-time intro and the
  * optional "which game" step (BackseatGameModal), and gated like a share.
  * `query`: a Roblox experience to search for in that step (261109).
- * Returns false for a game without a launch path here.
+ * `start`: see openGame. Returns false for a game without a launch path here.
  */
-export function playGame(characterId: string, g: { id: string; name: string }, query?: string): boolean {
+export function playGame(characterId: string, g: { id: string; name: string }, query?: string, start = false): boolean {
   const ui = useUiStore.getState();
   if (isBackseatGameId(g.id)) {
     const gameId = g.id;
@@ -306,7 +318,7 @@ export function playGame(characterId: string, g: { id: string; name: string }, q
   if (!isBotGame(g.id) && !OWN_GAME_IDS.includes(g.id)) return false;
   const id = g.id as LaunchGameId;
   ui.closeModal();
-  requestGameLaunch(characterId, { id, name: g.name }, () => openGame(characterId, id));
+  requestGameLaunch(characterId, { id, name: g.name }, () => openGame(characterId, id, start));
   return true;
 }
 

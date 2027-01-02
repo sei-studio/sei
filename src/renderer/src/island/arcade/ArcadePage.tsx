@@ -77,7 +77,7 @@ export function ArcadePage({ view }: { view: PlaceView }): React.ReactElement {
             );
           })}
         </div>
-        <button ref={play} type="button" className={styles.play} style={at({ ...m.play, h: m.play.h - 4 * m.k })} disabled={!who || lock !== null} onClick={() => who && playGame(who.id, game)} data-place-play>
+        <button ref={play} type="button" className={styles.play} style={at({ ...m.play, h: m.play.h - 4 * m.k })} disabled={!who || lock !== null} onClick={() => who && playGame(who.id, game, undefined, true)} data-place-play>
           <IslandIcon name="start" />
           <span>{t('Play')}</span>
         </button>

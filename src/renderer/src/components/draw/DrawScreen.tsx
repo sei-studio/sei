@@ -16,6 +16,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ROUNDS, type DrawStroke } from '@shared/drawIpc';
+import { takeStart } from '../../lib/gameLaunch';
 import { useDrawStore } from '../../lib/stores/useDrawStore';
 import { useUiStore } from '../../lib/stores/useUiStore';
 import { useT } from '../../lib/i18n';
@@ -146,8 +147,14 @@ function DrawScreenBody({ characterId }: { characterId: string }): React.ReactEl
   useEffect(() => {
     if (opened.current) return;
     opened.current = true;
-    void open(characterId);
-  }, [characterId, open]);
+    // Chosen in the Arcade, with whom to play: nothing is left to ask.
+    const go = takeStart(characterId, 'draw');
+    void open(characterId).then(async () => {
+      const phase = (): string | undefined => useDrawStore.getState().games[characterId]?.phase;
+      if (go && phase() === 'gallery') await newGame(characterId);
+      if (go && phase() === 'setup') await start(characterId, ROUNDS);
+    });
+  }, [characterId, open, newGame, start]);
 
   // Turn clock. One interval for the whole screen; the countdown is the only
   // thing that needs wall-clock re-renders.

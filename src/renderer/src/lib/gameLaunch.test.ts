@@ -97,6 +97,20 @@ describe('dropIdleBoardPanels', () => {
 });
 
 describe('playGame', () => {
+  it('from the Arcade the surface starts the game itself, once, but never over one that runs', async () => {
+    const { playGame, takeStart, useConnect4Store } = await load();
+    const four = { id: 'CONNECT4', name: 'Four in a Row' };
+    playGame(ID, four);
+    expect(takeStart(ID, 'CONNECT4')).toBe(false);
+    playGame(ID, four, undefined, true);
+    expect([takeStart('other', 'CONNECT4'), takeStart(ID, 'chess'), takeStart(ID, 'CONNECT4'), takeStart(ID, 'CONNECT4')]).toEqual([false, false, true, false]);
+    playGame(ID, four, undefined, true);
+    playGame(ID, { id: 'BATTLESHIP', name: 'Fleet Battle' });
+    expect(takeStart(ID, 'CONNECT4')).toBe(false);
+    useConnect4Store.setState({ games: { [ID]: { characterId: ID, status: 'active' } } } as never);
+    playGame(ID, four, undefined, true);
+    expect(takeStart(ID, 'CONNECT4')).toBe(false);
+  });
   it('has a way into every game the picker and the Arcade offer', async () => {
     const { playGame, useConnect4Store, useBattleshipStore } = await load();
     const { GAMES } = await import('./games');

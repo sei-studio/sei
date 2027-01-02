@@ -26,7 +26,7 @@
 import React, { useEffect, useState } from 'react';
 import { useBattleshipStore } from '../../lib/stores/useBattleshipStore';
 import { useDataStore } from '../../lib/stores/useDataStore';
-import { requestGameLaunch } from '../../lib/gameLaunch';
+import { requestGameLaunch, takeStart } from '../../lib/gameLaunch';
 import { useT } from '../../lib/i18n';
 import { Button } from '../Button';
 import { FlagIcon } from '../icons';
@@ -126,6 +126,11 @@ export function BattleshipPanel({ characterId }: BattleshipPanelProps): React.Re
       setStartErr(startErrorText(err, name, t('Fleet Battle is not available in this build yet.'), t));
     }
   };
+
+  // Chosen in the Arcade, with whom to play: nothing is left to ask.
+  useEffect(() => {
+    if (takeStart(characterId, 'BATTLESHIP')) void doStart();
+  }, [characterId]);
 
   const doRematch = async (): Promise<void> => {
     setStartErr(null);
