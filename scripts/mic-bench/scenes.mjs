@@ -3,6 +3,7 @@
  * long 16 kHz mono 16-bit file per scene plus where each line is in it.
  *
  *   node scripts/mic-bench/scenes.mjs <echo-bench audio dir> <out dir> [from]
+ * SCENES_ONLY: a regular expression over scene names.
  *
  * The voices are echo-bench clips (make-audio.mjs). A scene's LEVEL is the
  * player's loud half in dBFS: -26 is an ordinary mic, the bench goes down from
@@ -103,7 +104,8 @@ for (const [room, nz] of Object.entries(ALONE)) {
 
 const HISS = -78;
 const meta = [];
-for (const s of scenes) {
+const only = new RegExp(process.env.SCENES_ONLY ?? '.');
+for (const s of scenes.filter((x) => only.test(x.name))) {
   const rnd = lcg(99);
   const lines = [];
   let at = 9 * RATE; // the room is heard first, as in the ring and her greeting

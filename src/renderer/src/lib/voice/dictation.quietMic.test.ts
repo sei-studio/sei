@@ -163,6 +163,15 @@ describe('a quiet microphone', () => {
     }
   });
 
+  it('follows the slider when it is moved on the call', async () => {
+    const { d, room } = await rig({ saved: -44 });
+    d.setGateScale(0.5);
+    room(1);
+    expect(d.micGain().gain).toBe(8);
+    d.setGateScale(1);
+    expect(d.micGain().gain).toBe(14);
+  });
+
   it('never leaves the range when a turned-up one is shouted into', async () => {
     const { r, d, room, line } = await rig({ saved: -46 });
     room(60);

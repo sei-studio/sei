@@ -38,6 +38,8 @@ const SET = process.env.BENCH_SET ?? 'smoke';
 /** A quiet microphone (T916): everything in it is this much lower, dB, and
  *  calls before this one learned the player's level on it. */
 const MIC_DOWN = Number(process.env.BENCH_MIC_DOWN ?? 0);
+/** Only the player is this much lower: far from it, her speaker near it. */
+const PLAYER_DOWN = Number(process.env.BENCH_PLAYER_DOWN ?? 0);
 
 interface Clip {
   file: string;
@@ -546,7 +548,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   URL.revokeObjectURL = () => {};
 
   const { micKeyOf } = await import('../../src/renderer/src/lib/voice/micGain');
-  const known = JSON.stringify([[micKeyOf(MIC_TRACK as never), Math.round(cond.playerDb - MIC_DOWN)]]);
+  const known = JSON.stringify([[micKeyOf(MIC_TRACK as never), Math.round(cond.playerDb - PLAYER_DOWN - MIC_DOWN)]]);
   const kept = new Map<string, string>([['sei.micLevel', known]]);
   vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
   const { useVoiceStore } = await import('../../src/renderer/src/lib/stores/useVoiceStore');
@@ -556,7 +558,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
   const rnd = lcg(seed);
   const taps = cond.leakDb === null ? null : room(cond.rt60, 7);
   const leak = cond.leakDb === null ? 0 : amp(cond.leakDb) / CLIP_RMS;
-  const say = amp(cond.playerDb) / CLIP_RMS;
+  const say = amp(cond.playerDb - PLAYER_DOWN) / CLIP_RMS;
   const noise = amp(cond.noiseDb) * Math.sqrt(3);
   const down = amp(-MIC_DOWN);
   let player: { clip: Clip; at: number } | null = null;

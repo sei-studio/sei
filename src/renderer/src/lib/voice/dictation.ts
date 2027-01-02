@@ -2249,8 +2249,8 @@ export async function createDictation(opts: {
     },
     speechActive: () => inSpeech,
     setGateScale(scale) {
-      micGain.setGateScale(gateScale);
       gateScale = clampGateScale(scale);
+      micGain.setGateScale(gateScale);
     },
     async switchMic(deviceId) {
       const seq = ++switchSeq;
