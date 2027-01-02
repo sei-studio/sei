@@ -192,6 +192,8 @@ const stays = () => page.eval(`(() => { const p = document.querySelector('[data-
 
 async function toIsland() {
   if (!(await press(byText(['Settings'])))) return false;
+  await sleep(3000);
+  desktop('settings-opened'); // does the system ask something here?
   if (!(await press(`() => [...document.querySelectorAll('[data-home-view-group] button, [data-home-view-group] [role="radio"]')].find((b) => b.innerText.trim() === 'Island')`))) { await shot('no-home-view'); return false; }
   return true;
 }
@@ -228,8 +230,8 @@ async function main() {
     await sleep(3000);
     await onboard();
     t = Date.now();
-    if (!(await town(5000))) { await toIsland(); }
-    seen = await town(120_000);
+    seen = await town(120_000); // Island was chosen before, so it is the home already
+    await sleep(8000);
   }
   check('the town is drawn', seen, flags.length ? 'only with software graphics allowed' : 'as installed');
   result.times.town_after_choosing_s = (Date.now() - t) / 1000;
@@ -303,18 +305,19 @@ async function main() {
 
   // Once more
   const t1 = await start('second start', flags);
-  let back = await town(1500);
-  if (!back) { await shot('second-start'); await onboard(); back = await town(60_000); }
-  const townAt = (Date.now() - t1) / 1000;
-  // The sky of the first seconds, small: does it change its colour?
-  const film = [];
-  for (const from = Date.now(); Date.now() - from < 12_000; await sleep(350)) {
+  await sleep(1500);
+  await shot('second-start');
+  await press(byText(['Use my own API key']));
+  // From the first picture on, small: does the sky change its colour?
+  const film = [], back = await until(() => has('[data-island-paused] canvas[data-seen]').catch(() => false), 90_000, 30), shownAt = back && Date.now();
+  for (const from = Date.now(); Date.now() - from < 10_000; ) {
     const { data } = await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, clip: { x: 0, y: 0, width: 1000, height: 660, scale: 0.25 } });
     film.push((Date.now() - from) / 1000);
     fs.writeFileSync(path.join(OUT, `film-${String(film.length).padStart(2, '0')}.jpg`), Buffer.from(data, 'base64'));
+    await sleep(film.length < 15 ? 20 : 600);
   }
   note(`film at ${film.join(' ')}`);
-  result.times.second_start_town_s = townAt;
+  result.times.second_start_town_s = (shownAt ?? Date.now()) / 1000 - t1 / 1000;
   check('the island is still the home after a restart', back, `${result.times.second_start_town_s} s from the start`);
   await sleep(4000);
   await shot('second-start-town');
