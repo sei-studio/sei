@@ -18,7 +18,8 @@
  * sei:death with the position and the last real hit.
  */
 import { logChatIn } from '../../../brain/log.js'
-import { foldLatin } from '../../../names.js'
+import { mentionsName } from '../../../names.js'
+import { noteOwner, resolveOwner } from '../observers/snapshot.js'
 
 const STOP_VERBS = new Set(['stop', 'halt', 'cancel', 'nevermind', 'never mind'])
 
@@ -120,15 +121,6 @@ export function lineAudience(bot, speaker, roster, addressed) {
   }
   const addressedKind = addressed ? 'named' : companionNear ? 'no' : 'only_companion'
   return { addressedKind, otherHumans }
-}
-
-function mentionsName(message, name) {
-  if (!name) return false
-  const text = foldLatin(String(message))
-  const want = foldLatin(String(name))
-  const esc = want.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  try { return new RegExp(`(^|[^a-z0-9_])${esc}([^a-z0-9_]|$)`, 'i').test(text) }
-  catch { return text.toLowerCase().includes(want.toLowerCase()) }
 }
 
 export function startChat(bot, config, orchestrator = null) {
@@ -247,8 +239,14 @@ export function startChat(bot, config, orchestrator = null) {
     // Substitute the in-game username with the preferred display name before
     // anything the LLM reads — but ONLY for the human. A sibling AI companion
     // keeps its own in-game name, otherwise the bot would think its teammate's
-    // chatter came from the player.
-    const displayName = fromCompanion ? username : (config.player_display_name || username)
+    // chatter came from the player. 261231: another person in the world keeps
+    // their own name too, or their "bye everyone" reads as the player leaving.
+    // `fromOwner` is null when nobody online can be told to be the player.
+    const owner = playerSpoke ? resolveOwner(bot, config.player_username ?? null, roster) : null
+    noteOwner(bot, owner)
+    const fromOwner = owner ? owner.username === username : null
+    const isFriend = fromOwner === false && !!bot.players?.[username]
+    const displayName = fromCompanion || isFriend ? username : (config.player_display_name || username)
 
     try { orchestrator?.recordIncomingChat?.(displayName, message, { companion: fromCompanion }) } catch {}
 
@@ -303,6 +301,9 @@ export function startChat(bot, config, orchestrator = null) {
       // reply telemetry (brain/actionStats.js). Nothing else changes with it.
       if (playerSpoke) {
         try { Object.assign(payload, lineAudience(bot, username, roster, addressed)) } catch {}
+        // Whether the player she plays with said it.
+        if (fromOwner !== null) payload.fromOwner = fromOwner
+        payload.speaker = username
       }
       if (bot._seiDebouncer) {
         bot._seiDebouncer.debounce(`chat:${displayName}`, payload, (p) => bot.emit('sei:chat_received', p))

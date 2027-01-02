@@ -42,6 +42,7 @@
 
 import React from 'react';
 import { useDataStore } from '../../lib/stores/useDataStore';
+import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { attemptSummon, stopSummonNow } from '../../lib/summonFlow';
 import { requestGameLaunch } from '../../lib/gameLaunch';
 import { errorCopyText, ownKeyErrorReason } from '../../lib/errors';
@@ -158,7 +159,9 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   const resetLine = useResetLine();
   // T822, T823: a launch or session the player's own key stopped offers the way back to Sei.
   const ownKeyReason = summon?.kind === 'error' && !summon.transient ? ownKeyErrorReason(summon.error) : null;
-  const failCopy = summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message) : null;
+  const periodDays = useCreditsStore((s) => s.period_days);
+  const failCopy =
+    summon?.kind === 'error' ? errorCopyText(summon.error, t, summon.message, { periodDays }) : null;
   // 260926: the pre-flight credit gate's refusal also says when free play
   // comes back (the same line as the usage-limit popup).
   const failReason =
@@ -171,9 +174,9 @@ export function McLaunchPanel({ characterId }: McLaunchPanelProps): React.ReactE
   // top summon blocker by people (19 in 30 days, mostly 26.2 / 26.3) and the
   // player only learned the rule after a failed launch.
   const lan = useDataStore((s) => s.lan);
-  // 261027 lazy skins: opening this panel makes the companion's Minecraft
-  // skin if it still has the creation placeholder. Launch stays available;
-  // a launch meanwhile waits for it in main, and any failure keeps the
+  // 261227 lazy skins: launching makes the companion's Minecraft skin if it
+  // still has the creation placeholder; opening this panel does not. This
+  // line only reports it, the launch never waits, and any failure keeps the
   // free painted skin.
   const characterName = useDataStore((s) => s.characters.find((c) => c.id === characterId)?.name ?? '');
   const skinLine = skinPrepLine(useMinecraftSkinPrep(characterId), characterName, t);

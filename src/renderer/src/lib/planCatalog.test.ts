@@ -14,12 +14,15 @@ import {
   topUpsFromCatalog,
   planCard,
   planChargeUsd,
+  planDetails,
+  planHoursNote,
+  type PlanCard,
   planBlurb,
   planLabel,
   planName,
   topUpCreditsLine,
 } from './planCatalog';
-import { useLangStore } from './i18n';
+import { DICTIONARIES, useLangStore, type UiLanguage } from './i18n';
 import { formatResetsIn, resetsInLine } from './formatResetsIn';
 
 const SERVER_LAUNCH: PricingCatalog = {
@@ -58,9 +61,9 @@ describe('plansFromCatalog', () => {
     const quest = planCard(cards, 'quest');
     expect(quest.price).toBe('$9.50');
     expect(quest.chargeUsd).toBe('$9.50');
-    // 260725: a null server blurb falls back to bundled positioning copy.
+    // A null server blurb falls back to the bundled line.
     // It must NEVER derive a credit amount; allowances are not shown in-app.
-    expect(quest.blurb).toBe('Best for texting and calling.');
+    expect(quest.blurb).toBe('For casual play');
     expect(quest.blurb).not.toMatch(/credit/i);
     // The legal helpers read the same cards, so the disclosures move with it.
     expect(planChargeUsd(cards, 'quest')).toBe('$9.50');
@@ -113,7 +116,7 @@ describe('localized plan display (261104)', () => {
     expect(planName(PLANS, 'free')).toBe('Free');
     expect(planLabel(PLANS, 'free')).toBe('Free plan');
     expect(planLabel(PLANS, 'quest')).toBe('Quest plan');
-    expect(planBlurb(planCard(PLANS, 'party'))).toBe('3x Quest usage. Best for gaming.');
+    expect(planBlurb(planCard(PLANS, 'party'))).toBe('For heavy play');
     expect(topUpCreditsLine('3200 credits + 400 bonus')).toBe('3200 credits + 400 bonus');
     expect(topUpCreditsLine('800 credits')).toBe('800 credits');
   });
@@ -146,5 +149,43 @@ describe('localized plan display (261104)', () => {
     expect(formatResetsIn(at, now)).toBe('2日23時間');
     useLangStore.getState().setLang('ru');
     expect(resetsInLine(formatResetsIn(at, now))).not.toMatch(/\d+d|\d+h/);
+  });
+});
+
+describe('plan card lines (261231): the same amount of text on every card', () => {
+  afterEach(() => useLangStore.getState().setLang('en'));
+  const lines = (cards = plansFromCatalog(SERVER_LAUNCH)): string[][] => cards.map((c) => [planBlurb(c), ...planDetails(c.tier)]);
+  const EN = [
+    ['No setup', 'A little play every day', 'More on your first day'],
+    ['For casual play', '7h of gaming', 'or 20h of calls'],
+    ['For heavy play', '20h of gaming', 'or 60h of calls'],
+  ];
+  const withBlurbs = (blurbs: Array<string | null>): PlanCard[] =>
+    plansFromCatalog({ ...SERVER_LAUNCH, plans: SERVER_LAUNCH.plans.map((p, i) => ({ ...p, blurb: blurbs[i] })) });
+
+  it('one line, then two, on Free, Quest and Party', () => {
+    expect(lines()).toEqual(EN);
+    expect(lines([...PLANS])).toEqual(EN);
+  });
+
+  it('keeps that shape with what the server sends today', () => {
+    expect(lines(withBlurbs(['Give Sei a try!', 'Best for texting and calling.', '3x Quest usage. Best for gaming.']))).toEqual(EN);
+  });
+
+  it('a new server line is shown when it is short, and never makes one card longer', () => {
+    const cards = withBlurbs(['Play for free', 'For playing now and then, and for calling whenever you like', '  ']);
+    expect(lines(cards).map((l) => l[0])).toEqual(['Play for free', 'For casual play', 'For heavy play']);
+  });
+
+  it.each(Object.keys(DICTIONARIES) as UiLanguage[])('%s: translated, short, with the same numbers', (lang) => {
+    useLangStore.getState().setLang(lang);
+    const own = lines();
+    own.flat().forEach((l, i) => {
+      expect(l).not.toBe(EN.flat()[i]);
+      expect(l.length).toBeLessThanOrEqual(30);
+    });
+    expect(own.map((l) => l.join(' ').match(/\d+/g))).toEqual([null, ['7', '20'], ['20', '60']]);
+    expect(planHoursNote()).toMatch(/3/);
+    expect(planHoursNote()).not.toContain('Hours are');
   });
 });

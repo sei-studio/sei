@@ -348,6 +348,7 @@ const api: RendererApi = {
   voiceDeviceVoiceStatus: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceStatus, args ?? {}),
   voiceDeviceVoiceEnsure: (args) => ipcRenderer.invoke(IpcChannel.voice.deviceVoiceEnsure, args),
   voiceTtsStream: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsStream, args),
+  voiceTtsCancel: (args) => ipcRenderer.invoke(IpcChannel.voice.ttsCancel, args),
   onVoiceTtsChunk(cb) {
     const handler = (_e: Electron.IpcRendererEvent, push: Parameters<typeof cb>[0]) => cb(push);
     ipcRenderer.on(IpcChannel.voice.ttsChunk, handler);
@@ -402,6 +403,7 @@ const api: RendererApi = {
   speechSttTranscribe: (args) => ipcRenderer.invoke(IpcChannel.speech.sttTranscribe, args),
   voiceSttPrewarm: () => ipcRenderer.invoke(IpcChannel.voice.sttPrewarm),
   voiceCallSetActive: (args) => ipcRenderer.invoke(IpcChannel.voice.callState, args),
+  voiceCallMic: (args) => ipcRenderer.invoke(IpcChannel.voice.callMic, args),
   voiceCallStage: (stage) => ipcRenderer.send(IpcChannel.voice.callStage, stage),
   voiceGreet: (characterId, peers) => ipcRenderer.invoke(IpcChannel.voice.greet, { characterId, peers: peers ?? [] }),
   voiceCompanionTurn: (args) => ipcRenderer.invoke(IpcChannel.voice.companionTurn, args),
@@ -586,6 +588,11 @@ const api: RendererApi = {
     ipcRenderer.on(IpcChannel.voice.callEnded, handler);
     return () => ipcRenderer.off(IpcChannel.voice.callEnded, handler);
   },
+  onVoicePlayerHere(cb: (push: { characterId: string }) => void) {
+    const handler = (_e: Electron.IpcRendererEvent, push: { characterId: string }) => cb(push);
+    ipcRenderer.on(IpcChannel.voice.playerHere, handler);
+    return () => ipcRenderer.off(IpcChannel.voice.playerHere, handler);
+  },
 
   // User profile (Phase 19)
   userGetProfile: () => ipcRenderer.invoke(IpcChannel.user.getProfile),
@@ -601,6 +608,7 @@ const api: RendererApi = {
   removeSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.remove, id),
   generateSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.generate, id),
   ensureSkin: (id) => ipcRenderer.invoke(IpcChannel.skin.ensure, id),
+  skinProgress: (id) => ipcRenderer.invoke(IpcChannel.skin.progress, id),
   uploadSkinPng: () => ipcRenderer.invoke(IpcChannel.skin.uploadPng),
   searchMojangSkin: (u) => ipcRenderer.invoke(IpcChannel.skin.searchMojang, u),
   getSkinServerUrl: () => ipcRenderer.invoke(IpcChannel.skin.getServerUrl),
@@ -757,6 +765,7 @@ const api: RendererApi = {
   },
   llmListModels: (provider: string) => ipcRenderer.invoke(IpcChannel.llm.listModels, { provider }),
   llmCheckKey: (provider: string, key?: string) => ipcRenderer.invoke(IpcChannel.llm.checkKey, { provider, key }),
+  llmOllamaPicked: () => ipcRenderer.invoke(IpcChannel.llm.ollamaPicked),
   llmTest: (provider: string, model: string) =>
     ipcRenderer.invoke(IpcChannel.llm.test, { provider, model }),
   getLlmCapability: () => ipcRenderer.invoke(IpcChannel.llm.capabilityGet),

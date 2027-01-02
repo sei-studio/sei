@@ -1583,13 +1583,7 @@ export function App(): React.ReactElement {
       */}
       {authState.kind === 'signed_in' && tosAccepted === false && !tutorialActive ? (
         <AcceptToSModal
-          onAccepted={() => {
-            // Mirror main's privacy re-consent (tos:accept clears
-            // analytics_opt_out) so the Settings toggle shows ON without a
-            // reload — fix 260720.
-            useUiStore.getState().setAnalyticsOptOut(false);
-            void refreshTosStatus();
-          }}
+          onAccepted={() => void refreshTosStatus()}
         />
       ) : null}
       {/*

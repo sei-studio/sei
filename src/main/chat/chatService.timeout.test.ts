@@ -22,7 +22,7 @@ const { createSpy, captureSurfaceErrorSpy } = vi.hoisted(() => ({
 vi.mock('./sdk', () => ({
   CHAT_TIMEOUT_MS: 30_000,
   buildChatSdk: vi.fn(async () => ({
-    client: { messages: { create: createSpy, stream: vi.fn() } },
+    client: { messages: { create: createSpy, stream: (await import('../llm/__fixtures__/answerStream')).streamFrom(createSpy) } },
     model: 'test-model',
   })),
 }));
@@ -108,5 +108,49 @@ describe('sendChatMessage: model timeout vs user cancel', () => {
     // Give the fire-and-forget capture a chance to run if it (wrongly) would.
     await new Promise((r) => setTimeout(r, 20));
     expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** 261227: a turn the model answered with nothing at all leaves a trace. */
+describe('sendChatMessage: an answer with nothing in it', () => {
+  const answer = (content: unknown[], stop_reason: string): void => {
+    createSpy.mockResolvedValueOnce({ content, stop_reason, usage: { input_tokens: 1, output_tokens: 1 } });
+  };
+  const send = async (): Promise<void> => {
+    await sendChatMessage({ characterId: CHAR, text: 'hi' }, deps());
+    await new Promise((r) => setTimeout(r, 20));
+  };
+
+  it.each([
+    ['thinking that used up the limit', [{ type: 'thinking', thinking: '', signature: 's' }], 'max_tokens', 'empty_at_limit'],
+    ['no reply to a message', [], 'end_turn', 'empty_reply'],
+  ])('%s is counted once', async (_name, content, stop, cls) => {
+    answer(content, stop);
+    await send();
+    expect(captureSurfaceErrorSpy.mock.calls).toEqual([['chat', cls, CHAR]]);
+  });
+
+  it('a reply is not', async () => {
+    answer([{ type: 'text', text: 'hey you' }], 'end_turn');
+    await send();
+    expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
+  });
+
+  it('nothing more to say after remember() beside a reply is not', async () => {
+    answer([{ type: 'text', text: 'got it' }, { type: 'tool_use', id: 't', name: 'remember', input: { note: 'x' } }], 'tool_use');
+    answer([], 'end_turn');
+    await send();
+    expect(captureSurfaceErrorSpy).not.toHaveBeenCalled();
+  });
+
+  // T815: with an own key it was asked for twice by then (llm/thinkingRoom.test.ts).
+  it.each([false, true])('empty twice at the limit is a failed turn she says so about, counted once (call: %s)', async (voiceCall) => {
+    const call = vi.fn(async () => ({ content: [], toolUses: [], text: '', usage: {}, stopReason: 'max_tokens', secondTry: 'empty' as const }));
+    vi.spyOn(await import('../llm'), 'buildLlmProvider').mockResolvedValueOnce({ call, backend: 'local', kind: 'qwen', model: 'm', vision: 'no', streaming: true });
+    const err = await sendChatMessage({ characterId: CHAR, text: 'hi', ...(voiceCall ? { voiceCall, stream: true } : {}) } as never, deps()).catch((e: unknown) => e);
+    expect((err as Error).message).toBe('EMPTY_AT_LIMIT');
+    await new Promise((r) => setTimeout(r, 20));
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(captureSurfaceErrorSpy.mock.calls).toEqual([['chat', 'empty_at_limit', CHAR, { second_try: 'empty' }]]);
   });
 });

@@ -64,7 +64,7 @@ export const DEFAULT_CONFIG: UserConfig = UserConfigSchema.parse({});
 // Logs and recovery events carry kinds and key names only, never values.
 
 /** Current config schema version. Bump with a new entry in CONFIG_MIGRATIONS. */
-export const CONFIG_SCHEMA_VERSION = 1;
+export const CONFIG_SCHEMA_VERSION = 2;
 
 /**
  * Upgrade steps, applied in order to a raw config whose schema_version is
@@ -77,7 +77,22 @@ export const CONFIG_MIGRATIONS: ReadonlyArray<{
 }> = [
   // v1 (261031): introduces schema_version itself. No data change.
   { version: 1, up: (raw) => raw },
+  { version: 2, up: dropOldDefaultHaiku },
 ];
+
+/**
+ * v2 (product call 261227): `claude-haiku-4-5` was the setup default until
+ * 261008, so it is stored for people who never picked a model, and an own
+ * Anthropic key now talks with the stored one. Unset it once, which means the
+ * default. A pick made after that is saved with this version and stays. The
+ * dated id is left alone: only the live model list offers it, so it was picked.
+ */
+function dropOldDefaultHaiku(raw: Record<string, unknown>): Record<string, unknown> {
+  const pc = raw.provider_config;
+  if (!isPlainObject(pc) || !isPlainObject(pc.anthropic) || pc.anthropic.model !== 'claude-haiku-4-5') return raw;
+  const { model: _old, ...rest } = pc.anthropic;
+  return { ...raw, provider_config: { ...pc, anthropic: rest } };
+}
 
 export const CONFIG_BACKUP_SUFFIX = '.bak';
 export const QUARANTINE_PREFIX = 'config.corrupt-';
@@ -287,10 +302,12 @@ const IDENTITY_STRING_KEYS = [
   'ai_backend_kind_source',
   'ui_language',
   'analytics_install_id',
+  'analytics_choice_at',
   'provider',
 ] as const;
 const IDENTITY_BOOL_KEYS = [
   'analytics_opt_out',
+  'analytics_opt_out_left_behind',
   'advanced_updates',
   'has_been_welcomed',
   'added_defaults_backfilled',
@@ -619,6 +636,43 @@ export async function loadConfig(): Promise<UserConfig> {
   return (await readConfigRecovering(paths.configPath())).config;
 }
 
+export interface WorldLibrary {
+  /** `added_world_ids` as it is on disk. */
+  added: Set<string>;
+  /**
+   * False when `id` is in the library, or when a damaged copy of the config
+   * kept beside it names it there or no longer shows its list: a recovery in
+   * an earlier start can have lost the add for good.
+   */
+  surelyNotAdded(id: string): boolean;
+}
+
+/**
+ * 261231 (T868): the World companions in a profile's library, for a caller
+ * that DELETES what is not in it (reconcileLocalOwnership). loadConfig serves
+ * defaults for a missing config and a recovered one for a damaged file, so its
+ * list can be empty, or one save old, without an error. This is null then:
+ * the file is missing or damaged, or this process recovered it or could not
+ * read its list. Throws when the file cannot be read. Recovers nothing itself.
+ */
+export async function readWorldLibraryStrict(opts: { scope: string }): Promise<WorldLibrary | null> {
+  const target = path.join(profileRootFor(opts.scope), 'config.json');
+  const read = await readConfigAt(target, false);
+  // After the read: it notes a value it had to drop, and a recovery can have run meanwhile.
+  if (!read?.validText || recoveredTargets.has(target)) return null;
+  if (configRecoveries().some((e) => e.file === target && e.keys?.includes('added_world_ids'))) return null;
+  const added = new Set(read.parsed.config.added_world_ids);
+  const damagedLists: Array<string | null> = [];
+  for (const file of await quarantinedCopies(target)) {
+    const text = (await readTextOrNull(file)) ?? '';
+    damagedLists.push(/"added_world_ids"\s*:\s*\[([^\]]*)\]/.exec(text)?.[1] ?? null);
+  }
+  return {
+    added,
+    surelyNotAdded: (id) => !added.has(id) && damagedLists.every((list) => list !== null && !list.includes(id)),
+  };
+}
+
 function hasName(v: unknown): boolean {
   return typeof v === 'string' && v.trim().length > 0;
 }
@@ -790,6 +844,8 @@ export const RESET_KEEP_KEYS: readonly (keyof UserConfig)[] = [
   'user_profile',
   'dynamics_granted',
   'analytics_opt_out',
+  'analytics_choice_at',
+  'analytics_opt_out_left_behind',
   'analytics_install_id',
 ];
 
@@ -810,6 +866,8 @@ export async function resetConfigKeepingIdentity(opts?: { scope?: string }): Pro
       const v = (read.parsed.config as Record<string, unknown>)[key];
       if (v !== undefined) kept[key] = v;
     }
+    // T868: a reset also moves her off the desktop; say so to the next login launch.
+    if (read.parsed.config.seilink_moved_in) kept.seilink_move_out_reason = 'settings_reset';
     const next = UserConfigSchema.parse(kept);
     // T283: COPY the old file aside, then replace it, so config.json is never
     // missing in between (a move followed by a failed write left no file, and
@@ -920,6 +978,8 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'user_profile', // prefs:save
   'dynamics_granted', // uniqueGeneration.ts
   'analytics_opt_out', // analytics.ts (own IPC)
+  'analytics_choice_at', // analytics.ts, with the switch
+  'analytics_opt_out_left_behind', // profile/carrySettings.ts, cleared by the switch
   'analytics_install_id', // analytics.ts
   'total_playtime_ms', // addPlaytimeMs at session end
   'total_playtime_backfilled', // backfillTotalPlaytimeOnce
@@ -934,6 +994,7 @@ export const MAIN_OWNED_KEYS: readonly (keyof UserConfig)[] = [
   'draw_intro_done', // draw/drawService.ts
   'fish_voice_overrides', // voice:fish-override-set IPC (voice/fishTts.ts)
   'seilink_moved_in', // seilink/host/seilinkHost.ts
+  'seilink_move_out_reason', // seilink/host/seilinkHost.ts
   'seilink_deafened', // seilink/desktopLines.ts (the dock's deafen button)
   'spend_alert_fired_month', // usage/llmUsageLedger.ts
   'spend_alert_fired_usd', // usage/llmUsageLedger.ts

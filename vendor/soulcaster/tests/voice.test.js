@@ -23,8 +23,9 @@ test('table sanity: unique ids, valid genders/ages/tags, shared entries carry ow
     assert.ok(v.tags.length >= 1, v.id);
     for (const t of v.tags) assert.ok(VOICE_TAGS.includes(t), `${v.id} unknown tag ${t}`);
     assert.ok(typeof v.vibe === 'string' && v.vibe.length > 0, v.id);
-    // premade voices have owner null; shared voices need the owner for syncVoices
-    assert.ok(v.owner === null || /^[0-9a-f]{64}$/.test(v.owner), `${v.id} bad owner`);
+    // shared-library voices only: ElevenLabs' own default voices (owner null)
+    // are retired on 2026-12-31 and must not come back
+    assert.ok(/^[0-9a-f]{64}$/.test(v.owner), `${v.id} bad owner`);
   }
 });
 
@@ -106,7 +107,7 @@ test('picker-only voices stay out even when every rollable voice is taken', () =
   }
 });
 
-test('the 261119-retired voices are gone from the table', () => {
+test('the retired voices are gone from the table', () => {
   const retired = [
     'M5E055lOUxMi0kJpGyE9', // Gravel
     '507tTFX0IPtqFzGd1CAL', // Rusty
@@ -116,6 +117,8 @@ test('the 261119-retired voices are gone from the table', () => {
     'YKlogvnVogI4aFHoGIEw', // Aaron
     '7squ7rvxEIZ2rYy7KYPP', // Malakai
     'YHcCpa6SBWnKDaCPZJQR', // Mora
+    'SOYHLrjzK2X1ezoPC6cr', // Harry (261231, retired by ElevenLabs)
+    'N2lVS1w4EtoT3dr4eOWO', // Callum (261231, retired by ElevenLabs)
   ];
   for (const id of retired) assert.ok(!VOICES.some((v) => v.id === id), `${id} still in VOICES`);
 });

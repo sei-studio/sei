@@ -26,6 +26,12 @@ vi.mock('./characterStore', () => ({
     h.saved = structuredClone(c);
     h.current = structuredClone(c);
   }),
+  patchCharacter: vi.fn(async (_id: string, update: (c: Character) => Character) => {
+    if (!h.current) return null;
+    h.current = structuredClone(update(structuredClone(h.current)));
+    h.saved = structuredClone(h.current);
+    return structuredClone(h.current);
+  }),
 }));
 vi.mock('./cloud/syncQueue', () => ({ enqueueUpsert: vi.fn(async () => {}) }));
 

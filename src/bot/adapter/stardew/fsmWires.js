@@ -128,6 +128,8 @@ export function wireStardewEvents(client, handlers, { botName, companions = () =
       playerSpoke: !fromCompanion,
       fromCompanion,
       addressed: mentions(text, botName),
+      // The app runs beside the host's game, so the host is her player.
+      ...(typeof f.isHost === 'boolean' ? { fromOwner: f.isHost } : {}),
       nearby: f.sameLocation !== false,
       // A sibling companion's own chatter, or a line aimed by name at a
       // sibling, is history only (chat.js semantics).

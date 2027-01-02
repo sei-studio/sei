@@ -57,9 +57,9 @@ export async function checkOwnKey(provider: ProviderKind, typedKey?: string): Pr
   return sei.llmCheckKey(provider, typedKey || undefined).catch(() => 'ok' as const);
 }
 
-/** The check can be wrong about these (a free model, a slow provider, a firewall), so the player may go on anyway. */
+/** The check can be wrong about these (a free model, a slow provider, a firewall), or another model answers, so the player may go on anyway. */
 export function mayGoAnyway(verdict: OwnKeyVerdict): boolean {
-  return verdict === 'no_credit' || verdict === 'unreachable' || verdict === 'maybe_rejected';
+  return verdict === 'no_credit' || verdict === 'unreachable' || verdict === 'maybe_rejected' || verdict === 'model_refused';
 }
 
 /** Where an own-key failure offered the way back. */

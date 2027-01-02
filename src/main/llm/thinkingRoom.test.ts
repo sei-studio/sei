@@ -1,523 +1,342 @@
 /**
- * 261226 (T815, review round 2): what the added thinking room must not cost.
- * Each case is a model or server that worked before the room existed.
+ * T815: replies that hidden thinking left empty, on own keys
+ * (bot/brain/llm/thinkingRoom.js), through main's adapters. The stand-in server
+ * thinks like the real ones are documented to: before the first word, charged
+ * to the token limit, HTTP 200 with no text when it runs out.
  */
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-vi.mock('../lazyAnalytics', () => ({ loadAnalytics: async () => ({ capture: () => {} }) }));
-
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createOpenAICompatProvider } from './openaiCompat';
 import { createGeminiProvider } from './gemini';
-import { createOllamaProvider } from './ollama';
-import { normalizeOpenAIUsage } from './messageMappers';
-import { createLlmProvider } from '../../bot/brain/llm/index.js';
-import { resetThinkingState, thinkingKey } from '../../bot/brain/llm/thinkingBudget.js';
+import { testCallParams } from './listModels';
+import { emptyAnswerClass } from './emptyAnswer';
+import { backseatMaxTokens } from '../backseat/backseatPrompts';
+import { surfaceModelProps } from '../analyticsContext';
+import { resetThinkingRoom } from '../../bot/brain/llm/thinkingRoom.js';
 import type { ProviderKind } from '../../shared/llmCatalog';
 
+vi.mock('electron', () => ({
+  app: { isPackaged: false, getPath: () => '/tmp' },
+  safeStorage: { isEncryptionAvailable: () => false, encryptString: () => Buffer.alloc(0), decryptString: () => '' },
+}));
+
 type Body = Record<string, any>;
-const json = (status: number, payload: unknown): Response => new Response(JSON.stringify(payload), { status });
-const turn = { maxTokens: 200, messages: [{ role: 'user' as const, content: 'hey' }] };
-const answer = (content: string, finish: string, reasoning = 0, extra: Body = {}): Response =>
-  json(200, {
-    choices: [{ message: { content, ...(reasoning ? { reasoning: 'x' } : {}), ...extra }, finish_reason: finish }],
-    usage: { prompt_tokens: 3000, completion_tokens: (content ? 50 : 0) + reasoning, completion_tokens_details: { reasoning_tokens: reasoning } },
-  });
-
-/** Chat requests go to `chat`, model-info requests to `info`. */
-function fetcher(chat: (b: Body, n: number) => Response | Promise<Response>, info: () => Response = () => json(404, {})) {
-  const sent: Body[] = [];
-  let infos = 0;
-  const f = (async (_u: string, init: { method: string; body?: string }) => {
-    if (init.method === 'GET') {
-      infos += 1;
-      return info();
-    }
-    const b = JSON.parse(init.body!) as Body;
-    sent.push(b);
-    return chat(b, sent.length);
-  }) as unknown as typeof fetch;
-  return { f, sent, infos: () => infos };
-}
-const compat = (f: typeof fetch, kind: ProviderKind = 'groq', model = 'openai/gpt-oss-120b', baseUrl = 'https://x.test/v1', apiKey = 'k') =>
-  createOpenAICompatProvider({ kind, apiKey, baseUrl, model, fetchImpl: f });
-const mustThink = (): Response =>
-  json(200, { data: { reasoning: { mandatory: true, supported_efforts: ['low', 'high'], default_effort: 'high' } } });
 const OR = 'https://openrouter.ai/api/v1';
+const GATEWAY = 'https://gateway.example/v1';
+const LINE = 'yes, still here with you';
+const json = (status: number, payload: unknown): Response => new Response(JSON.stringify(payload), { status });
+const ev = (o: unknown): string => `data: ${JSON.stringify(o)}\n\n`;
+/** One part every `everyMs`; an abort ends the body with an error, as in a real fetch. */
+const inChunks = (parts: string[], everyMs: number, signal?: AbortSignal): Response =>
+  new Response(new ReadableStream({
+    async start(c) {
+      signal?.addEventListener('abort', () => c.error(Object.assign(new Error('This operation was aborted'), { name: 'AbortError' })));
+      for (const p of parts) {
+        await new Promise((r) => setTimeout(r, everyMs));
+        try { c.enqueue(new TextEncoder().encode(p)); } catch { return; }
+      }
+      if (!signal?.aborted) c.close();
+    },
+  }));
 
-/** An SSE body from [delay ms, event] pairs that honours the abort signal. */
-function stream(events: Array<[number, unknown]>, signal: AbortSignal): Response {
-  const enc = new TextEncoder();
-  return new Response(
-    new ReadableStream({
-      async start(c) {
-        signal.addEventListener('abort', () => { try { c.error(Object.assign(new Error('aborted'), { name: 'AbortError' })); } catch { /* closed */ } });
-        for (const [ms, e] of events) {
-          if (ms) await new Promise((r) => setTimeout(r, ms));
-          if (signal.aborted) return;
-          c.enqueue(enc.encode(typeof e === 'string' ? `${e}\n\n` : `data: ${JSON.stringify(e)}\n\n`));
-        }
-        try { c.close(); } catch { /* aborted */ }
-      },
-    }),
-    { status: 200 },
-  );
+/** `think`: thinking tokens per request, in order (the last one repeats). `refuse`: an answer instead of a reply. */
+function server(o: { think: number[]; info?: unknown; reply?: string; refuse?: (b: Body, n: number, signal?: AbortSignal) => Response | null | Promise<Response | null> }) {
+  const raw: string[] = [];
+  const infos: string[] = [];
+  const fetchImpl = (async (url: string, init: { body?: string; signal?: AbortSignal }) => {
+    if (!init.body) {
+      infos.push(url);
+      return o.info ? json(200, { data: o.info }) : json(500, {});
+    }
+    raw.push(init.body);
+    const b = JSON.parse(init.body) as Body;
+    const bad = await o.refuse?.(b, raw.length, init.signal);
+    if (init.signal?.aborted) throw Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+    if (bad) return bad;
+    const limit = Number(b.max_completion_tokens ?? b.max_tokens ?? b.max_output_tokens ?? b.generationConfig?.maxOutputTokens);
+    const thought = Math.min(o.think[Math.min(raw.length, o.think.length) - 1], limit);
+    const reply = (o.reply ?? LINE).slice(0, (limit - thought) * 4);
+    const cut = reply.length < (o.reply ?? LINE).length;
+    const words = Math.ceil(reply.length / 4);
+    if (b.generationConfig) {
+      return json(200, {
+        candidates: [{ content: { parts: reply ? [{ text: reply }] : [] }, finishReason: cut ? 'MAX_TOKENS' : 'STOP' }],
+        usageMetadata: { promptTokenCount: 100, candidatesTokenCount: words, thoughtsTokenCount: thought },
+      });
+    }
+    if (b.input) {
+      const usage = { input_tokens: 100, output_tokens: thought + words };
+      return new Response([
+        ...(reply ? [ev({ type: 'response.output_text.delta', delta: reply })] : []),
+        ev(cut
+          ? { type: 'response.incomplete', response: { status: 'incomplete', incomplete_details: { reason: 'max_output_tokens' }, usage } }
+          : { type: 'response.completed', response: { status: 'completed', usage } }),
+      ].join(''));
+    }
+    const usage = { prompt_tokens: 100, completion_tokens: thought + words };
+    const finish = cut ? 'length' : 'stop';
+    if (!b.stream) return json(200, { choices: [{ message: { content: reply || null }, finish_reason: finish }], usage });
+    return new Response([
+      ...(thought ? [ev({ choices: [{ delta: { reasoning: 'hidden' } }] })] : []),
+      ...(reply.match(/.{1,12}/gs) ?? []).map((c) => ev({ choices: [{ delta: { content: c } }] })),
+      ev({ choices: [{ delta: {}, finish_reason: finish }], usage }),
+    ].join(''));
+  }) as unknown as typeof fetch;
+  return { fetchImpl, raw, infos, limits: () => raw.map((r) => { const b = JSON.parse(r); return b.max_completion_tokens ?? b.max_tokens ?? b.max_output_tokens ?? b.generationConfig.maxOutputTokens; }) };
 }
-const streaming = (events: Array<[number, unknown]>): typeof fetch =>
-  (async (_u: string, init: { method: string; signal: AbortSignal }) =>
-    init.method === 'GET' ? json(404, {}) : stream(events, init.signal)) as unknown as typeof fetch;
-const text = (s: string): unknown => ({ choices: [{ delta: { content: s } }] });
+type Server = ReturnType<typeof server>;
+
+const compat = (s: Server, kind: ProviderKind, model: string, baseUrl: string) =>
+  createOpenAICompatProvider({ kind, apiKey: 'k', baseUrl, model, fetchImpl: s.fetchImpl });
+const gemini = (s: Server, model: string) => createGeminiProvider({ apiKey: 'k', model, fetchImpl: s.fetchImpl });
+const turn = { maxTokens: 200, messages: [{ role: 'user' as const, content: 'are you still there?' }] };
+/** OpenRouter's own info for three models (fetched 2027-01-02). */
+const info = (id: string, reasoning: unknown) => ({ id, reasoning });
+const FLASH = info('deepseek/deepseek-v4.1-flash', { mandatory: false, default_enabled: true, supported_efforts: ['max', 'high', 'low', 'none'], default_effort: 'high' });
+const LUNA = info('openai/gpt-6-luna', { mandatory: false, default_enabled: true, supported_efforts: ['max', 'xhigh', 'high', 'medium', 'low', 'none'], default_effort: 'medium' });
+const MINIMAX = info('minimax/minimax-m2.7', { mandatory: true });
+/** Let the model info that loads beside the first turn arrive. */
+const loaded = async (s: Server, p: { call: (t: typeof turn) => Promise<unknown> }): Promise<void> => {
+  await p.call(turn);
+  await new Promise((r) => setTimeout(r, 5));
+  s.raw.length = 0;
+};
 
 beforeEach(() => {
-  resetThinkingState();
-  vi.useRealTimers();
+  resetThinkingRoom();
   vi.spyOn(console, 'warn').mockImplementation(() => {});
-  vi.spyOn(console, 'log').mockImplementation(() => {});
+});
+afterEach(() => vi.useRealTimers());
+
+describe('the Backseat report: DeepSeek behind the OpenAI entry (a custom address)', () => {
+  it.each(['idle', 'start', 'user'] as const)('a %s look gets its line with one request', async (tick) => {
+    // Streamed and not: Backseat streams only on some calls.
+    for (const onTextDelta of [undefined, () => {}]) {
+      const s = server({ think: [300] });
+      const res = await compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY).call({ ...turn, maxTokens: backseatMaxTokens(tick), onTextDelta });
+      expect(emptyAnswerClass(res)).toBeNull();
+      expect(res.text).toBe(LINE);
+      expect(s.limits()).toEqual([backseatMaxTokens(tick) + 4096]);
+    }
+  });
 });
 
-describe('1. servers that count the requested limit', () => {
-  it('a model that thinks and still answers keeps the plain limit', async () => {
-    const s = fetcher(() => answer('hi', 'stop', 60));
-    for (let i = 0; i < 3; i++) await compat(s.f).call(turn);
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([200, 200, 200]);
+describe('models that get room from the start', () => {
+  it('OpenRouter: what its model info calls a thinking model, at low where listed', async () => {
+    for (const [m, extra] of [[FLASH, { reasoning: { effort: 'low' } }], [MINIMAX, {}]] as const) {
+      const s = server({ think: [30], info: m });
+      const p = compat(s, 'openrouter', m.id, OR);
+      await loaded(s, p);
+      await p.call(turn);
+      expect(JSON.parse(s.raw[0])).toEqual({ model: m.id, max_tokens: 4296, messages: [{ role: 'user', content: turn.messages[0].content }], ...extra });
+      expect(s.infos).toEqual([`${OR}/model/${m.id}`]);
+    }
   });
 
-  it('the 1-token connection test in Settings teaches nothing', async () => {
-    const s = fetcher((b) => (b.max_tokens === 1 ? answer('', 'length', 1) : answer('hi', 'stop', 60)));
-    await compat(s.f).call({ ...turn, maxTokens: 1, retryEmpty: false });
-    await compat(s.f).call(turn);
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([1, 200]);
+  it.each(['gemini-4-helium', 'gemini-helium', 'gemini-4-hydrogen'])('Gemini: %s, its thinking left as it is', async (model) => {
+    const s = server({ think: [300] });
+    expect((await gemini(s, model).call(turn)).text).toBe(LINE);
+    expect(JSON.parse(s.raw[0]).generationConfig).toEqual({ maxOutputTokens: 4296 });
+  });
+
+  it('but not on a long limit', async () => {
+    const s = server({ think: [300] });
+    await compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY).call({ ...turn, maxTokens: 4000 });
+    expect(s.limits()).toEqual([4000]);
+  });
+
+  it('a run-away answer still ends at the caller limit, streamed or not', async () => {
+    const s = server({ think: [30], reply: 'word '.repeat(6000) });
+    const p = compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY);
+    let heard = '';
+    for (const res of [await p.call(turn), await p.call({ ...turn, onTextDelta: (d) => void (heard += d) }), await gemini(s, 'gemini-4-helium').call(turn)]) {
+      expect(res.text.length).toBeGreaterThan(700);
+      expect(res.text.length).toBeLessThanOrEqual(800);
+      expect(res.stopReason).toBe('max_tokens');
+    }
+    expect(heard.length).toBeLessThanOrEqual(800);
+  });
+
+  it('a run-away stream is not waited for, and its unfinished tool call is not run', async () => {
+    const say = (d: unknown): string => ev({ choices: [{ delta: d }] });
+    const parts = [say({ content: 'word '.repeat(300) }), ...Array.from({ length: 50 }, () => say({ tool_calls: [{ index: 0, id: 'c', function: { name: 'launch', arguments: '{' } }] }))];
+    vi.useFakeTimers();
+    const s = server({ think: [0], refuse: (_b, _n, signal) => inChunks(parts, 1000, signal) });
+    const call = compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY).call({ ...turn, onTextDelta: () => {} });
+    await vi.advanceTimersByTimeAsync(7_000);
+    expect(await call).toMatchObject({ toolUses: [], stopReason: 'max_tokens' });
+  });
+
+  it('thinking alone does not extend the time limit', async () => {
+    vi.useFakeTimers();
+    const s = server({ think: [0], refuse: (_b, _n, signal) => inChunks(Array(60).fill(ev({ choices: [{ delta: { reasoning_content: 'hm' } }] })), 1000, signal) });
+    const call = compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY).call({ ...turn, timeoutMs: 20_000, onTextDelta: () => {} }).catch((e) => e);
+    await vi.advanceTimersByTimeAsync(21_000);
+    expect((await call).code).toBe('LLM_TIMEOUT');
   });
 
   it.each([
-    [413, 'Request too large for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Requested 9200, please reduce your message size'],
-    [429, 'Rate limit reached for model `openai/gpt-oss-120b` on tokens per minute (TPM): Limit 8000, Used 4000, Requested 4500. Try again in 3s.'],
-  ])('HTTP %i because of the room: sent again without it, and remembered', async (status, message) => {
-    const s = fetcher(
-      (b) => (b.max_tokens > 2000 ? json(status, { error: { message } }) : answer('hi', 'stop', 60)),
-      mustThink,
-    );
-    const p = compat(s.f, 'openrouter', 'x/thinker', OR);
-    expect((await p.call(turn)).text).toBe('hi');
-    expect((await p.call(turn)).text).toBe('hi');
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 200, 200]);
-    expect(s.sent[2].reasoning).toEqual({ effort: 'low' });
+    [400, 'max_tokens is too large'],
+    [402, 'You requested up to 4296 tokens, but can only afford 900'],
+    [413, 'Request too large'],
+    [429, 'Rate limit reached on tokens per minute (TPM): Limit 8000'],
+  ])('HTTP %i to the larger size: the old request at once, and no room for a while', async (status, message) => {
+    const s = server({ think: [30], refuse: (b) => (b.max_tokens > 1000 ? json(status, { error: { message } }) : null) });
+    const p = compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY);
+    expect((await p.call(turn)).text).toBe(LINE);
+    await p.call(turn);
+    expect(s.limits()).toEqual([4296, 200, 200]);
   });
 
-  it('a 429 about requests is passed on as it is', async () => {
-    const s = fetcher(() => json(429, { error: { message: 'Rate limit reached on requests per minute (RPM). Need more tokens? Upgrade today.' } }), mustThink);
-    await expect(compat(s.f, 'openrouter', 'x/thinker', OR).call(turn)).rejects.toThrow('429');
-    expect(s.sent).toHaveLength(1);
+  it('any other refusal is reported as it was, without a repeat', async () => {
+    for (const status of [401, 429, 500]) {
+      const s = server({ think: [30], refuse: () => json(status, { error: { message: 'no' } }) });
+      await expect(compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY).call(turn)).rejects.toThrow(`openai API ${status}: `);
+      expect(s.raw).toHaveLength(1);
+    }
   });
 });
 
-describe('2. a stream past the visible budget', () => {
-  const tool = { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c', function: { name: 'remember', arguments: '{"a":1}' } }] } }] };
-  const end = { choices: [{ delta: {}, finish_reason: 'length' }], usage: { prompt_tokens: 3000, completion_tokens: 700 } };
-
-  it('keeps the tool call and the usage that come after the text', async () => {
-    const heard: string[] = [];
-    const f = streaming([...Array.from({ length: 30 }, () => [0, text('word word word word word word ')] as [number, unknown]), [5, tool], [0, end]]);
-    const r = await compat(f, 'openai', 'gpt-5-mini').call({ ...turn, onTextDelta: (d) => void heard.push(d) });
-    expect(r.toolUses).toMatchObject([{ name: 'remember', input: { a: 1 } }]);
-    expect(r.usage).toMatchObject({ input_tokens: 3000, output_tokens: 700 });
-    expect(heard.join('').length).toBeLessThanOrEqual(800);
-    expect(heard.join('').trim()).toBe(r.text);
+// These pass on the code before T815 too: that is the point.
+describe('every other model: the request is byte for byte what it was', () => {
+  const chat = (model: string, more: Body): string => JSON.stringify({ model, ...more, messages: [{ role: 'user', content: 'are you still there?' }] });
+  it.each<[ProviderKind, string, string, unknown, string]>([
+    ['openrouter', 'openai/gpt-6-luna', OR, LUNA, chat('openai/gpt-6-luna', { max_tokens: 200 })],
+    ['openrouter', 'anthropic/claude-haiku-4.5', OR, info('anthropic/claude-haiku-4.5', { mandatory: false, default_enabled: false }), chat('anthropic/claude-haiku-4.5', { max_tokens: 200 })],
+    ['openrouter', 'anthropic/claude-sonnet-5.6', OR, info('anthropic/claude-sonnet-5.6', { default_enabled: true, supported_efforts: ['low'], default_effort: 'medium' }), chat('anthropic/claude-sonnet-5.6', { max_tokens: 200 })],
+    ['openrouter', 'x-ai/grok-4.7', OR, info('x-ai/grok-4.7', { mandatory: true, supported_efforts: ['low'], default_effort: 'high' }), chat('x-ai/grok-4.7', { max_tokens: 200 })],
+    ['openrouter', 'google/gemini-3.5-flash-lite', OR, info('google/gemini-3.5-flash-lite', { default_enabled: true, default_effort: 'minimal' }), chat('google/gemini-3.5-flash-lite', { max_tokens: 200 })],
+    ['openrouter', 'minimax/minimax-m3', OR, info('minimax/minimax-m3', { mandatory: false }), chat('minimax/minimax-m3', { max_tokens: 200 })],
+    ['openrouter', 'openrouter/auto', OR, info('openrouter/auto', undefined), chat('openrouter/auto', { max_tokens: 200 })],
+    ['openai', 'gpt-4.1', 'https://api.openai.com/v1', null, chat('gpt-4.1', { max_tokens: 200 })],
+    ['openai', 'gpt-5-mini', 'https://api.openai.com/v1', null, chat('gpt-5-mini', { max_completion_tokens: 1224, reasoning_effort: 'minimal' })],
+    ['openai', 'deepseek-chat', GATEWAY, null, chat('deepseek-chat', { max_tokens: 200 })],
+    ['grok', 'grok-4', 'https://api.x.ai/v1', null, chat('grok-4', { max_tokens: 200 })],
+    ['groq', 'openai/gpt-oss-120b', 'https://api.groq.com/openai/v1', null, chat('openai/gpt-oss-120b', { max_tokens: 2248, reasoning_effort: 'low' })],
+    ['qwen', 'qwen-plus', GATEWAY, null, chat('qwen-plus', { max_tokens: 200 })],
+    ['deepseek', 'deepseek-v4-flash', 'https://api.deepseek.com', null, JSON.stringify({ ...JSON.parse(chat('deepseek-v4-flash', { max_tokens: 200 })), thinking: { type: 'disabled' } })],
+  ])('%s %s', async (kind, model, baseUrl, modelInfo, body) => {
+    const s = server({ think: [30], info: modelInfo ?? undefined });
+    const p = compat(s, kind, model, baseUrl);
+    await p.call(turn);
+    await new Promise((r) => setTimeout(r, 5));
+    await p.call(turn);
+    expect(s.raw).toEqual([body, body]);
   });
 
-  // The chunk shapes are from a real gpt-6-luna reply through OpenRouter
-  // (261227): text, then the call's arguments in pieces, finish `tool_calls`
-  // twice, usage in the last chunk. Only the text is made longer.
-  it('long text and then a tool call in one reply: all of the text, the whole call, one request', async () => {
-    const line = 'and then we put the third tower next to the gate, because you said two looked lonely. ';
-    const story = line.repeat(20).trim();
-    const chunk = (delta: Body, finish: string | null = null, extra: Body = {}): Body =>
-      ({ object: 'chat.completion.chunk', provider: 'OpenAI', choices: [{ index: 0, delta: { role: 'assistant', ...delta }, finish_reason: finish }], ...extra });
-    const args = (piece: string, head: Body = {}): Body => chunk({ content: null, tool_calls: [{ index: 0, ...head, function: { ...(head.id ? { name: 'remember' } : {}), arguments: piece } }] });
-    const usage = { prompt_tokens: 5161, completion_tokens: 520, total_tokens: 5681, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 0 } };
-    const events = [
-      ': OPENROUTER PROCESSING',
-      ...story.match(/\S+\s*/g)!.map((w) => chunk({ content: w })),
-      args('', { id: 'call_1', type: 'function' }),
-      ...['', '{"', 'text', '":"', 'Robin is afraid', ' of lava caves', '."', '}'].map((x) => args(x)),
-      chunk({ content: '', reasoning: null }, 'tool_calls'),
-      chunk({ content: '' }, 'tool_calls', { usage }),
-      'data: [DONE]',
-    ].map((e) => [0, e] as [number, unknown]);
-    const limits: unknown[] = [];
-    const f = (async (_u: string, init: { method: string; body?: string; signal: AbortSignal }) => {
-      if (init.method === 'GET') return mustThink();
-      limits.push((JSON.parse(init.body!) as Body).max_tokens);
-      return stream(events, init.signal);
-    }) as unknown as typeof fetch;
-    const heard: string[] = [];
-    const r = await compat(f, 'openrouter', 'x/t', OR).call({ ...turn, onTextDelta: (d) => void heard.push(d) });
-    expect(story.length).toBeGreaterThan(1600);
-    expect(limits).toEqual([4296]);
-    expect(r.text).toBe(story);
-    expect(heard.join('')).toBe(story);
-    expect(r.toolUses).toMatchObject([{ id: 'call_1', name: 'remember', input: { text: 'Robin is afraid of lava caves.' } }]);
-    expect(r.usage).toMatchObject({ input_tokens: 5161, output_tokens: 520 });
-
-    // The game bot reads the same reply in one piece.
-    const cfg = { anthropic: { timeout_ms: 5000 }, llm: { provider: 'openrouter', providers: { openrouter: { api_key: 'k', model: 'x/t' } } } };
-    const whole = fetcher(() => answer(story, 'tool_calls', 0, { tool_calls: [{ id: 'call_1', type: 'function', function: { name: 'remember', arguments: '{"text":"Robin is afraid of lava caves."}' } }] }), mustThink);
-    const b = await createLlmProvider(cfg as never, { fetchImpl: whole.f } as never).call({ systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'hey' }], maxTokens: 200 });
-    expect(whole.sent).toHaveLength(1);
-    expect(b.text).toBe(story);
-    expect(b.toolUses).toMatchObject([{ name: 'remember', input: { text: 'Robin is afraid of lava caves.' } }]);
-  });
-
-  it('does not read on for long', async () => {
-    vi.useFakeTimers();
-    const f = streaming([[0, text('word '.repeat(200))], ...Array.from({ length: 100 }, () => [1000, text('more ')] as [number, unknown])]);
-    const done = compat(f, 'openai', 'gpt-5-mini').call({ ...turn, onTextDelta: () => {} });
-    let r: Awaited<typeof done> | null = null;
-    void done.then((x) => { r = x; });
-    await vi.advanceTimersByTimeAsync(15_000);
-    expect(r).not.toBeNull();
-    expect(r!.stopReason).toBe('max_tokens');
-    expect(r!.text.length).toBeLessThanOrEqual(800);
+  it('gpt-6-luna on OpenAI itself, and the Gemini default', async () => {
+    const s = server({ think: [30] });
+    await compat(s, 'openai', 'gpt-6-luna', 'https://api.openai.com/v1').call(turn);
+    await gemini(s, 'gemini-3.5-flash-lite').call(turn);
+    expect(JSON.parse(s.raw[0])).toMatchObject({ max_output_tokens: 1224, reasoning: { effort: 'none' } });
+    expect(JSON.parse(s.raw[1])).toEqual({ contents: [{ role: 'user', parts: [{ text: 'are you still there?' }] }], generationConfig: { maxOutputTokens: 200 } });
+    expect(s.raw).toHaveLength(2);
   });
 });
 
-describe('3. where the visible text is cut', () => {
-  const zh = '我会一直在这里陪着你，'.repeat(100);
-  const cfg = (kind: string, model: string) => ({ anthropic: { timeout_ms: 5000 }, llm: { provider: kind, providers: { [kind]: { api_key: 'k', model } } } });
-  const botReq = { systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'hey' }], maxTokens: 200 };
+describe('the second try', () => {
+  const qwen = (s: Server) => compat(s, 'qwen', 'qwen-plus', GATEWAY);
 
-  it('Chinese stays near 200 tokens, streamed or not, in the app and the bot', async () => {
-    const s = fetcher(() => answer(zh, 'length', 60), mustThink);
-    expect((await compat(s.f, 'openrouter', 'x/t', OR).call(turn)).text).toHaveLength(200);
-    expect((await createLlmProvider(cfg('openrouter', 'x/t'), { fetchImpl: s.f }).call(botReq)).text).toHaveLength(200);
-    const heard: string[] = [];
-    const f = streaming([[0, text(zh.slice(0, 150))], [0, text(zh.slice(150))], [0, { choices: [{ delta: {}, finish_reason: 'length' }] }]]);
-    const r = await compat(f, 'openai', 'gpt-5-mini').call({ ...turn, onTextDelta: (d) => void heard.push(d) });
-    expect(r.text).toHaveLength(200);
-    expect(heard.join('')).toBe(r.text);
+  it.each<[string, (s: Server) => ReturnType<typeof compat>, number[]]>([
+    ['a model that says nothing about thinking', qwen, [200, 4296]],
+    ['gpt-6-luna over OpenRouter', (s) => compat(s, 'openrouter', 'openai/gpt-6-luna', OR), [200, 4296]],
+    ['gpt-6-luna on OpenAI itself', (s) => compat(s, 'openai', 'gpt-6-luna', 'https://api.openai.com/v1'), [1224, 5320]],
+    ['gpt-5-mini', (s) => compat(s, 'openai', 'gpt-5-mini', 'https://api.openai.com/v1'), [1224, 5320]],
+    ['the Gemini default', (s) => gemini(s, 'gemini-3.5-flash-lite'), [200, 4296]],
+    ['a model that had room already', (s) => compat(s, 'openai', 'deepseek-v4.1-flash', GATEWAY), [4296, 8392]],
+  ])('%s: one line, both tries counted, only the limit changed', async (_n, make, limits) => {
+    const s = server({ think: [99_999, 250], info: LUNA });
+    let heard = '';
+    const res = await make(s).call({ ...turn, onTextDelta: (d) => void (heard += d) });
+    expect([res.text, heard]).toEqual([LINE, LINE]);
+    expect(s.limits()).toEqual(limits);
+    expect(s.raw[1].replace(String(limits[1]), String(limits[0]))).toBe(s.raw[0]);
+    expect(res.usage).toMatchObject({ input_tokens: 200, output_tokens: limits[0] + 250 + 6 });
+    expect(res.secondTry).toBeUndefined();
   });
 
-  it('Gemini and Ollama, app and bot', async () => {
-    const g = fetcher(
-      () => json(200, { candidates: [{ content: { parts: [{ text: zh }] }, finishReason: 'MAX_TOKENS' }] }),
-      () => json(200, { thinking: true }),
-    );
-    expect((await createGeminiProvider({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: g.f }).call(turn)).text).toHaveLength(200);
-    expect((await createLlmProvider(cfg('gemini', 'gemini-3.8-flash'), { fetchImpl: g.f }).call(botReq)).text).toHaveLength(200);
-    const o = (async (url: string, init?: { body?: string }) => {
-      if (!url.endsWith('/api/chat')) return json(200, {});
-      const roomy = JSON.parse(init!.body!).options.num_predict > 1000;
-      return json(200, { message: { content: roomy ? zh : '', thinking: 'hm' }, done: true, done_reason: 'length' });
-    }) as unknown as typeof fetch;
-    expect((await createOllamaProvider({ model: 'm', fetchImpl: o }).call(turn)).text).toHaveLength(200);
-    expect((await createLlmProvider(cfg('ollama', 'm2'), { fetchImpl: o }).call(botReq)).text).toHaveLength(200);
+  it('is the last one: still empty stays the empty answer every surface knows', async () => {
+    const s = server({ think: [99_999] });
+    const res = await qwen(s).call(turn);
+    expect(s.raw).toHaveLength(2);
+    expect(emptyAnswerClass(res)).toBe('empty_at_limit');
+    expect(res).toMatchObject({ content: [], toolUses: [], secondTry: 'empty', usage: { output_tokens: 200 + 4296 } });
   });
 
-  it('never splits an emoji', async () => {
-    const s = fetcher(() => answer('a' + '😀'.repeat(300), 'length', 60), mustThink);
-    const r = await compat(s.f, 'openrouter', 'x/t', OR).call(turn);
-    expect(r.text).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/);
-    expect(r.text.length).toBeGreaterThan(150);
+  it.each([400, 401, 402, 429, 503])('HTTP %i to it: the first answer and its cost stand', async (status) => {
+    const s = server({ think: [99_999], refuse: (_b, n) => (n === 2 ? json(status, { error: { message: 'no' } }) : null) });
+    expect(await qwen(s).call(turn)).toMatchObject({ secondTry: 'failed', stopReason: 'max_tokens', usage: { output_tokens: 200 } });
+    expect(s.raw).toHaveLength(2);
   });
 
-  it('an answer that finished on its own is never cut', async () => {
-    const doc = JSON.stringify({ lines: Array.from({ length: 60 }, (_, i) => `line number ${i}`) });
-    expect(doc.length).toBeGreaterThan(900);
-    const s = fetcher(() => answer(doc, 'stop', 60), mustThink);
-    expect((await compat(s.f, 'openrouter', 'x/t', OR).call(turn)).text).toBe(doc);
-    const heard: string[] = [];
-    const f = streaming([[0, text(doc.slice(0, 700))], [0, text(doc.slice(700))], [0, { choices: [{ delta: {}, finish_reason: 'stop' }] }]]);
-    const r = await compat(f, 'openai', 'gpt-5-mini').call({ ...turn, onTextDelta: (d) => void heard.push(d) });
-    expect(r.text).toBe(doc);
-    expect(heard.join('')).toBe(doc);
-  });
-});
-
-describe('4. Gemini refusals without a reason', () => {
-  const vague = { error: { code: 400, message: 'Request contains an invalid argument.', status: 'INVALID_ARGUMENT' } };
-  it('falls back, in the app and the bot', async () => {
-    const mk = () => fetcher(
-      (b) => (b.generationConfig.thinkingConfig ? json(400, vague) : json(200, { candidates: [{ content: { parts: [{ text: 'hi' }] }, finishReason: 'STOP' }] })),
-      () => json(200, { thinking: true }),
-    );
-    expect((await createGeminiProvider({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: mk().f }).call(turn)).text).toBe('hi');
-    resetThinkingState();
-    const p = createLlmProvider({ anthropic: {}, llm: { provider: 'gemini', providers: { gemini: { api_key: 'k', model: 'gemini-3.8-flash' } } } }, { fetchImpl: mk().f });
-    expect((await p.call({ systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'x' }], maxTokens: 200 })).text).toBe('hi');
-  });
-
-  it.each(['API key not valid. Please pass a valid API key.', 'API key expired. Please renew the API key.', 'User location is not supported for the API use.'])(
-    'final: %s',
-    async (message) => {
-      const s = fetcher(() => json(400, { error: { code: 400, message } }), () => json(200, { thinking: true }));
-      await expect(createGeminiProvider({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: s.f }).call(turn)).rejects.toThrow('400');
-      expect(s.sent).toHaveLength(1);
-    },
-  );
-});
-
-describe('5 and 6. the second try', () => {
-  it.each([413, 429, 500, 503])('HTTP %i there keeps the first answer and its usage', async (status) => {
-    const s = fetcher((_b, n) => (n === 1 ? answer('', 'length', 200) : json(status, { error: { message: 'busy' } })));
-    const r = await compat(s.f).call(turn);
-    expect(r.text).toBe('');
-    expect(r.usage).toMatchObject({ input_tokens: 3000, output_tokens: 200 });
-    expect(s.sent).toHaveLength(2);
-  });
-
-  it('is not made when no larger limit is left', async () => {
-    const full = fetcher(() => answer('', 'length', 200), () =>
-      json(200, { data: { top_provider: { max_completion_tokens: 200 }, reasoning: { mandatory: true, supported_efforts: ['low'] } } }));
-    await compat(full.f, 'openrouter', 'x/small', OR).call(turn);
-    expect(full.sent).toHaveLength(1);
-    // The larger limit was refused on an earlier turn.
-    const s = fetcher((b) => (b.max_tokens > 1000 ? json(400, { error: { message: 'max_tokens too large' } }) : answer('', 'length', 200)));
-    await compat(s.f).call(turn);
-    const before = s.sent.length;
-    await compat(s.f).call(turn);
-    await compat(s.f).call(turn);
-    expect(s.sent.length - before).toBeLessThanOrEqual(3);
-    expect(s.sent.at(-1)!.max_tokens).toBe(200);
-  });
-});
-
-describe('7 to 10', () => {
-  it('7. model info without thinking details is remembered, not asked for again', async () => {
-    let now = Date.now();
-    vi.spyOn(Date, 'now').mockImplementation(() => now);
-    const s = fetcher(() => answer('hi', 'stop'), () => json(200, { id: 'grok-4' }));
-    const p = compat(s.f, 'grok', 'grok-4', 'https://api.x.ai/v1');
-    await p.call(turn);
-    now += 10 * 60_000;
-    await p.call(turn);
-    expect(s.infos()).toBe(1);
-  });
-
-  it('8. a refusal that came from something else does not switch the setting off for good', async () => {
-    let now = Date.now();
-    vi.spyOn(Date, 'now').mockImplementation(() => now);
-    const s = fetcher((_b, n) => (n === 1 ? json(400, { error: { message: 'Provider returned error' } }) : answer('hi', 'stop')), mustThink);
-    const p = compat(s.f, 'openrouter', 'x/t', OR);
-    await p.call(turn);
-    now += 60 * 60_000;
-    await p.call(turn);
-    expect(s.sent.at(-1)!.reasoning).toEqual({ effort: 'low' });
-  });
-
-  it('9. hidden thinking has a total time limit; a slow answer does not', async () => {
-    vi.useFakeTimers();
-    const think: [number, unknown] = [1000, { choices: [{ delta: { reasoning: 'hm' } }] }];
-    let err: unknown = null;
-    void compat(streaming(Array.from({ length: 200 }, () => think))).call({ ...turn, timeoutMs: 30_000, onTextDelta: () => {} }).catch((e) => { err = e; });
-    await vi.advanceTimersByTimeAsync(35_000);
-    expect(String(err)).toContain('LLM_TIMEOUT');
-    let card: { text: string } | null = null;
-    void compat(streaming([...Array.from({ length: 50 }, () => think), [0, text('a card')]]))
-      .call({ ...turn, timeoutMs: 30_000, longThinking: true, onTextDelta: () => {} }).then((r) => { card = r; });
-    await vi.advanceTimersByTimeAsync(55_000);
-    expect(card!.text).toBe('a card');
-    let ok: { text: string } | null = null;
-    void compat(streaming([think, ...Array.from({ length: 50 }, () => [1000, text('a ')] as [number, unknown])]))
-      .call({ ...turn, timeoutMs: 30_000, onTextDelta: () => {} }).then((r) => { ok = r; });
-    await vi.advanceTimersByTimeAsync(60_000);
-    expect(ok!.text).toHaveLength(99);
-  });
-
-  it("10. xAI's reasoning tokens beside completion_tokens are counted as output", () => {
-    const xai = { prompt_tokens: 32, completion_tokens: 9, total_tokens: 151, completion_tokens_details: { reasoning_tokens: 110 } };
-    expect(normalizeOpenAIUsage(xai).output_tokens).toBe(119);
-    const openai = { prompt_tokens: 32, completion_tokens: 119, total_tokens: 151, completion_tokens_details: { reasoning_tokens: 110 } };
-    expect(normalizeOpenAIUsage(openai).output_tokens).toBe(119);
-  });
-});
-
-describe('second review', () => {
-  const hour = 60 * 60_000;
-  const clock = (): { now: number } => {
-    const c = { now: Date.now() };
-    vi.spyOn(Date, 'now').mockImplementation(() => c.now);
-    return c;
-  };
-  const settle = <T,>(p: Promise<T>): { v?: T; err?: unknown } => {
-    const r: { v?: T; err?: unknown } = {};
-    p.then((v) => { r.v = v; }, (e) => { r.err = e; });
-    return r;
-  };
-
-  it.each(['deepseek', 'openrouter'] as const)('N1. %s: keep-alives of a queued request extend the timer', async (kind) => {
-    vi.useFakeTimers();
-    const f = streaming([...Array.from({ length: 80 }, () => [1000, ': keep-alive'] as [number, unknown]), [0, text('hello')]]);
-    const r = settle(compat(f, kind, 'm').call({ ...turn, timeoutMs: 30_000, onTextDelta: () => {} }));
-    await vi.advanceTimersByTimeAsync(85_000);
-    expect(r.err).toBeUndefined();
-    expect(r.v?.text).toBe('hello');
-  });
-
-  describe('N2. a second try that never answers', () => {
-    const hang = (signal: AbortSignal): Promise<Response> =>
-      new Promise((_, no) => signal.addEventListener('abort', () => no(Object.assign(new Error('aborted'), { name: 'AbortError' }))));
-    const slow = (): { f: typeof fetch; n: () => number } => {
-      let n = 0;
-      const f = (async (_u: string, i: { method: string; signal: AbortSignal }) => {
-        if (i.method === 'GET') return json(404, {});
-        n += 1;
-        return n === 1 ? answer('', 'length', 200) : hang(i.signal);
-      }) as unknown as typeof fetch;
-      return { f, n: () => n };
-    };
-    const bot = (f: typeof fetch) =>
-      createLlmProvider({ anthropic: { timeout_ms: 5000 }, llm: { provider: 'groq', providers: { groq: { api_key: 'k', model: 'm' } } } }, { fetchImpl: f });
-    const botReq = { systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'x' }], maxTokens: 200 };
-
-    it('keeps the first answer and its usage, in the app and the bot', async () => {
-      vi.useFakeTimers();
-      const app = settle(compat(slow().f).call(turn));
-      const game = settle(bot(slow().f).call(botReq));
-      await vi.advanceTimersByTimeAsync(35_000);
-      expect(app.err).toBeUndefined();
-      expect(app.v).toMatchObject({ text: '', stopReason: 'max_tokens', usage: { input_tokens: 3000, output_tokens: 200 } });
-      expect(game.err).toBeUndefined();
-      expect(game.v).toMatchObject({ text: '', usage: { prompt_tokens: 3000 } });
-    });
-
-    it('a cancel during it stops at once', async () => {
-      vi.useFakeTimers();
-      for (const run of [(f: typeof fetch, signal: AbortSignal) => compat(f).call({ ...turn, signal }), (f: typeof fetch, signal: AbortSignal) => bot(f).call({ ...botReq, signal })]) {
-        const s = slow();
-        const ctl = new AbortController();
-        const r = settle(run(s.f, ctl.signal) as Promise<unknown>);
-        await vi.advanceTimersByTimeAsync(100);
-        expect(s.n()).toBe(2);
-        ctl.abort();
-        await vi.advanceTimersByTimeAsync(1);
-        expect((r.err as Error).name).toBe('AbortError');
-      }
-    });
-  });
-
-  const tpm = { error: { message: 'Rate limit reached on tokens per minute (TPM): Limit 8000' } };
-
-  it('N3. a refused size is remembered even when the smaller request is refused too', async () => {
-    let busy = true;
-    const s = fetcher((b) => (busy || b.max_tokens > 1000 ? json(429, tpm) : answer('hi', 'stop', 60)), mustThink);
-    const p = compat(s.f, 'openrouter', 'x/t', OR);
-    await expect(p.call(turn)).rejects.toThrow('429');
-    busy = false;
-    expect((await p.call(turn)).text).toBe('hi');
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 200, 200]);
-  });
-
-  it('N4. a tool call that is still incomplete at the 8 s cut is dropped, a whole one and the usage stay', async () => {
-    vi.useFakeTimers();
-    const call = (index: number, name: string, args: string): unknown => ({ choices: [{ delta: { tool_calls: [{ index, id: `c${index}`, function: { name, arguments: args } }] } }] });
-    const f = streaming([
-      [0, text('word '.repeat(200))],
-      [0, { ...(call(0, 'remember', '{"a":1}') as object), usage: { prompt_tokens: 3000, completion_tokens: 400 } }],
-      [7000, call(1, 'remember', '{"text":"she li')],
-      [500, call(2, 'play', '')],
-      [2000, call(1, 'remember', 'kes tea"}')],
-    ]);
-    const r = settle(compat(f, 'openai', 'gpt-5-mini').call({ ...turn, onTextDelta: () => {} }));
-    await vi.advanceTimersByTimeAsync(12_000);
-    expect(r.v?.toolUses).toMatchObject([{ name: 'remember', input: { a: 1 } }]);
-    expect(r.v?.toolUses).toHaveLength(1);
-    expect(r.v?.usage).toMatchObject({ input_tokens: 3000, output_tokens: 400 });
-  });
-
-  it('N5. Cyrillic counts half a token a letter; Japanese and Korean stay at one', async () => {
-    const cut = async (reply: string): Promise<number> => {
-      const s = fetcher(() => answer(reply, 'length', 60), mustThink);
-      return (await compat(s.f, 'openrouter', 'x/t', OR).call(turn)).text.length;
-    };
-    expect(await cut('привет'.repeat(200))).toBe(400);
-    expect(await cut('こんにちは'.repeat(200))).toBe(200);
-    expect(await cut('안녕하세요'.repeat(200))).toBe(200);
-  });
-
-  it('N5. a long card is not cut at 8 s', async () => {
-    vi.useFakeTimers();
-    const f = streaming([...Array.from({ length: 24 }, () => [1000, text('一二三四五六七八九十'.repeat(5))] as [number, unknown]), [0, { choices: [{ delta: {}, finish_reason: 'stop' }] }]]);
-    const r = settle(compat(f, 'openai', 'gpt-5-mini').call({ ...turn, longThinking: true, onTextDelta: () => {} }));
-    await vi.advanceTimersByTimeAsync(30_000);
-    expect(r.v?.text).toHaveLength(1200);
-  });
-
-  it('N6. a refused setting is asked for again later', async () => {
-    const c = clock();
-    const info = (): Response => json(200, { data: { reasoning: { default_enabled: true, supported_efforts: ['none', 'low'] } } });
-    const s = fetcher((b, n) => (n === 1 ? json(400, { error: { message: 'Provider returned error' } }) : b.reasoning || b.max_tokens > 1000 ? answer('hi', 'stop') : answer('', 'length', 200)), info);
-    const p = compat(s.f, 'openrouter', 'x/t', OR);
-    await p.call(turn);
-    await p.call(turn);
-    c.now += hour;
-    await p.call(turn);
-    expect(s.sent.map((b) => b.reasoning?.effort)).toEqual(['low', undefined, undefined, 'low']);
-    expect(s.sent.every((b) => b.max_tokens === 4296)).toBe(true);
-  });
-
-  it('N7. a new key starts fresh, and no key is kept or logged', async () => {
-    const s = fetcher((b) => (b.max_tokens > 1000 ? json(413, tpm) : answer('hi', 'stop', 60)), mustThink);
-    await compat(s.f, 'openrouter', 'x/t', OR, 'sk-first').call(turn);
-    await compat(s.f, 'openrouter', 'x/t', OR, 'sk-first').call(turn);
-    await compat(s.f, 'openrouter', 'x/t', OR, 'sk-second').call(turn);
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 200, 200, 4296, 200]);
-    expect(thinkingKey('groq', 'u', 'm', 'sk-first')).not.toContain('sk-first');
-    expect(JSON.stringify([vi.mocked(console.warn).mock.calls, vi.mocked(console.log).mock.calls])).not.toContain('sk-');
-  });
-
-  it('N7. a top-up works at once: a balance refusal is not remembered', async () => {
-    let poor = true;
-    const s = fetcher((b) => (poor && b.max_tokens > 1000 ? json(402, { error: { message: 'requires more credits, or fewer max_tokens. You can only afford 700.' } }) : answer('hi', 'stop', 60)), mustThink);
-    const p = compat(s.f, 'openrouter', 'x/t', OR);
-    await p.call(turn);
-    poor = false;
-    await p.call(turn);
-    expect(s.sent.map((b) => b.max_tokens)).toEqual([4296, 200, 4296]);
-  });
-
-  it('R1. a balance that only pays for normal requests keeps the first answer; an empty one shows on the next turn', async () => {
-    const afford = (n: number): Response => json(402, { error: { code: 402, message: `This request requires more credits, or fewer max_tokens. You can only afford ${n}.` } });
-    const cfg = { anthropic: { timeout_ms: 5000 }, llm: { provider: 'openrouter', providers: { openrouter: { api_key: 'k', model: 'x/t' } } } };
-    const req = { systemBlocks: [], tools: [], messages: [{ role: 'user', content: 'x' }], maxTokens: 1024 };
-    for (const mk of [
-      (f: typeof fetch) => () => createLlmProvider(cfg, { fetchImpl: f }).call(req),
-      (f: typeof fetch) => () => compat(f, 'openrouter', 'x/t', OR).call({ ...turn, maxTokens: 1024 }),
-    ]) {
-      resetThinkingState();
-      let left = 1500;
-      const s = fetcher((b) => (b.max_tokens > left ? afford(left) : answer('', 'length', 1024)), mustThink);
-      const go = mk(s.f);
-      expect(await go()).toMatchObject({ text: '' });
-      expect(s.sent.map((b) => b.max_tokens)).toEqual([5120, 1024, 5120]);
-      left = 0;
-      await expect(go()).rejects.toThrow('402');
+  it('not after words, a tool call, a chosen silence or the key test', async () => {
+    const reply = (message: unknown, finish: string) => server({ think: [0], refuse: () => json(200, { choices: [{ message, finish_reason: finish }] }) });
+    const call = { id: 'c', type: 'function', function: { name: 'launch', arguments: '{}' } };
+    for (const [s, p] of [
+      [reply({ content: 'so what I' }, 'length'), turn],
+      [reply({ content: null, tool_calls: [call] }, 'length'), turn],
+      [reply({ content: '' }, 'stop'), turn],
+      [reply({ content: '' }, 'length'), testCallParams('qwen')],
+    ] as const) {
+      await qwen(s).call(p);
+      expect(s.raw).toHaveLength(1);
     }
   });
 
-  it('R3. a second try cut off while speaking returns what was said', async () => {
-    let n = 0;
-    const f = (async (_u: string, i: { method: string; signal: AbortSignal }) => {
-      if (i.method === 'GET') return json(404, {});
-      n += 1;
-      if (n === 1) return stream([[0, { choices: [{ delta: { reasoning: 'hm' }, finish_reason: 'length' }] }]], i.signal);
-      let sent = false;
-      return new Response(new ReadableStream({
-        pull(c) {
-          if (sent) return c.error(new TypeError('terminated'));
-          sent = true;
-          c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(text('I am here. And'))}\n\n`));
-        },
-      }), { status: 200 });
-    }) as unknown as typeof fetch;
-    const heard: string[] = [];
-    const r = await compat(f).call({ ...turn, onTextDelta: (d) => void heard.push(d) });
-    expect(heard.join('')).toBe('I am here. And');
-    expect(r).toMatchObject({ text: 'I am here. And', stopReason: 'max_tokens' });
-    expect(JSON.stringify(vi.mocked(console.warn).mock.calls)).toContain('answered');
+  it('not once the player went on, and a cancel during it is a cancel', async () => {
+    for (const at of [1, 2]) {
+      const ctrl = new AbortController();
+      const s = server({ think: [99_999], refuse: (_b, n) => { if (n === at) ctrl.abort(); return null; } });
+      await expect(qwen(s).call({ ...turn, signal: ctrl.signal })).rejects.toThrow(/abort/);
+      expect(s.raw).toHaveLength(at);
+    }
   });
 
-  it('N8. a Gemini prompt that is too long is final on the first request', async () => {
-    const s = fetcher(() => json(400, { error: { code: 400, message: 'The input token count (1200000) exceeds the maximum number of tokens allowed (1048576).' } }), () => json(200, { thinking: true }));
-    await expect(createGeminiProvider({ apiKey: 'k', model: 'gemini-3.8-flash', fetchImpl: s.f }).call(turn)).rejects.toThrow('input token count');
-    expect(s.sent).toHaveLength(1);
+  it('gets what is left of the time limit, or is not sent', async () => {
+    vi.useFakeTimers();
+    const slow = (ms: number, n2: number) => server({ think: [99_999], refuse: async (_b, n) => { await new Promise((r) => setTimeout(r, n === 2 ? n2 : ms)); return null; } });
+    const late = slow(18_000, 0);
+    const a = qwen(late).call({ ...turn, timeoutMs: 20_000 });
+    await vi.advanceTimersByTimeAsync(18_000);
+    expect((await a).stopReason).toBe('max_tokens');
+    expect(late.raw).toHaveLength(1);
+
+    const s = server({ think: [99_999] });
+    const orig = s.fetchImpl;
+    s.fetchImpl = ((u: string, i: RequestInit) => (s.raw.length === 1
+      ? new Promise((_, rej) => i.signal!.addEventListener('abort', () => rej(Object.assign(new Error('aborted'), { name: 'AbortError' }))))
+      : new Promise((r) => setTimeout(r, 8_000)).then(() => orig(u as never, i)))) as never;
+    const b = qwen(s).call({ ...turn, timeoutMs: 20_000 });
+    let done = false;
+    void b.then(() => { done = true; });
+    await vi.advanceTimersByTimeAsync(19_900);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await b).toMatchObject({ secondTry: 'failed' });
+  });
+
+  it('a second try that breaks off while she speaks is a broken answer, not silence', async () => {
+    const s = server({ think: [99_999], refuse: (_b, n) => (n === 2 ? new Response(new ReadableStream({
+      pull(c) {
+        if (!(this as { sent?: boolean }).sent) { (this as { sent?: boolean }).sent = true; c.enqueue(new TextEncoder().encode(ev({ choices: [{ delta: { content: 'so I was' } }] }))); } else c.error(new Error('terminated'));
+      },
+    })) : null) });
+    let heard = '';
+    await expect(qwen(s).call({ ...turn, onTextDelta: (d) => void (heard += d) })).rejects.toThrow('terminated');
+    expect(heard).toBe('so I was');
+    expect(s.raw).toHaveLength(2);
+  });
+});
+
+describe('surface_error model_id on OpenRouter', () => {
+  const id = (model: string) => surfaceModelProps('local', true, { provider: 'openrouter', provider_config: { openrouter: { model } } }, { openrouter: 'anthropic/claude-haiku-4.5' }).model_id;
+  it('is the id once the public catalogue knows it, never one it does not', async () => {
+    expect(id(FLASH.id)).toBe('custom');
+    for (const model of [FLASH.id, 'jane-doe/my-secret-model', `${FLASH.id}@preset/jane`]) {
+      const s = server({ think: [30], info: FLASH });
+      await loaded(s, compat(s, 'openrouter', model, OR));
+    }
+    expect(id(FLASH.id)).toBe(FLASH.id);
+    expect(id('jane-doe/my-secret-model')).toBe('custom');
+    expect(id(`${FLASH.id}@preset/jane`)).toBe('custom');
   });
 });

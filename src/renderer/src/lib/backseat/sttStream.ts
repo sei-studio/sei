@@ -20,6 +20,15 @@
  *                     Whisper (bounded by STT_FLUSH_WAIT_MS, the spec's "wait
  *                     a few milliseconds for the stt to catch up"), then
  *                     return the window's text.
+ *
+ * Ahead of the player's answer (261228, T843). Their own tick used to ask for
+ * the flush once their words were ready, and then waited for it. Now
+ * flushAhead() asks when they stop talking, so it runs while their words are
+ * being transcribed. It transcribes a COPY of the audio pending so far: the
+ * rolling chunk goes on as if nothing had happened, and replaces the copy's
+ * text when it lands. The echo gate reads the same ring, so the copy stays
+ * out of its first look (textAround) until someone asks for a flush, or until
+ * the chunk itself would have been read by then.
  */
 
 import {
@@ -30,6 +39,7 @@ import {
   TICK_TRANSCRIPT_MAX_CHARS,
   TICK_TRANSCRIPT_MS,
   TRANSCRIPT_KEEP_MS,
+  USER_STT_FLUSH_WAIT_MS,
 } from '../../../../shared/backseatIpc';
 import { rmsDb } from './pcm';
 import { whisperMirrorFirst } from '../voice/mirrorPref';
@@ -62,6 +72,21 @@ const STT_JOB_CEILING_MS = 90_000;
 /** Worker replacements per session before the stream gives up for good. */
 const STT_MAX_RESPAWNS = 2;
 
+/** flushAhead() at a pause that may only be mid-sentence: at most one in this
+ *  long, because each is a whole Whisper pass beside a running game. The end
+ *  of an utterance always gets its own. */
+const AHEAD_MIN_GAP_MS = 1_500;
+
+/** 261228 (T843): how the player's own tick got its transcript. */
+export interface PlayerFlush {
+  /** 'skipped' = the screen's sound was already read through the end of their
+   *  speech; 'settled' = it was within the wait; 'timeout' = it was not. */
+  how: 'skipped' | 'settled' | 'timeout';
+  /** How long before the tick the pass covering their speech had started.
+   *  Absent when none had. */
+  leadMs?: number;
+}
+
 export interface SttStream {
   /** Feed normalized PCM: mono Float32 at STT_SAMPLE_RATE. */
   push(pcm: Float32Array): void;
@@ -71,11 +96,32 @@ export interface SttStream {
    *  what is already transcribed without waiting. `onWait` (261225, T796,
    *  reply_latency only) hears how a flush that did wait ended: 'settled'
    *  (the tail was judged, or there was nothing to judge) or 'timeout' (the
-   *  bound ran out first). Not called when no wait was asked for. */
-  tickTranscript(maxWaitMs?: number, onWait?: (how: 'settled' | 'timeout') => void): Promise<string>;
+   *  bound ran out first). Not called when no wait was asked for.
+   *  `through` (261228): only the audio up to this wall-clock time matters. A
+   *  pass that covers it is waited for alone, or not at all once it is done. */
+  tickTranscript(
+    maxWaitMs?: number,
+    onWait?: (how: 'settled' | 'timeout') => void,
+    through?: number,
+  ): Promise<string>;
+  /**
+   * 261228 (T843): the player stopped talking at `speechEnd`; start reading
+   * the tail now. Never waits. `closed`: their utterance is over (false = a
+   * pause they may talk on after).
+   */
+  flushAhead(speechEnd: number, closed: boolean): void;
+  /**
+   * 261228 (T843): the transcript for the player's own tick. A pass covering
+   * their speech (up to `speechEnd`) that flushAhead() started has had its wait
+   * while their words were transcribed, so it seldom costs the answer anything
+   * (waitFor). With none under way, or a typed line (no `speechEnd`), it is as
+   * before: flush now, wait up to USER_STT_FLUSH_WAIT_MS.
+   */
+  playerTranscript(speechEnd: number | undefined, onFlush?: (f: PlayerFlush) => void): Promise<string>;
   /** Echo gate (260807): every segment overlapping [t0, t1], joined. Reads
    *  what has been chewed so far — no flush, no cap; the gate compares words,
-   *  it does not ship them to a model. */
+   *  it does not ship them to a model. A flushAhead() nobody has asked for yet
+   *  is left out (see the header). */
   textAround(t0: number, t1: number): string;
   /**
    * 260925 act: wall-clock ms up to which the share audio has been JUDGED
@@ -154,6 +200,34 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
   let flushArmed = false;
   /** Resolvers waiting on the CURRENT dispatch (the flush path). */
   let settleWaiters: Array<() => void> = [];
+  /** 261228: resolvers waiting only for the audio up to `through`. */
+  let coverWaiters: Array<{ through: number; done: () => void }> = [];
+
+  /** One Whisper pass: the end of its audio, and when it started. */
+  interface Pass {
+    t1: number;
+    startedAt: number;
+    /** flushAhead()'s copy, not the rolling chunk itself. */
+    copy: boolean;
+  }
+  /** The pass in flight, and the last rolling chunk that landed. */
+  let inflight: Pass | null = null;
+  let lastChunk: Pass | null = null;
+  /** How long the last answered pass took: about what the next one will. */
+  let lastPassMs = 0;
+
+  /** The newest flushAhead() pass, once it answered: provisional text for
+   *  audio the rolling chunk still holds. Dropped when that chunk lands. */
+  let ahead: (Pass & TranscriptSegment & { landedAt: number }) | null = null;
+  /** flushAhead() was asked for and has not started: a pass is in flight, or
+   *  the tail is still too short. */
+  let aheadWanted = false;
+  /** The ahead text a flush has asked for: part of the transcript from then
+   *  on, like any flushed tail. */
+  let aheadSeen: TranscriptSegment | null = null;
+  /** A flush asked while it was still running: it is seen when it lands. */
+  let aheadAsked = false;
+  let aheadAt = 0;
   /** See SttStream.judgedThrough. */
   let judgedUntil = 0;
   const judged = (t: number): void => {
@@ -180,7 +254,10 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
     jobTimers = [];
     waiters.clear();
     busy = false;
+    inflight = null;
     flushArmed = false;
+    aheadWanted = false;
+    keepAhead(); // the chunk that would have replaced it may be the one that died
     if (respawn && !dead && respawns < STT_MAX_RESPAWNS) {
       respawns++;
       console.warn(`[sei] backseat stt worker replaced (${reason}), ${respawns}/${STT_MAX_RESPAWNS}`);
@@ -192,6 +269,7 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
       pendingSamples = 0;
     }
     settle();
+    wakeCovered(true);
   }
 
   const pendingMs = (): number => (pendingSamples / STT_SAMPLE_RATE) * 1000;
@@ -202,13 +280,64 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
     for (const resolve of w) resolve();
   }
 
-  function dispatch(): void {
+  const judgedThrough = (): number => Math.max(judgedUntil, ahead?.t1 ?? 0);
+
+  /** Release whoever waited only for audio that has been judged by now. */
+  function wakeCovered(all = false): void {
+    const through = judgedThrough();
+    const done = coverWaiters.filter((w) => all || w.through <= through);
+    if (!done.length) return;
+    coverWaiters = coverWaiters.filter((w) => !done.includes(w));
+    for (const w of done) w.done();
+  }
+
+  /** The chunk that would have replaced the ahead text will not: keep it. */
+  function keepAhead(): void {
+    if (!ahead) return;
+    if (ahead.text) {
+      pushSegment(segments, { t0: ahead.t0, t1: ahead.t1, text: ahead.text }, Date.now(), TRANSCRIPT_KEEP_MS);
+    }
+    judged(ahead.t1);
+    ahead = aheadSeen = null;
+  }
+
+  /** The rolling audio [t0, t1] was judged: ahead text for it is superseded.
+   *  Unless it is older than all of it (audio trimmed at MAX_PENDING_MS). */
+  function chunkJudged(t0: number, pass: Pass): void {
+    if (ahead && t0 >= ahead.t1) keepAhead();
+    ahead = aheadSeen = null;
+    lastChunk = pass;
+    judged(pass.t1);
+  }
+
+  /** The ring as readers see it. `asked` false = the echo gate's first look:
+   *  it must find what it would have found without flushAhead(), so the ahead
+   *  text shows once the rolling chunk holding the same audio is due. */
+  function readable(asked: boolean): TranscriptSegment[] {
+    if (!ahead) return segments;
+    const due = Date.now() >= ahead.t0 + STT_CHUNK_MS + (ahead.landedAt - ahead.startedAt);
+    const seen = asked || due ? ahead : aheadSeen;
+    return seen?.text ? [...segments, seen] : segments;
+  }
+
+  function aheadLanded(pass: Pass, t0: number, text: string): void {
+    ahead = { ...pass, t0, text, landedAt: Date.now() };
+    if (aheadAsked) aheadSeen = ahead;
+    aheadAsked = false;
+  }
+
+  /** `copy` = flushAhead(): transcribe what is pending and leave it pending. */
+  function dispatch(copy = false): void {
     const frames = pending;
     const samples = pendingSamples;
     const t0 = pendingStartedAt;
     const t1 = Date.now();
-    pending = [];
-    pendingSamples = 0;
+    const pass: Pass = { t1, startedAt: t1, copy };
+    aheadWanted = false; // either way this pass covers what it was wanted for
+    if (!copy) {
+      pending = [];
+      pendingSamples = 0;
+    }
 
     const audio = new Float32Array(samples);
     let off = 0;
@@ -220,12 +349,17 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
     // Silence never reaches the worker; the empty segment is simply not added.
     if (!worker || !ready || rmsDb(audio) < ENERGY_FLOOR_DB) {
       // Silence is a judgement; audio with no model to hear it is not.
-      if (samples && rmsDb(audio) < ENERGY_FLOOR_DB) judged(t1);
-      settle();
+      if (samples && rmsDb(audio) < ENERGY_FLOOR_DB) {
+        if (copy) aheadLanded(pass, t0, '');
+        else chunkJudged(t0, pass);
+      }
+      if (!copy) settle();
+      wakeCovered();
       return;
     }
 
     busy = true;
+    inflight = pass;
     const id = nextId++;
     // 261121: a slow job releases the tick waiting on it, NOT the stream.
     // This used to clear `busy` here too, so a Whisper that ran slower than
@@ -252,8 +386,15 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
       clearTimeout(ceiling);
       jobTimers = [];
       busy = false;
-      if (text) pushSegment(segments, { t0, t1, text }, Date.now(), TRANSCRIPT_KEEP_MS);
-      judged(t1);
+      inflight = null;
+      lastPassMs = Date.now() - pass.startedAt;
+      if (copy) {
+        aheadLanded(pass, t0, text);
+      } else {
+        chunkJudged(t0, pass);
+        if (text) pushSegment(segments, { t0, t1, text }, Date.now(), TRANSCRIPT_KEEP_MS);
+      }
+      wakeCovered();
       if (flushArmed) {
         // A tick is waiting on the tail that piled up behind this job.
         flushArmed = false;
@@ -263,7 +404,7 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
       settle();
       // Audio kept arriving while we transcribed; if a whole chunk piled up,
       // keep the pipeline hot rather than waiting for the next push().
-      maybeDispatch(false);
+      pump();
     });
     worker.postMessage({ type: 'transcribe', id, audio }, [audio.buffer]);
   }
@@ -294,6 +435,81 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
     }
   }
 
+  /** What the audio so far calls for: a full rolling chunk, else the ahead
+   *  pass that was waiting for the worker or for enough audio. */
+  function pump(): void {
+    maybeDispatch(false);
+    if (aheadWanted && !busy && !dead && pendingMs() >= STT_MIN_FLUSH_MS) dispatch(true);
+  }
+
+  /** A pass whose audio reaches `through`: a landed one, else the one running. */
+  function passCovering(through: number): Pass | null {
+    for (const p of [ahead, lastChunk, inflight]) if (p && p.t1 >= through) return p;
+    return null;
+  }
+
+  /**
+   * How long the player's tick waits for a pass that is still running. One that
+   * runs only because it was started early has USER_STT_FLUSH_WAIT_MS from its
+   * start: without the head start it would begin now, so past that the tick
+   * would have left without it too. The rolling chunk, an early pass that holds
+   * it up, and one the echo gate has already waited on keep the whole wait,
+   * because their words did make the tick before; except when the pass cannot
+   * land in time at the speed of the last one.
+   */
+  function waitFor(pass: Pass, now: number): number {
+    const early = pass.copy && !aheadAsked && now < pendingStartedAt + STT_CHUNK_MS;
+    if (early) return Math.max(0, pass.startedAt + USER_STT_FLUSH_WAIT_MS - now);
+    return pass.startedAt + lastPassMs > now + USER_STT_FLUSH_WAIT_MS ? 0 : USER_STT_FLUSH_WAIT_MS;
+  }
+
+  async function transcript(
+    maxWaitMs: number,
+    onWait?: (how: 'settled' | 'timeout') => void,
+    through?: number,
+  ): Promise<string> {
+    aheadAsked = aheadWanted || inflight?.copy === true;
+    // Bounded wait: let the current job finish and the tail go through, but
+    // never hold a tick longer than STT_FLUSH_WAIT_MS past its trigger.
+    const waitMs = Math.max(0, Math.min(maxWaitMs, STT_FLUSH_WAIT_MS));
+    const report = (how: 'settled' | 'timeout'): void => {
+      try {
+        onWait?.(how);
+      } catch {
+        /* telemetry never holds a tick */
+      }
+    };
+    if (waitMs > 0 && through !== undefined && judgedThrough() >= through) {
+      report('settled');
+    } else if (waitMs > 0) {
+      await new Promise<void>((resolve) => {
+        const waiter = (): void => {
+          clearTimeout(timer);
+          report('settled');
+          resolve();
+        };
+        // On timeout the waiter leaves the list too: with one job allowed in
+        // flight, a slow Whisper can hold the list open for a long time.
+        const timer = setTimeout(() => {
+          settleWaiters = settleWaiters.filter((w) => w !== waiter);
+          coverWaiters = coverWaiters.filter((w) => w.done !== waiter);
+          report('timeout');
+          resolve();
+        }, waitMs);
+        // A pass covering all that matters is running, or next in line: wait
+        // for it alone, not for the sound that came in since.
+        if (through !== undefined && inflight && (inflight.t1 >= through || aheadWanted)) {
+          coverWaiters.push({ through, done: waiter });
+          return;
+        }
+        settleWaiters.push(waiter);
+        maybeDispatch(true);
+      });
+    }
+    aheadSeen = ahead;
+    return windowText(readable(true), Date.now(), TICK_TRANSCRIPT_MS, TICK_TRANSCRIPT_MAX_CHARS);
+  }
+
   spawn();
 
   return {
@@ -311,48 +527,40 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
         pendingSamples -= droppedFrame.length;
         pendingStartedAt += (droppedFrame.length / STT_SAMPLE_RATE) * 1000;
       }
-      maybeDispatch(false);
+      pump();
     },
 
-    async tickTranscript(
-      maxWaitMs: number = STT_FLUSH_WAIT_MS,
-      onWait?: (how: 'settled' | 'timeout') => void,
-    ): Promise<string> {
-      // Bounded wait: let the current job finish and the tail go through, but
-      // never hold a tick longer than STT_FLUSH_WAIT_MS past its trigger.
-      const waitMs = Math.max(0, Math.min(maxWaitMs, STT_FLUSH_WAIT_MS));
-      const report = (how: 'settled' | 'timeout'): void => {
-        try {
-          onWait?.(how);
-        } catch {
-          /* telemetry never holds a tick */
-        }
-      };
-      if (waitMs > 0) await new Promise<void>((resolve) => {
-        const waiter = (): void => {
-          clearTimeout(timer);
-          report('settled');
-          resolve();
-        };
-        // On timeout the waiter leaves the list too: with one job allowed in
-        // flight, a slow Whisper can hold the list open for a long time.
-        const timer = setTimeout(() => {
-          settleWaiters = settleWaiters.filter((w) => w !== waiter);
-          report('timeout');
-          resolve();
-        }, waitMs);
-        settleWaiters.push(waiter);
-        maybeDispatch(true);
-      });
-      return windowText(segments, Date.now(), TICK_TRANSCRIPT_MS, TICK_TRANSCRIPT_MAX_CHARS);
+    tickTranscript: (maxWaitMs = STT_FLUSH_WAIT_MS, onWait, through) => transcript(maxWaitMs, onWait, through),
+
+    flushAhead(speechEnd: number, closed: boolean): void {
+      if (dead || !worker || !ready || passCovering(speechEnd)) return;
+      const now = Date.now();
+      if (!closed && now - aheadAt < AHEAD_MIN_GAP_MS) return;
+      aheadAt = now;
+      aheadWanted = true;
+      pump();
     },
 
-    judgedThrough(): number {
-      return judgedUntil;
+    async playerTranscript(speechEnd, onFlush): Promise<string> {
+      const pass = speechEnd === undefined ? null : passCovering(speechEnd);
+      const now = Date.now();
+      const lead = pass ? Math.max(0, now - pass.startedAt) : undefined;
+      const flush: PlayerFlush = { how: 'timeout', ...(lead !== undefined ? { leadMs: lead } : {}) };
+      if (speechEnd !== undefined && judgedThrough() >= speechEnd) flush.how = 'skipped';
+      const waitMs = flush.how === 'skipped' ? 0 : pass ? waitFor(pass, now) : USER_STT_FLUSH_WAIT_MS;
+      const text = await transcript(waitMs, (how) => (flush.how = how), speechEnd);
+      try {
+        onFlush?.(flush);
+      } catch {
+        /* telemetry never holds a tick */
+      }
+      return text;
     },
+
+    judgedThrough,
 
     textAround(t0: number, t1: number): string {
-      return segments
+      return readable(false)
         .filter((s) => s.t1 >= t0 && s.t0 <= t1)
         .map((s) => s.text.trim())
         .filter(Boolean)
@@ -368,7 +576,11 @@ export function createSttStream(opts: { language?: string } = {}): SttStream {
       waiters.clear();
       pending = [];
       pendingSamples = 0;
+      inflight = null;
+      ahead = aheadSeen = null;
+      aheadWanted = false;
       settle();
+      wakeCovered(true);
       segments.length = 0;
     },
   };

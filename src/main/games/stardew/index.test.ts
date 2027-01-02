@@ -45,7 +45,7 @@ describe('stardew game module', () => {
     await writeFile(path.join(root, 'home', 'stardewvalley.targets'), `<Project><PropertyGroup><GamePath>${game}</GamePath></PropertyGroup></Project>`);
     const env: StardewInstallEnv = {
       platform: 'linux', home: path.join(root, 'home'), readRegistry: async () => null, getPackRoot: async () => root,
-      tmpDir: () => root, fetch: (i, o) => fetch(i, o), smapiSources: () => [], runInstaller: async () => ({ stdout: '', stderr: '' }), now: () => Date.now(),
+      tmpDir: () => root, fetch: (i, o) => fetch(i, o), smapiSources: () => [], smapiSha256: null, runInstaller: async () => ({ stdout: '', stderr: '' }), now: () => Date.now(),
     };
     const mod = createStardewGameModule({ env, intervalMs: 60_000, logger: { info: () => {}, warn: () => {} } });
     const updates: string[] = [];

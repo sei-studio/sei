@@ -196,6 +196,7 @@ The detailed notes for each area live in `docs/agents/`. This file stays short s
 | [`docs/agents/in-app-fullscreen.md`](docs/agents/in-app-fullscreen.md) | In-app fullscreen for game surfaces |
 | [`docs/agents/party-slots.md`](docs/agents/party-slots.md) | Party cap (4 slots), the Free a slot hint on every party-full surface, its analytics |
 | [`docs/agents/playtime.md`](docs/agents/playtime.md) | Playtime page: Sei / ChatGPT / My keys tabs, switching, usage ledger and spend alert, Sei voices on the ChatGPT plan, analytics |
+| [`docs/agents/cloud-route.md`](docs/agents/cloud-route.md) | The second address of the Sei cloud when api.sei.gg stalls: when it switches, what is sent again, analytics |
 | [`docs/agents/persona-moderation.md`](docs/agents/persona-moderation.md) | Persona moderation for Sei cloud: the gate every cloud surface calls, the flagged popup, verdict store, analytics |
 | [`docs/agents/build-release.md`](docs/agents/build-release.md) | Build and release: CI, signing, notarization, feeds, rollout |
 | [`scripts/quality-eval/README.md`](scripts/quality-eval/README.md) | Companion quality evals: scorecard, rotating user characters (verify fixes on characters they were not tuned on), judges |
@@ -261,7 +262,8 @@ languages from `src/shared/addedLanguageCopy.ts`.
 - `ui_language` is per profile, and signing in moves to another profile.
   `src/main/profile/carrySettings.ts` gives a profile without one the
   signed-out profile's language (sign-in) or the system one (sign-out, account
-  to account), and carries an analytics opt-out. Any other setting made before
+  to account), and carries an analytics opt-out made signed out (261227).
+  Accepting new terms never clears an opt-out (270101). Any other setting made before
   signing in is not carried.
 - Fonts: under a ja or zh UI, `--sans` puts the OS CJK face FIRST
   (`--sans-ja` / `--sans-zh` in tokens.css, `html:lang()` rules), so Latin
@@ -417,7 +419,9 @@ range (`A–Z`), never as prose punctuation.
   Main's own import (`app_import_start` to `app_imported`, boot.ts) holds
   only what the boot path runs (261223, T780): supabase-js loads with the
   first client (`auth/supabaseSdk.ts`, the boot-scope step, after the
-  window); the LLM providers, ChatGPT session, web tools, continuity, the
+  window; a build ships it as one file in app.asar, 261231, because every
+  file under node_modules is unpacked and opened one by one:
+  `scripts/lib/supabaseBundle.mjs`); the LLM providers, ChatGPT session, web tools, continuity, the
   cast pipeline and the DST/Stardew install code load on first use. A
   static import of a feature module from index.ts, ipc.ts or
   botSupervisor.ts puts its whole graph back in front of the window

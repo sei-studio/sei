@@ -198,6 +198,7 @@
 
 /* Real buttons (pencil/tick, mute, captions) — never a drag region. */
 .chromeBtn {
+  position: relative;
   color: rgba(127, 176, 255, 0.95);
   cursor: pointer;
   -webkit-app-region: no-drag;
@@ -213,6 +214,17 @@
   background: rgba(127, 176, 255, 0.3);
   color: #ffffff;
   border-color: rgba(127, 176, 255, 0.95);
+}
+
+/* No sound comes from the mic (261228): a dot on the mute button. */
+.chromeBtnDot {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--red);
 }
 
 /* Hold-to-drag button: holding it streams a window-move to main

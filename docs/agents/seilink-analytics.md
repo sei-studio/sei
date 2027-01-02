@@ -180,9 +180,9 @@ per app run.
 
 | phase | When | Props | Answers |
 |---|---|---|---|
-| `requested` | the first POST /anima/v1/request for her this run | trigger `move_in_sheet`/`editor`/`host_start`/`host_restore`/`portrait_changed`, state (the proxy's first answer), created (this call queued a new bake), fetch (261124: this run downloads a ready look; false = bake only, the move-in sheet before she is chosen), request_ms (261129: the first answer's round trip; the proxy queues the bake and wakes a worker before answering) | How often WorldLink opens lead to a bake |
+| `requested` | the first POST /anima/v1/request for her this run | trigger `editor`/`host_start`/`host_restore`/`portrait_changed` (and `move_in_sheet` from builds before 261227: see below), state (the proxy's first answer), created (this call queued a new bake), fetch (builds from 261124 to 261227 only: false = bake only, the move-in sheet before she is chosen), request_ms (261129: the first answer's round trip; the proxy queues the bake and wakes a worker before answering) | How often using her in WorldLink leads to a bake |
 | `ready` | her face set is on disk and in use | trigger, from_cache (no bake was waited on), source `disk`/`cloud_cache`/`baked`, wait_ms (from the request), bytes (261124: downloaded for this look, 0 = it was on disk or another run fetched it), pack_format (`1` pack.zip WebP / `2` pack2 AVIF / `alt` a format 1 pack already on disk was kept), pack_mb?; 261129 (T581) the split of wait_ms: request_ms (first answer), bake_ms (first answer to the answer that said ready: the cloud bake plus poll lag, 0 when it was ready at once), polls (status polls this run made), download_ms? + install_ms? (only when this run downloaded: the transfer, then sha256 check + unzip + writes). Not on the `disk` fast path | How long people wait for her look; storage egress per look (sum `bytes`) |
-| `held` | 261124: a bake-only run (move-in sheet) found her look ready and did NOT download it; a later fetch trigger (her host starting, the editor) downloads it | trigger, wait_ms, skipped_bytes? (the size it would have downloaded) | Egress saved for companions people look at but never move in |
+| `held` | builds before 261227 only (nothing sends it any more). 261124: a bake-only run (move-in sheet) found her look ready and did NOT download it; a later fetch trigger (her host starting, the editor) downloads it | trigger, wait_ms, skipped_bytes? (the size it would have downloaded) | Egress saved for companions people look at but never move in |
 | `deferred` | the proxy held the bake | reason `budget`/`user_cap`, trigger, wait_ms | Budget switch and weekly cap hits |
 | `cutout` | 261118: no face to animate, but the cloud cut her figure out cleanly; the PNG is on disk and in use (instead of `no_pack`) | trigger, source `disk`/`cloud_cache`/`baked`, wait_ms, bytes (261124, as on `ready`), cutout_kb?, request_ms, bake_ms, polls, download_ms?, install_ms? (261129, as on `ready`) | How many uploaded looks get a clean figure without a face set |
 | `no_pack` | her portrait cannot become a face set or a cut-out (final for that portrait; since 261118 only an unusable picture) | trigger, wait_ms | Portraits that stay on the in-app fallback |
@@ -190,6 +190,19 @@ per app run.
 | `unavailable` | the proxy will not bake her | reason `not_configured`/`no_portrait`/`portrait_unreadable`/`moderation`/`not_found` (no cloud row)/`forbidden`, trigger | Characters that cannot get a look |
 | `skipped` | nothing was asked | reason `offline`/`signed_out`, trigger | Signed-out and offline WorldLink use |
 | `shown` | a RoomAvatar settled on a kind | avatar_kind `live2d`/`rig`/`facepack`/`cutout` (261118, the cloud cut-out)/`portrait`/`placeholder`, surface `desktop`/`editor`, anima_state `idle`/`preparing`/`ready`; for live2d (261122, `live2dManifestShape`) l2d_ids `standard`/`remapped`/`unknown`, l2d_mouth, l2d_blink (bools), l2d_gaze `eyes_head`/`eyes`/`head`/`none`, l2d_expr_usable, l2d_expr_noop (counts). Shape only, never ids or names | What people actually see; how many imported models get a mouth, blink and gaze |
+
+261227: opening the move-in sheet no longer asks for her
+look, so nothing has trigger `move_in_sheet` or phase `held` any more. When
+comparing with older builds:
+
+- `requested` counts companions who were used, not sheets opened (that is
+  `seilink_movein_sheet` action `shown`). Expect fewer `requested`, `created`
+  and `deferred`; the bakes that were for a sheet now come as `host_start`.
+- `wait_ms` on `ready` / `cutout` starts at the host start for them, so it is
+  close to what the player waits. What they waited is `seilink_entrance`
+  wait_ms (and `seilink_intro_link` for the first link), before and after.
+- `seilink_intro_link` anima_start is mostly `none` or `requesting` for a first
+  bake, no longer `queued` / `running`: nothing had started before the intro.
 
 ## Room editor
 
@@ -223,13 +236,36 @@ Main-side, `src/shared/openAtLogin.ts` lists the closed sets.
 
 | Event | When | Props | Answers |
 |---|---|---|---|
-| `seilink_login_item_changed` | the setting changed: by the user (`setup`/`settings`) or found off in the OS at launch (`os`). `setup` is the step after the guided room setup (261107, preselected on: enabled true = the default kept, false = "Not now"); builds before it sent `move_in` (the move-in sheet switch, retired) | enabled, surface `setup`/`settings`/`os`, ok, platform | Opt-in rate per surface, how often people turn it off in the OS |
+| `seilink_login_item_changed` | the setting changed: by the user (`setup`/`settings`) or found off in the OS at launch (`os`). `setup` is the step after the guided room setup (261107, preselected on: enabled true = the default kept, false = "Not now"); builds before it sent `move_in` (the move-in sheet switch, retired). 261231 (T884): `moved_out` = Sei switched it off because the last companion left (only when it was on from `setup`), `moved_in` = on again with the next one; leave both out of opt-in rates | enabled, surface `setup`/`settings`/`os`/`moved_out`/`moved_in`, ok, platform | Opt-in rate per surface, how often people turn it off in the OS, how often it went off with the last companion |
 | `seilink_login_item_failed` | registering, removing or reading the item threw, or the read-back did not match | failure_class `register_threw`/`unregister_threw`/`read_threw`/`readback_mismatch`/`requires_approval`/`not_found`, phase `set`/`sync`, enabled, platform, 261110: os_state `on`/`off`/`disabled`/..., launch_items (count, 9 = 9 or more), target_kind `velopack_stub`/`velopack_current`/`exe` (Windows) | Does registration work per OS |
-| `seilink_login_launch` | a login launch after its startup restore | outcome `room`/`nothing_to_show` (quiet quit), opened (the window was shown before that) | Do login launches bring her back |
+| `seilink_login_launch` | a login launch after its startup restore | outcome `room`/`nothing_to_show` (quiet quit), opened (the window was shown before that). 261230 (T868): reason (with `nothing_to_show`, below), failure_class (`SeilinkHostFailure`, with `unavailable`/`failed_to_start`), retried (true: the restore threw once and was run again). 261231 (T884): set_by `setup`/`settings`/`unknown` (switched on before Sei kept who did it; missing = the setting is off). `closed_by_player` with `setup` should go to about zero | Do login launches bring her back, and why not |
 | `seilink_login_launch_opened` | a login launch's window first shown | via `room`/`dock`/`second_launch`/`other`, after_ms | Do people open Sei from her room after a login |
 
 `app_opened` carries `login_launch` (true for a login launch), so normal and
 login starts can be told apart.
+
+`seilink_login_launch.reason` (`LOGIN_EMPTY_REASONS`, worked out in
+`main/seilink/emptyStart.ts`; builds before 261230 send none):
+
+| reason | Nothing was shown because |
+|---|---|
+| `closed_by_player` | she was moved out from the app or the dock |
+| `character_removed` | she was deleted or left the library (the sign-in ownership sweep included) |
+| `character_missing` | a start (this one or an earlier one) found her file gone, with no removal seen |
+| `link_failed` | the first-link intro failed and was closed |
+| `settings_reset` | "Reset settings" on the safe-mode screen |
+| `cleared_earlier` | the move-in was cleared by a build that did not keep why |
+| `settings_recovered` | this start found config.json damaged, and what it recovered has no room |
+| `not_signed_in` | the signed-out profile is active and has no room; an account's profile on this computer has one |
+| `other_profile` | this account has no room; another profile on this computer has one |
+| `no_saved_room` | no move-in was ever saved on this profile, nor on another one here |
+| `unavailable` | WorldLink cannot run on this install |
+| `failed_to_start` | her host gave up before the launch was judged |
+| `restore_error` | the restore threw, twice |
+| `timed_out` | an account switch or the restore was still running at the limit |
+
+The first five come from the main-owned UserConfig key
+`seilink_move_out_reason`, written when the move-in is cleared.
 
 ## Room display (261206, T631)
 

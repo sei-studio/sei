@@ -29,8 +29,9 @@ import {
 import { readdir, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ciMark, pidAlive, userDataInstallId, velopackInstalled, velopackLog } from './velopackBoot';
+import { ciMark, ensureVelopackLoaded, pidAlive, userDataInstallId, velopackInstalled, velopackLog } from './velopackBoot';
 import { noteNeutralExit } from './bootContext';
+import { systemErrorCode } from './errorFacts';
 import { bundleRequire } from './bundleRequire';
 import { markStartup } from './startupMarks';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
@@ -628,7 +629,11 @@ async function installVelopack(nsis: NsisInstall, deps: MigrationDeps): Promise<
     void capture('velopack_migration', {
       phase: 'failed',
       attempt: decision.attempt,
-      error: error.slice(0, 80),
+      // Codes only: the message of a failed start can hold a path with the
+      // account name. The text itself is in the log and the state file.
+      error: migrationErrorClass(error),
+      error_code: systemErrorCode(error) ?? undefined,
+      exit_code: Number(/^setup exit (-?\d+)$/.exec(error)?.[1] ?? NaN) || undefined,
       stage,
       download_ms: downloadMs,
       total_ms: Date.now() - t0,
@@ -878,6 +883,12 @@ export function scheduleVelopackMigration(deps: MigrationDeps): void {
   if (!active) return;
   if (velopackInstalled()) {
     setTimeout(() => {
+      // T870: velopackInstalled() may rest on the files alone so far. The NSIS
+      // copy goes only once Velopack itself has loaded here.
+      if (!ensureVelopackLoaded()) {
+        log('Velopack does not load in this copy; keeping the NSIS copy');
+        return;
+      }
       void removeNsisCopy().catch((err) => log(`cleanup failed: ${(err as Error).message}`));
     }, delay(CLEANUP_DELAY_MS)).unref?.();
     return;

@@ -40,7 +40,7 @@ export const FAIL_REASONS = [
   'error',
 ] as const;
 /** Mirrors LLM_ERROR_CLASSES in src/bot/brain/actionStats.js. */
-export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'model', 'other'] as const;
+export const LLM_ERROR_CLASSES = ['429', '401', '402', '5xx', 'timeout', 'model', 'refusal', 'other'] as const;
 
 const COUNTER_KEYS = [
   'llm_turns',
@@ -122,6 +122,47 @@ const COUNTER_KEYS = [
   'action_result_mismatch_give',
 ] as const;
 
+/**
+ * 261231 (T891): a model on the player's computer (bot actionStats noteOllama;
+ * values from Ollama's own /api/ps, /api/version and response timings). Sent
+ * as `ollama_<key>` on provider_kind ollama only; a missing one is left out,
+ * so "not measured" never reads as 0.
+ *   num_ctx      context size of the session (the last one used)
+ *   ctx_grows    times it had to grow, each one a reload of the model
+ *   ctx_over     requests that did not fit at all and were not sent or refused
+ *   vram_pct     share of the model in graphics memory, 0-100
+ *   model_mb     what the loaded model takes in memory, context included
+ *   params_m     its parameters, in millions
+ *   warmup       WARMUP_OUTCOMES; `warmup_ms` = brain start to its end
+ *   load_ms, read_tps, write_tps   loading time and speeds of the warm-up
+ *   turn_est_ms, slow   the estimate for one answer, and the verdict (SLOW)
+ *   unfinished   player lines the model had not finished after 45 s
+ *   late_replies lines answered more than 20 s after they came in
+ */
+const OLLAMA_NUMBER_KEYS = [
+  'num_ctx', 'vram_pct', 'model_mb', 'params_m', 'warmup_ms', 'load_ms', 'read_tps', 'write_tps', 'turn_est_ms',
+] as const;
+const OLLAMA_COUNT_KEYS = ['ctx_grows', 'ctx_over', 'late_replies', 'unfinished'] as const;
+export const WARMUP_OUTCOMES = ['ok', 'timeout', 'error', 'cancelled', 'too_small'] as const;
+/** 'once' = measured too slow once and never again; 'unknown' = the warm-up showed no speed (all cached). */
+export const OLLAMA_SLOW = ['yes', 'once', 'no', 'unknown'] as const;
+
+function ollamaProps(raw: Record<string, unknown>): Record<string, string | number> {
+  const out: Record<string, string | number> = {};
+  for (const k of OLLAMA_NUMBER_KEYS) {
+    const v = raw[k];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0) out[`ollama_${k}`] = Math.round(v);
+  }
+  for (const k of OLLAMA_COUNT_KEYS) out[`ollama_${k}`] = num(raw[k]);
+  const warmup = WARMUP_OUTCOMES.find((v) => v === raw.warmup);
+  if (warmup) out.ollama_warmup = warmup;
+  const slow = OLLAMA_SLOW.find((v) => v === raw.slow);
+  if (slow) out.ollama_slow = slow;
+  const version = cleanString(raw.version, /^\d{1,4}(\.\d{1,4}){1,3}(-[a-z0-9.]{1,12})?$/, 40);
+  if (version) out.ollama_version = version;
+  return out;
+}
+
 const count = z.number().int().nonnegative().catch(0);
 
 const ActionEntrySchema = z.object({
@@ -139,6 +180,9 @@ const ActionStatsSchema = z.object({
   actions: z.record(z.string(), z.unknown()).catch({}),
   counters: z.record(z.string(), z.unknown()).catch({}),
   llm_errors: z.record(z.string(), z.unknown()).catch({}),
+  ollama: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  /** 261230 (T857): the provider's own category name of the newest refused call, never text. */
+  refusal_category: z.string().regex(/^[a-z][a-z_]{0,39}$/).optional().catch(undefined),
 });
 
 export type ActionStatsSnapshot = z.infer<typeof ActionStatsSchema>;
@@ -287,6 +331,8 @@ export function mcSessionActionsProps(
     const v = num(stats.llm_errors[c]);
     if (v > 0) out[`llm_err_${c}`] = v;
   }
+  if (stats.refusal_category) out.refusal_category = stats.refusal_category;
+  if (out.provider_kind === 'ollama' && stats.ollama) Object.assign(out, ollamaProps(stats.ollama));
   return out;
 }
 

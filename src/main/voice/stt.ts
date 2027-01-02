@@ -62,6 +62,7 @@
 import { getClient } from '../auth/supabaseClient';
 import { resolveElevenLabsRoute } from './elevenLabsKeyStore';
 import { noteCreditWall } from '../creditWall';
+import { VoiceRun } from './voiceRetry';
 import type { VoiceSttTiming } from '../../shared/ipc';
 import { encodeFlacInt16, FLAC_MIN_SAMPLES, pcmToInt16 } from './flacEncode';
 
@@ -309,58 +310,89 @@ async function fetchTranscript(
   viaProxy = false,
   flacBody = false,
 ): Promise<UpstreamTranscript> {
-  const ctrl = new AbortController();
+  // One more try when the connection breaks under the request (261231, T876):
+  // the utterance was dropped otherwise. Same deadline, see voiceRetry.ts.
+  const run = new VoiceRun({
+    surface: 'stt',
+    provider: viaProxy ? 'sei_cloud' : 'elevenlabs_key',
+    timeoutMs: STT_TIMEOUT_MS,
+  });
   // The deadline covers the BODY too (260726). Clearing it once headers landed
   // left res.json() unguarded, and the arbiter's local-empty branch awaits this
   // promise with no timeout of its own — so a half-dead socket stranded the
   // utterance forever. The payload is one small JSON object; reading it inside
   // the same window costs nothing.
-  const timeout = setTimeout(() => ctrl.abort(), STT_TIMEOUT_MS);
-  try {
+  for (;;) {
     let res: Response;
+    let release: () => void;
     try {
-      res = await fetch(url, { ...init, signal: ctrl.signal });
+      const sent = await run.send(url, init);
+      release = sent.release;
+      res = sent.res;
     } catch (err) {
+      if (run.again(err)) continue;
       throw new Error(`VOICE_STT_FAILED: ${(err as Error).message}`);
     }
-    if (viaProxy && res.headers.get(PROXY_FLAC_HEADER) === '1' && !proxyFlacRefused) proxyTakesFlac = true;
-    if (!res.ok) {
-      const body = await res.text().catch(() => '');
-      // Terminal-for-this-call statuses: retrying next utterance cannot help
-      // (auth, balance, unconfigured service) — tell the renderer to stop
-      // probing instead of paying a failed round-trip per utterance. 429 is
-      // terminal ONLY when it is the daily cap (see isDailyCap429).
-      // 261005: a proxy 402 is Sei's credit wall (credit_wall_hit).
-      if (viaProxy && res.status === 402) noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'stt' });
-      if ([401, 402, 403, 503].includes(res.status)) throw new SttUnavailable();
-      if (res.status === 429 && isDailyCap429(res, body)) throw new SttUnavailable();
-      if (flacBody && FORMAT_REJECT_STATUSES.includes(res.status)) {
-        console.warn(`[sei/voice] stt flac refused (${res.status}), resending wav: ${body.slice(0, 200)}`);
-        throw new SttFormatRejected();
+    try {
+      return await readTranscript(res, run, viaProxy, flacBody);
+    } catch (err) {
+      if (err instanceof SttBodyBroken) {
+        if (run.again(err.cause, 'body')) continue;
+        throw new Error(`VOICE_STT_FAILED: ${(err.cause as Error).message}`);
       }
-      console.warn(`[sei/voice] stt upstream ${res.status}: ${body.slice(0, 200)}`);
-      throw new Error(`VOICE_STT_FAILED: status ${res.status}`);
+      throw err;
+    } finally {
+      release();
     }
-    let json: SttResponseBody | null;
-    try {
-      json = (await res.json()) as SttResponseBody | null;
-    } catch (err) {
-      // Truncated / aborted / non-JSON body: transient. Never a silent '',
-      // which downstream trusts as "the clip was not speech".
-      throw new Error(`VOICE_STT_FAILED: ${(err as Error).message}`);
-    }
-    const minWordLogprob = minWordLogprobOf(json);
-    return {
-      text: typeof json?.text === 'string' ? json.text : '',
-      ...(typeof json?.language_code === 'string' ? { languageCode: json.language_code } : {}),
-      ...(typeof json?.language_probability === 'number'
-        ? { languageProbability: json.language_probability }
-        : {}),
-      ...(minWordLogprob !== undefined ? { minWordLogprob } : {}),
-    };
-  } finally {
-    clearTimeout(timeout);
   }
+}
+
+/** The answer's body could not be read to its end. */
+class SttBodyBroken extends Error {}
+
+async function readTranscript(
+  res: Response,
+  run: VoiceRun,
+  viaProxy: boolean,
+  flacBody: boolean,
+): Promise<UpstreamTranscript> {
+  if (viaProxy && res.headers.get(PROXY_FLAC_HEADER) === '1' && !proxyFlacRefused) proxyTakesFlac = true;
+  if (!res.ok) {
+    const body = await res.text().catch(() => '');
+    run.refused();
+    // Terminal-for-this-call statuses: retrying next utterance cannot help
+    // (auth, balance, unconfigured service) — tell the renderer to stop
+    // probing instead of paying a failed round-trip per utterance. 429 is
+    // terminal ONLY when it is the daily cap (see isDailyCap429).
+    // 261005: a proxy 402 is Sei's credit wall (credit_wall_hit).
+    if (viaProxy && res.status === 402) noteCreditWall({ reason: 'depleted' }, { surface: 'voice', trigger: 'stt' });
+    if ([401, 402, 403, 503].includes(res.status)) throw new SttUnavailable();
+    if (res.status === 429 && isDailyCap429(res, body)) throw new SttUnavailable();
+    if (flacBody && FORMAT_REJECT_STATUSES.includes(res.status)) {
+      console.warn(`[sei/voice] stt flac refused (${res.status}), resending wav: ${body.slice(0, 200)}`);
+      throw new SttFormatRejected();
+    }
+    console.warn(`[sei/voice] stt upstream ${res.status}: ${body.slice(0, 200)}`);
+    throw new Error(`VOICE_STT_FAILED: status ${res.status}`);
+  }
+  let json: SttResponseBody | null;
+  try {
+    json = (await res.json()) as SttResponseBody | null;
+  } catch (err) {
+    // Truncated / aborted / non-JSON body: transient. Never a silent '',
+    // which downstream trusts as "the clip was not speech".
+    throw new SttBodyBroken('stt body', { cause: err });
+  }
+  run.delivered();
+  const minWordLogprob = minWordLogprobOf(json);
+  return {
+    text: typeof json?.text === 'string' ? json.text : '',
+    ...(typeof json?.language_code === 'string' ? { languageCode: json.language_code } : {}),
+    ...(typeof json?.language_probability === 'number'
+      ? { languageProbability: json.language_probability }
+      : {}),
+    ...(minWordLogprob !== undefined ? { minWordLogprob } : {}),
+  };
 }
 
 /** One line per cloud pass in the main console: raw Scribe text (tags

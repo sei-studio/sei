@@ -1,7 +1,9 @@
 import Anthropic from '@anthropic-ai/sdk'
 import { logHaikuQuery, logHaikuResponse, logHaikuError } from './log.js'
 import { applyAnthropicModelDefaults } from './llm/anthropicModelDefaults.js'
+import { applyPickedModelRules } from './llm/pickedAnthropicModel.js'
 import { applyPromptBudget, describeBudgetReport } from './llm/promptBudget.js'
+import { joinTextBlocks } from './llm/textJoin.js'
 
 /**
  * Per-call URL path for the proxy's explicit-vision route (15-02, VIS-07/D-09).
@@ -68,6 +70,38 @@ export function stampThreadCacheControl(messages) {
     return messages
   }
   return messages
+}
+
+// Anthropic refuses a request with more cache markers than this.
+const MAX_CACHE_MARKERS = 4
+
+/**
+ * 261227: a continuation call can carry five markers: the system tail, the
+ * seed's two, the thread marker above and the one loop.js puts right before
+ * the last turn's snapshot, and a sixth when the history changed further up
+ * (loop.js markBeforeChange). The seed's give way, the first one first: a
+ * marker further on covers everything before it.
+ * Returns the messages (a new array only when a marker had to go).
+ *
+ * The system tail's marker always stays: the cloud proxy leaves the system
+ * prompt and the tools out of a player's per-minute limit only while one of
+ * them carries a marker. Without it every call counted both in full, and a
+ * busy session ran into the limit.
+ */
+export function fitCacheMarkers(systemBlocks, messages) {
+  if (!Array.isArray(messages)) return messages
+  const marked = (blocks) => (Array.isArray(blocks) ? blocks.filter((b) => b?.cache_control).length : 0)
+  const over = marked(systemBlocks) + messages.reduce((n, m) => n + marked(m?.content), 0) - MAX_CACHE_MARKERS
+  if (over <= 0) return messages
+  const seed = messages[0]
+  const at = (seed?.content ?? []).flatMap((b, i) => (b?.cache_control ? [i] : []))
+  const drop = new Set(at.slice(0, over))
+  const content = seed.content.map((b, i) => {
+    if (!drop.has(i)) return b
+    const { cache_control: _omit, ...rest } = b
+    return rest
+  })
+  return [{ ...seed, content }, ...messages.slice(1)]
 }
 
 /**
@@ -246,7 +280,8 @@ export function createAnthropicClient(config) {
     // cache prefix, so the system marker covers them on continuation calls —
     // dropping their own marker there loses only the fallback for a
     // mid-session system-prefix change (mode switch), which aborts the loop
-    // anyway.
+    // anyway. 261227: a turn with a snapshot brings one more (loop.js); then
+    // one of the seed's goes (fitCacheMarkers).
     // 261013: prompt-size guard (llm/promptBudget.js). Logs a request over
     // Haiku 5.5's 100k long-prompt price tier (sent untouched), and only past
     // 90% of the model's hard context limit drops the oldest whole turns so
@@ -256,8 +291,8 @@ export function createAnthropicClient(config) {
     const budget = applyPromptBudget(sizeReq, { pinFirst: 1 })
     if (budget) console.warn(describeBudgetReport(budget, 'bot'))
     const sent = sizeReq.messages
-    const _messages = stampThreadCacheControl(sent)
-    const _tools = _messages === sent ? stampLastToolCacheControl(tools) : tools
+    const _messages = fitCacheMarkers(systemBlocks, stampThreadCacheControl(sent))
+    const _tools = sent.some((m) => m?.role === 'assistant') ? tools : stampLastToolCacheControl(tools)
     // Extended thinking: when enabled, the model emits private `thinking`
     // blocks BEFORE any text/tool_use. They are never relayed to chat but
     // MUST be preserved in conversation history when the same assistant turn
@@ -278,7 +313,9 @@ export function createAnthropicClient(config) {
     // sampling params and prefill. This is the one request builder for every
     // bot-process call (game brains, in-game voice, the compactor), so the
     // rules are applied here (see anthropicModelDefaults.js).
-    applyAnthropicModelDefaults(req)
+    // An own key runs the model picked in Playtime, which has rules of its own.
+    if (!config.anthropic.cloudMode && !modelOverride) applyPickedModelRules(req)
+    else applyAnthropicModelDefaults(req)
 
     // 260607: bound the TOTAL wall-clock of this call across the SDK's internal
     // retries. The SDK `timeout` is PER-ATTEMPT, so maxRetries×timeout (+backoff)
@@ -378,6 +415,7 @@ export function createAnthropicClient(config) {
       const content = []
       let usage = {}
       let stopReason = null
+      let stopDetails = null
       let cur = null
       let curJson = ''
       let gotStop = false
@@ -411,6 +449,7 @@ export function createAnthropicClient(config) {
           cur = null
         } else if (ev.type === 'message_delta') {
           stopReason = ev.delta?.stop_reason ?? stopReason
+          stopDetails = ev.delta?.stop_details ?? stopDetails
           if (ev.usage) usage = { ...usage, ...ev.usage }
         } else if (ev.type === 'message_stop') {
           gotStop = true
@@ -440,7 +479,7 @@ export function createAnthropicClient(config) {
         e.name = 'APIConnectionError'
         throw e
       }
-      return { content, usage, stop_reason: stopReason }
+      return { content, usage, stop_reason: stopReason, stop_details: stopDetails }
     }
 
     try {
@@ -475,12 +514,9 @@ export function createAnthropicClient(config) {
           const toolUses = content
             .filter(b => b.type === 'tool_use')
             .map(b => ({ id: b.id, name: b.name, input: b.input }))
-          const text = content
-            .filter(b => b.type === 'text')
-            .map(b => b.text)
-            .join('')
+          const text = joinTextBlocks(content)
           logHaikuResponse({ text, toolUses, usage: resp.usage, stopReason: resp.stop_reason, elapsedMs })
-          return { toolUses, text, content, usage: resp.usage, stopReason: resp.stop_reason }
+          return { toolUses, text, content, usage: resp.usage, stopReason: resp.stop_reason, ...(resp.stop_details ? { stopDetails: resp.stop_details } : {}) }
         } catch (err) {
           const elapsedMs = Date.now() - startedAt
           // Budget exhaustion: normalize to an AbortError so runIterations

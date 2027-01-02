@@ -13,6 +13,9 @@
  * (Chinese, Japanese) match anywhere in the text. When several games are
  * named, the one named first wins.
  *
+ * When nothing matches exactly, a small slip in a longer name still counts:
+ * "robox", "don't stave together" (261230). Short names (Chess, DST) stay exact.
+ *
  * A backseat game with a lookup (Roblox) also hands back what is left of the
  * text as `query`, so "Roblox Forsaken" opens the Roblox pick step searching
  * for "Forsaken". Any Roblox experience counts as Roblox, so only the word
@@ -21,6 +24,7 @@
 
 import { GAME_CATALOG } from './games';
 import { backseatGame } from './backseatGames';
+import { WATCH_GAMES, type WatchGame } from './watchGames';
 
 export interface KnownGameMatch {
   /** Catalog id ('roblox', 'minecraft'): what the hint opens and analytics send. */
@@ -101,22 +105,55 @@ function keys(): Key[] {
   return KEYS;
 }
 
+/** How many slips a name of this length may have and still be that name. */
+function slipsAllowed(len: number): number {
+  return len >= 14 ? 2 : len >= 6 ? 1 : 0;
+}
+
+/** Letters to add, drop, change or swap with their neighbour to get from a to b. */
+function slips(a: string, b: string): number {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...new Array<number>(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    for (let j = 1; j <= b.length; j++) {
+      const same = a[i - 1] === b[j - 1] ? 0 : 1;
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + same);
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) {
+        d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);
+      }
+    }
+  }
+  return d[a.length][b.length];
+}
+
+interface Hit {
+  gameId: string;
+  /** The words of the name, or -1 inside a script without spaces. */
+  from: number;
+  to: number;
+  at: number;
+}
+
 /**
- * The catalog game the text names, or null. `text` is the form's free text;
- * nothing here leaves the renderer.
+ * The first of `list` the words name: spelled right, else with a slip or two.
+ * `other` says when the words around a name make it a different game, and
+ * `counts` whether a slip is one (`typed`, `name`).
  */
-export function matchKnownGame(text: string): KnownGameMatch | null {
-  if (!text.trim()) return null;
-  const toks = words(text);
+function findGame(
+  toks: ReadonlyArray<{ w: string }>,
+  list: readonly Key[],
+  other: (gameId: string, next: string | undefined, prev: string | undefined) => boolean,
+  counts: (typed: string, name: string) => boolean = () => true,
+): Hit | null {
   const joined = toks.map((t) => t.w).join('');
-  let best: { gameId: string; from: number; to: number; at: number } | null = null;
+  let best: Hit | null = null;
   const better = (gameId: string, from: number, to: number, at: number): void => {
     if (!best || at < best.at || (at === best.at && to - from > best.to - best.from)) {
       best = { gameId, from, to, at };
     }
   };
 
-  for (const k of keys()) {
+  for (const k of list) {
     if (k.noSpaces) {
       const i = joined.indexOf(k.compact);
       // No word span to cut out of a run of hanzi or kana, so no query.
@@ -132,8 +169,7 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
         acc += toks[j].w;
         if (!k.compact.startsWith(acc)) break;
         if (acc === k.compact) {
-          const next = toks[j + 1]?.w;
-          if (!next || !DIFFERENT_GAME_AFTER[k.gameId]?.includes(next)) better(k.gameId, i, j, offset);
+          if (!other(k.gameId, toks[j + 1]?.w, toks[i - 1]?.w)) better(k.gameId, i, j, offset);
           break;
         }
       }
@@ -141,8 +177,37 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
     }
   }
 
-  if (!best) return null;
-  const hit: { gameId: string; from: number; to: number } = best;
+  // Nothing spelled right: the same whole words, with a slip or two. The first
+  // letter has to be right, which keeps other games out.
+  if (!best) {
+    for (const k of list) {
+      const allowed = k.noSpaces ? 0 : slipsAllowed(k.compact.length);
+      if (!allowed) continue;
+      let offset = 0;
+      for (let i = 0; i < toks.length; i++) {
+        let acc = '';
+        for (let j = i; j < toks.length && toks[i].w[0] === k.compact[0]; j++) {
+          acc += toks[j].w;
+          if (acc.length > k.compact.length + allowed) break;
+          if (acc.length < k.compact.length - allowed || slips(acc, k.compact) > allowed) continue;
+          if (!counts(acc, k.compact)) continue;
+          if (!other(k.gameId, toks[j + 1]?.w, toks[i - 1]?.w)) better(k.gameId, i, j, offset);
+        }
+        offset += toks[i].w.length;
+      }
+    }
+  }
+  return best;
+}
+
+/**
+ * The catalog game the text names, or null. `text` is the form's free text;
+ * nothing here leaves the renderer.
+ */
+export function matchKnownGame(text: string): KnownGameMatch | null {
+  const toks = words(text);
+  const hit = findGame(toks, keys(), (id, next) => !!next && !!DIFFERENT_GAME_AFTER[id]?.includes(next));
+  if (!hit) return null;
   const entry = GAME_CATALOG.find((g) => g.id === hit.gameId);
   if (!entry) return null;
   const bs = entry.backseat ? backseatGame(entry.id) : undefined;
@@ -156,6 +221,38 @@ export function matchKnownGame(text: string): KnownGameMatch | null {
     if (query) match.query = query;
   }
   return match;
+}
+
+let WATCH_KEYS: Key[] | null = null;
+const digits = (s: string): string => s.replace(/\D/g, '');
+/** Not "i": that is a word far more often than a sequel. */
+const ROMAN: Record<string, string> = { ii: '2', iii: '3', iv: '4', v: '5', vi: '6', vii: '7', viii: '8', ix: '9', x: '10' };
+/** The words with sequel numbers in digits, so "Dota II" is "Dota 2" and "III" is never a slip for "IV". */
+const numbered = (text: string): Array<{ w: string }> => words(text).map((t) => ({ w: ROMAN[t.w] ?? t.w }));
+
+/**
+ * The game of WATCH_GAMES the text names, or null (261231): not in our catalog,
+ * but your companion can watch it. A number is never a slip and never left
+ * over, in digits or in roman: "Counter-Strike 1.6", "Valheim II" and "Hearts
+ * of Iron III" are not the games on the list.
+ */
+export function matchWatchGame(text: string): WatchGame | null {
+  WATCH_KEYS ??= WATCH_GAMES.flatMap((g) =>
+    [g.name, ...(g.aliases ?? [])].map((n) => ({
+      gameId: g.id,
+      compact: numbered(n).map((t) => t.w).join(''),
+      noSpaces: false,
+    })),
+  );
+  const game = (id: string): WatchGame | undefined => WATCH_GAMES.find((g) => g.id === id);
+  const hit = findGame(
+    numbered(text),
+    WATCH_KEYS,
+    (id, next = '', prev = '') =>
+      /^\d/.test(next) || !!game(id)?.otherGameAfter?.includes(next) || !!game(id)?.otherGameBefore?.includes(prev),
+    (typed, name) => digits(typed) === digits(name),
+  );
+  return (hit && game(hit.gameId)) ?? null;
 }
 
 /**

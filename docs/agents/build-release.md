@@ -216,7 +216,8 @@ nothing. `updater` is `nsis` | `velopack` | `squirrel_mac` | `appimage`.
   Only NSIS samples feed the NSIS progress window's estimate.
 - `update_check {updater, channel: stable|beta, result: none|found|held|error,
   trigger: startup|background|manual, version, check_s, check_ms, to?, level?,
-  held_by?, class?}` (261207): the first check of each process that ends,
+  held_by?, class?, velopack_load?, velopack_load_why?, velopack_late_load_ms?,
+  velopack_preread_ms?}` (261207; the last four Windows, T870): the first check of each process that ends,
   whatever it saw, so an install that stops updating is visible. `check_s` =
   seconds from process start to the check. `held` (Velopack only) = a newer
   version exists but this install does not take it now: `held_by` rollout
@@ -353,6 +354,14 @@ A build that cannot start must still be able to update itself, and a damaged
   between. Unknown keys from
   a newer build are kept on every write; `schema_version` is stamped and
   migrations are idempotent. Logs carry kinds and key names, never values.
+- **Never delete from a list `loadConfig` gave you (261231, T868).** A missing
+  config reads as defaults and a recovered one may be older, both without an
+  error. The sign-in ownership sweep deletes companions that are "not added",
+  so it reads `readWorldLibraryStrict`: null (missing, damaged, recovered by
+  this process, list dropped) or a failed read ends the sweep; it reads again
+  right before each such delete; and while a `config.corrupt-*` copy names her,
+  or no longer shows its list, she is kept. The last one also keeps another
+  account's leftover for as long as that copy exists.
 - **Recovered is not new (T283).** Onboarding is keyed on `preferred_name`,
   and a config recovered to defaults has none. Every renderer path that
   routes a nameless profile to onboarding (boot `bootDestination`, the

@@ -32,7 +32,7 @@ export const FAIL_REASONS = Object.freeze([
 ])
 
 /** Closed LLM error classes. */
-export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'model', 'other'])
+export const LLM_ERROR_CLASSES = Object.freeze(['429', '401', '402', '5xx', 'timeout', 'model', 'refusal', 'other'])
 /** 261111: connection drop classes (adapter/minecraft/connect.js dropClassFor). */
 export const DROP_CLASSES = Object.freeze(['kick', 'keepalive', 'socket', 'reset', 'other'])
 
@@ -73,12 +73,13 @@ export const SAY_EARLY_SKIPS = Object.freeze(['death', 'line_before', 'no_text',
  *   replaced      the player said something newer first
  *   attempts      every try failed
  *   expired       too old to try again
+ *   refused       the provider refused the answer, the second try included
  *   terminal      an error no later try can change (key, credit, quota)
  *   stopped       the session ended or the game was paused
  *   still_trying  a call for it failed and another try was due when the
  *                 sample went out, so she may have answered later
  */
-export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'terminal', 'stopped', 'still_trying'])
+export const OWED_ENDS = Object.freeze(['declined', 'acted', 'replaced', 'attempts', 'expired', 'refused', 'terminal', 'stopped', 'still_trying'])
 /** 261216: who a typed line was for (see notePlayerChat). */
 export const ADDRESSED_KINDS = Object.freeze(['named', 'direct', 'only_companion', 'no'])
 /** 261216: closed line shapes (brain/lineShape.js). */
@@ -89,6 +90,14 @@ export const TASK_NO_ACTION_MS = 60_000
 export const RESULT_CHECK_KINDS = Object.freeze(['place', 'craft', 'give'])
 /** Backstop on player tasks tracked at once (a session sets a handful). */
 const MAX_OPEN_TASKS = 64
+
+/**
+ * 261231 (T891): numbers about a model that runs on the player's computer
+ * (llm/ollamaProvider.js, llm/unfinishedLine.js), sent as `ollama` in the
+ * snapshot, only when there are any. Sizes, times and closed enums; main keeps
+ * its own list (mcActionTelemetry.ts).
+ */
+export const OLLAMA_COUNTS = Object.freeze(['ctx_grows', 'ctx_over', 'late_replies', 'unfinished'])
 
 const ACTION_NAME_RE = /^[A-Za-z][A-Za-z0-9_]{0,39}$/
 /** Hard bound on distinct action names held (registry has ~30; this is a backstop). */
@@ -159,6 +168,7 @@ export function classifyActionOutcome({ result, error, aborted = false } = {}) {
 /** Classify an LLM call error into LLM_ERROR_CLASSES. */
 export function classifyLlmError(err) {
   if (!err) return 'other'
+  if (err.refused === true) return 'refusal'
   if (err.isTimeout === true || /timed? ?out/i.test(String(err.message ?? ''))) return 'timeout'
   // 261221 (T759): the picked model is missing or retired (Gemini's "no
   // longer available" 404, OpenAI model_not_found). Was 'other'.
@@ -208,6 +218,15 @@ function emptyAction() {
  *                         timed out (preempt restarts, timeout retries).
  *   - `llm_rate_limited`  COUNT of calls the client-side rate limit dropped
  *                         in the wait (no request went out; a dropped turn).
+ *   - `ollama_load_ms`, `ollama_prompt_tokens`, `ollama_cached_tokens`,
+ *     `ollama_prompt_ms`, `ollama_output_tokens`, `ollama_output_ms` (261231,
+ *                         T891): what Ollama says about the call behind the
+ *                         reply. Only for a model on the player's computer.
+ *   - `typing_sent`, `typing_reason`, `typing_wait_ms` (261227): how the
+ *                         answer waited to be "typed" in the in-game chat
+ *                         (typingPolicy.js TYPING_SENT, BUSY_REASONS). A
+ *                         DURATION, from her decision to the first message in
+ *                         chat; it is NOT in `ms`, which ends at the decision.
  *   - `busy_at_line`      closed enum, what the brain was doing when the line
  *                         came in: idle (no turn open), llm (a call in
  *                         flight), action (a world action running, no call),
@@ -221,7 +240,8 @@ function emptyAction() {
  *   llm_aborted?: number, llm_rate_limited?: number, busy_at_line?: BusyAtLine,
  *   say_ready_ms?: number, say_emit?: 'stream'|'response',
  *   say_early_skip?: 'death'|'line_before'|'no_text'|'settled'|'stale',
- *   attempts?: number,
+ *   attempts?: number, typing_sent?: 'off'|'at_once'|'waited'|'released',
+ *   typing_reason?: string, typing_wait_ms?: number,
  *   owed_end?: 'declined'|'replaced'|'attempts'|'expired'|'terminal'|'stopped'|'still_trying',
  *   reply_kind?: 'say'|'action_same_turn'|'action_later'|'say_suppressed',
  *   addressed?: 'named'|'direct'|'only_companion'|'no', other_humans?: boolean,
@@ -242,6 +262,8 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   let actions = new Map()
   let counters = {}
   let llmErrors = {}
+  // 261230 (T857): the provider's category of the newest refused call.
+  let refusalCategory = null
   /**
    * Player lines not yet followed by a reply or action: arrival time, origin
    * ('game' = typed in the game's chat, 'app' = a Sei chat routed in) and the
@@ -289,14 +311,24 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
   let lastLlmErrorAt = -Infinity
   /** @type {((s: ReplyLatencySample) => void) | null} */
   let latencySink = null
+  /**
+   * 261227: samples of a reply whose line is not shown yet (noteReply hold).
+   * `holding` collects them while noteReply runs.
+   * @type {Set<ReplyLatencySample[]>}
+   */
+  const held = new Set()
+  let holding = null
   let meta = {}
   let metaProvider = null
+  /** 261231: see OLLAMA_COUNTS. */
+  let ollama = {}
   /** 261205: kick code of the latest kicked drop (noteBodyDrop), or null. */
   let dropKickCode = null
   let dirty = false
 
   function reset() {
     actions = new Map()
+    ollama = {}
     counters = {
       llm_turns: 0,
       silent_turns: 0,
@@ -342,6 +374,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
       action_result_mismatch_give: 0,
     }
     llmErrors = {}
+    refusalCategory = null
     pendingChats = []
     strictWait = []
     callSeq = 0
@@ -394,7 +427,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     if (first) out.llm_request_ms = ms(first.start)
     if (last) {
       out.llm_last_request_ms = ms(last.start)
-      if (last.end !== undefined && last.end <= t && !last.aborted && !last.failed) out.llm_response_ms = ms(last.end)
+      if (last.end !== undefined && last.end <= t && !last.aborted && !last.failed) {
+        out.llm_response_ms = ms(last.end)
+        // 261231 (T891): Ollama's own numbers for that call.
+        for (const [k, v] of Object.entries(last.local ?? {})) out[`ollama_${k}`] = v
+      }
     }
     if (modelMs > 0 || calls > 0) out.llm_model_ms = Math.max(0, Math.round(modelMs))
     out.llm_calls = calls
@@ -428,7 +465,14 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     if (end) sample.owed_end = end
     const gotThrough = outcome === 'replied' || end === 'declined'
     sample.attempts = Math.max(1, (p.failedTries ?? 0) + (gotThrough ? 1 : 0))
+    if (holding && outcome === 'replied') { holding.push(sample); return }
     try { latencySink(sample) } catch {}
+  }
+
+  /** 261227: the line behind these samples is shown (or the session ends). */
+  function sendHeld(samples, typing) {
+    if (!held.delete(samples)) return
+    for (const s of samples) { try { latencySink?.({ ...s, ...typing }) } catch {} }
   }
 
   function bump(key, by = 1) {
@@ -566,10 +610,12 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     /**
      * 261126: that request settled. `aborted` = preempted or timed out,
      * `failed` = any other error; neither carried a reply.
+     * 261231 (T891): `local` = Ollama's numbers for it (ollamaSession callNumbers).
      */
-    noteLlmCallEnd(rec, { aborted = false, failed = false } = {}) {
+    noteLlmCallEnd(rec, { aborted = false, failed = false, local = null } = {}) {
       if (!rec || typeof rec !== 'object' || rec.end !== undefined) return
       rec.end = now()
+      if (local) rec.local = local
       if (aborted) rec.aborted = true
       else if (failed) rec.failed = true
       else if (Number.isInteger(rec.seq)) {
@@ -606,6 +652,7 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     noteLlmError(err) {
       lastLlmErrorAt = now()
       const c = classifyLlmError(err)
+      if (c === 'refusal') refusalCategory = err.category ?? 'none'
       llmErrors[c] = (llmErrors[c] ?? 0) + 1
       dirty = true
     },
@@ -703,8 +750,18 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * The bot spoke (say() reached chat or the call). 261216: `sent: false`
      * = the say() was held back (a repeat of her last line, or the
      * idle-chatter floor): still a reply under the old rule, not the strict one.
+     * 261227: `hold: true` = the line may wait to be typed. The reply counts
+     * now, its reply_latency samples go out when the returned function is
+     * called with the typing fields (once, when the line is shown).
      */
-    noteReply({ sent = true, emit = 'response' } = {}) { answer('say', now(), { sent: sent !== false, emit }) },
+    noteReply({ sent = true, emit = 'response', hold = false } = {}) {
+      const samples = []
+      if (hold) holding = samples
+      try { answer('say', now(), { sent: sent !== false, emit }) } finally { holding = null }
+      if (!samples.length) return () => {}
+      held.add(samples)
+      return (typing = {}) => sendHeld(samples, typing)
+    },
     /**
      * 261224 (T789): a say() block's input completed mid-stream (say_ready_ms
      * on the lines waiting now). The latest one counts: it is the line the
@@ -806,8 +863,11 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
      * The session is ending: lines still waiting (inside the unanswered
      * window) get reply_latency 'aborted'. The counters and the pending list
      * are left alone (the final action-stats snapshot still reads them).
+     * An answer still waiting to be typed is sent as replied, without the
+     * typing fields.
      */
     abandonPending() {
+      for (const samples of [...held]) sendHeld(samples, {})
       const t = now()
       sweep(t)
       for (const p of pendingChats) report(p, 'aborted', t)
@@ -816,6 +876,17 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
     setLatencySink(fn) { latencySink = typeof fn === 'function' ? fn : null },
     setMeta(patch) {
       if (patch && typeof patch === 'object') { meta = { ...meta, ...patch }; dirty = true }
+    },
+    /** 261231 (T891): session facts about a model on the player's computer; undefined ones are skipped. */
+    noteOllama(patch) {
+      for (const [k, v] of Object.entries(patch ?? {})) if (v !== undefined) ollama[k] = v
+      dirty = true
+    },
+    /** 261231 (T891): one of OLLAMA_COUNTS happened. */
+    bumpOllama(key) {
+      if (!OLLAMA_COUNTS.includes(key)) return
+      ollama[key] = (ollama[key] ?? 0) + 1
+      dirty = true
     },
     /** Late-bound meta (model/provider can change mid-session on a backend switch). */
     setMetaProvider(fn) { metaProvider = typeof fn === 'function' ? fn : null },
@@ -844,6 +915,8 @@ export function createActionStats({ now = () => Date.now(), unansweredMs = UNANS
           player_tasks_open_at_end: tasks.size,
         },
         llm_errors: { ...llmErrors },
+        ...(Object.keys(ollama).length ? { ollama: { ...ollama } } : {}),
+        ...(refusalCategory ? { refusal_category: refusalCategory } : {}),
       }
     },
     /** Test seam. */

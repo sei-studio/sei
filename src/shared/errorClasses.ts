@@ -99,6 +99,11 @@ export type ErrorClass =
   | 'SMAPI_PERMISSION_DENIED'
   | 'SMAPI_GAME_RUNNING'
   | 'SMAPI_ANTIVIRUS_SUSPECTED'
+  // T873: the installed SMAPI needs an update the player's game is too old for.
+  | 'STARDEW_GAME_TOO_OLD'
+  | 'STARDEW_DISK_FULL'
+  // T873: macOS / Linux, the old SMAPI has files its installer could not replace; left alone.
+  | 'SMAPI_UPDATE_BLOCKED'
   // 261010: local Ollama backend problems that used to leave the companion
   // silently mute in-game. Checked before the bot joins (botSupervisor) and
   // again by the brain mid-session (orchestrator.js).
@@ -126,7 +131,10 @@ export type ErrorClass =
   // 261220 (T727): the player's own key is out of quota, credits or billing
   // (the brain stops on it, orchestrator.js). The message carries the
   // provider kind: BYOK_QUOTA[<kind>].
-  | 'BYOK_QUOTA';
+  | 'BYOK_QUOTA'
+  // 261231 (T898): the player's own provider does not serve the picked model
+  // (the brain stops on it, as on a refused key).
+  | 'MODEL_NOT_FOUND';
 
 export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'BOT_START_TIMEOUT',
@@ -175,6 +183,9 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'SMAPI_PERMISSION_DENIED',
   'SMAPI_GAME_RUNNING',
   'SMAPI_ANTIVIRUS_SUSPECTED',
+  'STARDEW_GAME_TOO_OLD',
+  'STARDEW_DISK_FULL',
+  'SMAPI_UPDATE_BLOCKED',
   'OLLAMA_NOT_RUNNING',
   'OLLAMA_MODEL_MISSING',
   'OLLAMA_MODEL_NO_TOOLS',
@@ -188,4 +199,5 @@ export const ALL_ERROR_CLASSES: readonly ErrorClass[] = Object.freeze([
   'CHATGPT_PLAN_DISABLED',
   'PROVIDER_REGION_UNSUPPORTED',
   'BYOK_QUOTA',
+  'MODEL_NOT_FOUND',
 ]);

@@ -7,11 +7,12 @@
 import React, { useEffect, useState } from 'react';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, PROVIDER_REGION_TOKEN, regionProviderLabel } from '@shared/providerRegion';
 import { BYOK_QUOTA_TOKEN, byokQuotaLine, byokQuotaProviderName } from '@shared/byokQuota';
-import { MODEL_NOT_FOUND_TEST_COPY, MODEL_NOT_FOUND_TOKEN } from '@shared/modelUnavailable';
+import { MODEL_NOT_FOUND_TEST_COPY, MODEL_NOT_FOUND_TOKEN, MODEL_REFUSED_TOKEN } from '@shared/modelUnavailable';
 import { formatTokens, formatUsd, type UsageDayPoint } from '@shared/llmUsage';
 import type { LlmListModelsResult, OwnKeyVerdict } from '@shared/ipc';
 import { sei } from '../../lib/ipcClient';
 import { uiLocale, useT } from '../../lib/i18n';
+import { modelPriceText } from '../../lib/modelPrices';
 import type { Provider } from '../ProviderSelect';
 import styles from '../../screens/PlaytimeScreen.module.css';
 
@@ -137,6 +138,7 @@ export function keyNotTakenText(
   t: Translate,
 ): string {
   if (verdict === 'region') return llmErrorText(PROVIDER_REGION_TOKEN, provider, t);
+  if (verdict === 'model_refused') return llmErrorText(MODEL_REFUSED_TOKEN, provider, t);
   const p = { provider: byokQuotaProviderName(provider) ?? regionProviderLabel(provider), name: running ?? '' };
   if (verdict === 'rejected' || verdict === 'maybe_rejected') {
     return running
@@ -165,7 +167,7 @@ export function llmErrorText(token: string, provider: Provider, t: Translate): s
   // 261220 (T727): the key is accepted but out of quota, credits or billing.
   if (token === BYOK_QUOTA_TOKEN) return byokQuotaLine(t, provider);
   // 261221 (T759): the key works; the provider does not serve this model.
-  if (token === MODEL_NOT_FOUND_TOKEN) return t(MODEL_NOT_FOUND_TEST_COPY);
+  if (token === MODEL_NOT_FOUND_TOKEN || token === MODEL_REFUSED_TOKEN) return t(MODEL_NOT_FOUND_TEST_COPY);
   if (token === 'unauthorized') return t('The provider rejected your key. Check that it is correct and active.');
   if (token === 'timeout') return t('Timed out. Check your connection and try again.');
   if (token === 'network') return t('Could not reach the provider. Check your connection.');
@@ -223,7 +225,7 @@ export function ModelSelect(props: {
   const blind = options.find((m) => m.id === props.value)?.vision === 'no';
   return (
     <select
-      className={styles.select}
+      className={provider === 'anthropic' ? `${styles.select} ${styles.selectPriced}` : styles.select}
       aria-label={t('Model')}
       title={blind ? t('This model cannot see images. Screen sharing and Draw! need a vision model.') : undefined}
       value={props.value}
@@ -232,7 +234,7 @@ export function ModelSelect(props: {
     >
       {options.map((m) => (
         <option key={m.id} value={m.id}>
-          {(m.label ?? m.id) + (m.vision === 'no' ? ` (${t('no vision')})` : '')}
+          {(m.label ?? m.id) + modelPriceText(provider, m.id) + (m.vision === 'no' ? ` (${t('no vision')})` : '')}
         </option>
       ))}
     </select>

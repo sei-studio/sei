@@ -54,7 +54,9 @@ export function reactorPool(
  * `ambientCapturedAt`) does not: in a group call every look used to start a
  * run of screenless replies from the others. The room still hears it (the
  * caller mirrors it to the peers). Answers and everything else chain as before.
+ * 261231: nor does "let me check" before a lookup (`lead`): the answer is what
+ * the others react to.
  */
-export function lineOpensChain(ctx: { ambientCapturedAt?: number }): boolean {
-  return ctx.ambientCapturedAt === undefined;
+export function lineOpensChain(ctx: { ambientCapturedAt?: number; lead?: boolean }): boolean {
+  return ctx.ambientCapturedAt === undefined && ctx.lead !== true;
 }

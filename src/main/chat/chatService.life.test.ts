@@ -25,7 +25,7 @@ vi.mock('../analytics', async (importOriginal) => ({
 vi.mock('./sdk', () => ({
   CHAT_TIMEOUT_MS: 30_000,
   buildChatSdk: vi.fn(async () => ({
-    client: { messages: { create: createSpy, stream: vi.fn() } },
+    client: { messages: { create: createSpy, stream: (await import('../llm/__fixtures__/answerStream')).streamFrom(createSpy) } },
     model: 'test-model',
   })),
 }));

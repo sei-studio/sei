@@ -95,7 +95,7 @@ describe('openai-compat provider call', () => {
     }))
     const p = createLlmProvider({
       anthropic: baseConfig.anthropic,
-      llm: { provider: 'openai', providers: { openai: { api_key: 'sk-x', model: 'gpt-4o-mini' } } },
+      llm: { provider: 'openai', providers: { openai: { api_key: 'sk-x', model: 'gpt-5.2' } } },
     }, { fetchImpl })
     const out = await p.call({
       systemBlocks: [{ type: 'text', text: 'sys' }],
@@ -107,7 +107,7 @@ describe('openai-compat provider call', () => {
     expect(url).toBe('https://api.openai.com/v1/chat/completions')
     expect(opts.headers.authorization).toBe('Bearer sk-x')
     const body = JSON.parse(opts.body)
-    expect(body.model).toBe('gpt-4o-mini')
+    expect(body.model).toBe('gpt-5.2')
     expect(body.messages[0]).toEqual({ role: 'system', content: 'sys' })
     expect(out.text).toBe('hi')
     expect(out.toolUses).toEqual([{ id: 'c1', name: 'go', input: { x: 1 } }])
@@ -403,11 +403,10 @@ describe('gemini provider call', () => {
       tools: [{ name: 'go', description: 'move', input_schema: { type: 'object', properties: {} } }],
       messages: [{ role: 'user', content: [{ type: 'text', text: 'hi' }] }],
     })
-    // The model info (a GET) is asked first (261226).
-    const [url, init] = fetchImpl.mock.calls.find((c) => c[1]?.method !== 'GET')
+    const url = fetchImpl.mock.calls[0][0]
     expect(url).toContain('generativelanguage.googleapis.com/v1beta/models/gemini-3.6-flash:generateContent')
     expect(url).toContain('key=gk')
-    const body = JSON.parse(init.body)
+    const body = JSON.parse(fetchImpl.mock.calls[0][1].body)
     expect(body.systemInstruction).toEqual({ parts: [{ text: 'sys' }] })
     expect(body.tools[0].functionDeclarations[0].name).toBe('go')
     expect(out.text).toBe('hello')

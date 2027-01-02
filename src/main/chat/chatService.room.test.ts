@@ -45,6 +45,7 @@ vi.mock('../llm/webSearchSettings', () => ({
   getChatWebSession: () => ({ lastProvider: 'fake', beginTurn() {}, async runTool() { return { content: 'nothing', is_error: false }; } }),
 }));
 
+import { streamFrom } from '../llm/__fixtures__/answerStream';
 import type { ChatDeps } from './chatService';
 import type { ChatMessage } from '../../shared/ipc';
 import { DESKTOP_LINE_NOTES, readRecent, sendChatMessage, sendDesktopLineTurn, sendVoiceIdleTurn, sendVoiceGreetingTurn } from './chatService';
@@ -91,6 +92,7 @@ beforeEach(async () => {
   patchCharacterSpy.mockImplementation(async (_id: string, fn: (c: typeof character) => typeof character) => fn(structuredClone(character)));
   createSpy.mockReset();
   streamSpy.mockReset();
+  streamSpy.mockImplementation(streamFrom(createSpy));
   personaAllowedSpy.mockReset();
   personaAllowedSpy.mockResolvedValue(true);
   setRoomSource(devRoomSource(FIXTURE));

@@ -26,6 +26,8 @@
 // importable by the bot (raw ESM, asar-unpacked), Electron main (bundled by
 // electron-vite) and the test runner alike. Keep it that way.
 
+import { textGap } from '../brain/llm/textJoin.js'
+
 const DEFAULT_LIMITS = Object.freeze({
   maxResults: 5,
   titleChars: 70,
@@ -444,13 +446,16 @@ export function webToolsFor({ serverWebSearch }) {
 
 /**
  * Split a response's text around a server-side search: what the model wrote
- * BEFORE its first web_search call ("lemme check") versus after (the answer).
+ * BEFORE a web_search call ("lemme check") versus after (the answer). The first
+ * search with text before it counts: she may look something up without a word
+ * first and speak before the next one.
  * Text blocks joined with a space, trimmed. Empty strings when absent.
  */
 export function splitTextAroundServerSearch(content) {
   const blocks = Array.isArray(content) ? content : []
-  const first = blocks.findIndex((b) => b?.type === 'server_tool_use')
   const textOf = (arr) => replyTextOf(arr, ' ')
+  const searches = blocks.flatMap((b, i) => (b?.type === 'server_tool_use' ? [i] : []))
+  const first = searches.find((i) => textOf(blocks.slice(0, i))) ?? searches[0] ?? -1
   if (first < 0) return { before: '', after: textOf(blocks), searched: false }
   return { before: textOf(blocks.slice(0, first)), after: textOf(blocks.slice(first)), searched: true }
 }
@@ -463,7 +468,8 @@ export function splitTextAroundServerSearch(content) {
  * one sentence and must be glued back exactly as written; joining them with a
  * newline made every piece its own chat bubble / spoken part. So consecutive
  * text blocks concatenate as is, and only a non-text block between them (the
- * search itself, a tool call) separates runs, joined with `gap`.
+ * search itself, a tool call) separates runs, joined with `gap` (textGap: no
+ * space before punctuation or in Chinese and Japanese).
  */
 export function replyTextOf(content, gap = '\n') {
   const runs = []
@@ -477,7 +483,7 @@ export function replyTextOf(content, gap = '\n') {
     cur = null
   }
   if (cur !== null) runs.push(cur)
-  return runs.map((s) => s.trim()).filter(Boolean).join(gap)
+  return runs.map((s) => s.trim()).filter(Boolean).reduce((out, s) => out + textGap(out, s, gap) + s, '')
 }
 
 /**

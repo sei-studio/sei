@@ -125,8 +125,7 @@ describe('buildRequestBody: Grok (xAI)', () => {
     });
     const res = await prov.call(p);
     const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
-    // xAI's model info (a GET) is asked first (261226).
-    const sent = JSON.parse(calls.find((c) => c[1].body)![1].body) as Record<string, unknown>;
+    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
     expect(sent).toEqual(exact('grok-4', false));
     expect(res.text).toBe('hey there.');
   });
@@ -157,8 +156,7 @@ describe('buildRequestBody: Grok (xAI)', () => {
     const deltas: string[] = [];
     const res = await prov.call({ ...p, onTextDelta: (t) => { deltas.push(t); } });
     const calls = fetchImpl.mock.calls as unknown as Array<[string, { body: string }]>;
-    // xAI's model info (a GET) is asked first (261226).
-    const sent = JSON.parse(calls.find((c) => c[1].body)![1].body) as Record<string, unknown>;
+    const sent = JSON.parse(calls[0][1].body) as Record<string, unknown>;
     expect(sent).toEqual(exact('grok-4.20-0309-reasoning', true));
     expect(deltas.join('')).toBe('hey there.');
     expect(res.text).toBe('hey there.');
@@ -182,6 +180,13 @@ describe('SSE folding', () => {
     const uses = drainSseToolCalls(state);
     expect(uses).toEqual([{ id: 'c1', name: 'pen', input: { points: [{ x: 1, y: 2 }] } }]);
   });
+});
+
+it('a streamed refusal is seen, though it finishes as a normal stop (261230)', () => {
+  const state: Parameters<typeof foldSseChunk>[0] = { text: '', toolBuf: new Map(), finishReason: null, usage: null };
+  expect(foldSseChunk(state, { choices: [{ delta: { refusal: 'I cannot' } }] })).toBeNull();
+  foldSseChunk(state, { choices: [{ delta: {}, finish_reason: 'stop' }] });
+  expect(state).toMatchObject({ refused: true, text: '' });
 });
 
 describe('createOpenAICompatProvider', () => {

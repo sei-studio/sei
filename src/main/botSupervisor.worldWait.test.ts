@@ -7,7 +7,8 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 
-const { getCharacterSpy, getAiBackendKindSpy, loadConfigSpy, forkSpy, channelSpy } = vi.hoisted(() => ({
+const { getCharacterSpy, getAiBackendKindSpy, loadConfigSpy, forkSpy, channelSpy, skinSpy } = vi.hoisted(() => ({
+  skinSpy: vi.fn(),
   getCharacterSpy: vi.fn(),
   getAiBackendKindSpy: vi.fn(),
   loadConfigSpy: vi.fn(),
@@ -37,11 +38,15 @@ vi.mock('./configStore', () => ({
   saveConfig: vi.fn(async () => {}),
   addPlaytimeMs: vi.fn(async () => {}),
 }));
+vi.mock('./lanWatcher', () => ({ watchLan: vi.fn() }));
+vi.mock('./skinGeneration', () => ({ ensureMinecraftSkin: skinSpy, skinAtJoin: () => 'making' }));
 vi.mock('./logRouter', () => ({
   createLogRouter: vi.fn(async () => ({ append: vi.fn(), close: vi.fn(async () => {}) })),
 }));
 
 import { createBotSupervisor, type WorldWaitEvent } from './botSupervisor';
+import { registerGameModule, clearGameModulesForTests } from './games';
+import { createMinecraftGameModule } from './games/minecraft';
 
 const A = 'char-aaaa';
 
@@ -127,6 +132,7 @@ function rig(worldWaitMs?: number) {
   const statuses: Status[] = [];
   const events: WorldWaitEvent[] = [];
   const onSummonFailure = vi.fn();
+  const onOllamaNotice = vi.fn();
   const sup = createBotSupervisor({
     getLanPort: () => port,
     sendStatus: (s) => statuses.push(s as Status),
@@ -135,6 +141,7 @@ function rig(worldWaitMs?: number) {
     cloudOverLimit: vi.fn(async () => false),
     emitHardStop: vi.fn(),
     onSummonFailure,
+    onOllamaNotice,
     onWorldWait: (ev) => events.push(ev),
     ...(worldWaitMs != null ? { worldWaitMs } : {}),
   });
@@ -143,6 +150,7 @@ function rig(worldWaitMs?: number) {
     statuses,
     events,
     onSummonFailure,
+    onOllamaNotice,
     openWorld: () => { port = 25565; },
     closeWorld: () => { port = null; },
   };
@@ -186,6 +194,29 @@ describe('summon with no open world (261130)', () => {
     expect(r.events).toHaveLength(0);
   });
 
+  // 261231 (T891): the bot's word on the player's own model.
+  it.each([['ollama', 'local', 1], ['openai', 'local', 0], ['ollama', 'cloud-proxy', 0]])('an ollama-notice is passed on only from a session on Ollama (%s, %s)', async (provider, backend, times) => {
+    getAiBackendKindSpy.mockResolvedValue(backend);
+    loadConfigSpy.mockResolvedValue({ preferred_name: 'Player', provider, provider_config: { ollama: { model: 'qwen3:8b' }, openai: { model: 'gpt-5-mini' } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => new Response(JSON.stringify(
+      String(url).endsWith('/api/show') ? { capabilities: ['completion', 'tools'] } : { models: [{ name: 'qwen3:8b', model: 'qwen3:8b' }] },
+    ))));
+    try {
+      const r = rig();
+      r.openWorld();
+      const fake = armFakeChild();
+      const p = r.sup.summon(A);
+      p.catch(() => {});
+      await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+      const msg = { type: 'ollama-notice', reason: 'slow', model: 'qwen3:8b', base_url: 'http://localhost:11434' };
+      fake.emitPortMessage(msg);
+      expect(r.onOllamaNotice).toHaveBeenCalledTimes(times);
+      if (times) expect(r.onOllamaNotice).toHaveBeenCalledWith(A, msg);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('a stop cancels the wait at once and goes idle', async () => {
     const r = rig();
     const p = r.sup.summon(A);
@@ -217,6 +248,82 @@ describe('summon with no open world (261130)', () => {
     expect(r.onSummonFailure.mock.calls[0][0]).toMatchObject({ phase: 'pre_gate', errorClass: 'LAN_NOT_OPEN' });
     expect(ended(r.events)).toEqual([expect.objectContaining({ outcome: 'gave_up', worldOpened: false })]);
     expect(forkSpy).not.toHaveBeenCalled();
+  });
+});
+
+/** 261227: the paid skin starts at the launch and nothing waits for it. */
+describe('Minecraft skin at launch (261227)', () => {
+  const never = (): Promise<never> => new Promise(() => {});
+  afterEach(() => {
+    clearGameModulesForTests();
+    skinSpy.mockReset();
+  });
+  /** The real Minecraft module, with this file's switchable world. */
+  function useRealModule(isOpen: () => boolean): void {
+    const mod = createMinecraftGameModule();
+    registerGameModule({
+      ...mod,
+      getWorldState: () =>
+        isOpen()
+          ? { game: 'minecraft', kind: 'open', port: 25565, motd: 'w', lastSeenAt: Date.now() }
+          : { game: 'minecraft', kind: 'closed' },
+      getJoinTarget: () => (isOpen() ? { port: 25565, motd: 'w', mc_username: '', skinServerBaseUrl: null } : null),
+    } as typeof mod);
+  }
+
+  it('world open: the skin starts and the bot is forked while it is still being made', async () => {
+    skinSpy.mockImplementation(never);
+    useRealModule(() => true);
+    const r = rig();
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    expect(skinSpy).toHaveBeenCalledWith(A);
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+  });
+
+  it('no world yet: the skin starts when the wait does, not when the world opens', async () => {
+    skinSpy.mockImplementation(never);
+    let open = false;
+    useRealModule(() => open);
+    const r = rig();
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(waiting(r.statuses)).toHaveLength(1));
+    await vi.waitFor(() => expect(skinSpy).toHaveBeenCalledWith(A));
+    expect(forkSpy).not.toHaveBeenCalled();
+    open = true;
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 5_000 });
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+  });
+
+  it('a skin step that throws does not stop the launch', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    skinSpy.mockRejectedValue(new Error('boom'));
+    useRealModule(() => true);
+    const r = rig();
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    warn.mockRestore();
+  });
+
+  it('a launch refused before the world check (name already in the game) makes no skin', async () => {
+    useRealModule(() => true);
+    const r = rig();
+    const fake = armFakeChild();
+    const p = r.sup.summon(A);
+    await vi.waitFor(() => expect(forkSpy).toHaveBeenCalledTimes(1), { timeout: 3_000 });
+    fake.emitPortMessage({ type: 'summon-ready' });
+    await p;
+    skinSpy.mockClear();
+    getCharacterSpy.mockResolvedValue({ id: 'char-bbbb', name: 'Sui', username: 'Sui', persona: { source: 's', expanded: 'e' }, metadata: {} });
+    await expect(r.sup.summon('char-bbbb')).rejects.toThrow();
+    expect(skinSpy).not.toHaveBeenCalled();
   });
 });
 

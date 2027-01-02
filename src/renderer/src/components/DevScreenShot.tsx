@@ -27,6 +27,14 @@
  *     display (261206): the WorldLink display picker, &displays=2|3 (DEV_FAKE_DISPLAYS),
  *              &remembered=102 (that display id preselected)
  *     &theme=light|dark  &lang=zh  &backdrop=1 (call: the character-art view)
+ *     &nosignal=1|check  (call; &share=1 the share view; or screen=chat&game=1)
+ *                    no sound comes from the mic: the line / the check (261228)
+ *     &nomic=none|busy|check  (same places) the call has no microphone: the
+ *                    line and the box to type in; check = busy, with the list
+ *                    of microphones open; &group=1 (call) a second companion
+ *                    on it; &full=1 (chat, &game=1) the game in fullscreen,
+ *                    so the chat is hidden (270101)
+ *     &callfail=1  (chat, &game=1: a call from the game could not start)
  *     &ttsfail=1     (call) the voice could not load: notice + unvoiced line
  *                    as the caption with captions off (261121)
  *     &tour=1[&audience=new]  the guide's SeiLink tour, live from its offer on
@@ -79,6 +87,9 @@ import React from 'react';
 import { useDataStore } from '../lib/stores/useDataStore';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { useVoiceStore } from '../lib/stores/useVoiceStore';
+import { useCallMicStore } from '../lib/voice/callMic';
+import { useBackseatStore } from '../lib/stores/useBackseatStore';
+import { useMcDashboardStore } from '../lib/stores/useMcDashboardStore';
 import { useAuthStore } from '../lib/stores/useAuthStore';
 import { useCreditsStore } from '../lib/stores/useCreditsStore';
 import { useSeilinkStore } from '../lib/stores/useSeilinkStore';
@@ -439,6 +450,52 @@ function seed(): void {
         callNotice: t('[voice could not load, check your connection]'),
       });
     }
+  }
+  // 261228 (T853): &nosignal=1, no sound comes from the mic; =check, the
+  // microphone check open; &share=1 the same in the share view (call), and
+  // with screen=chat&game=1 above a game's call row.
+  if (params.get('nosignal')) {
+    useVoiceStore.setState({ participants: [SUI], status: 'live', liveAt: now - 40_000 });
+    useCallMicStore.setState({ noSignal: true, checking: params.get('nosignal') === 'check' });
+    if (params.get('share') === '1') {
+      useBackseatStore.setState({ stream: new MediaStream(), sharingFor: SUI, sourceName: 'Stardew Valley' });
+    }
+    if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
+  }
+  // 270101 (T912): the call goes on without a microphone.
+  const noMic = params.get('nomic');
+  if (noMic) {
+    const group = params.get('group') === '1' ? useDataStore.getState().characters.find((c) => c.id !== SUI) : undefined;
+    useVoiceStore.setState({
+      participants: group ? [SUI, group.id] : [SUI],
+      status: 'live',
+      liveAt: now - 40_000,
+      lastSpokenId: SUI,
+      lastSpoken: 'hey! there you are. what are we doing today?',
+    });
+    useCallMicStore.setState({
+      missing: noMic === 'none' ? 'not_found' : 'busy',
+      notice: true,
+      typing: true,
+      checking: noMic === 'check',
+    });
+    if (params.get('share') === '1') {
+      useBackseatStore.setState({ stream: new MediaStream(), sharingFor: SUI, sourceName: 'Stardew Valley' });
+    }
+    if (params.get('game') === '1') {
+      useMcDashboardStore.getState().setLaunch(SUI, true);
+      // Late: the game view clears the flag as it mounts and unmounts.
+      if (params.get('full') === '1') setTimeout(() => useUiStore.getState().setGameFullscreen(true), 1_000);
+    }
+  }
+  // 261231 (T854): screen=chat&game=1&callfail=1, a call pressed over a game
+  // could not start. Late, like the real one: the row clears old errors.
+  if (params.get('callfail') === '1') {
+    if (params.get('game') === '1') useMcDashboardStore.getState().setLaunch(SUI, true);
+    setTimeout(
+      () => useVoiceStore.setState({ status: 'error', error: t('Voice recognition could not start. Check your connection and try again.') }),
+      1_500,
+    );
   }
   // A signed-in cloud account: the common case.
   if (params.get('signedout') !== '1') useAuthStore.setState({

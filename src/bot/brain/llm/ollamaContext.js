@@ -15,49 +15,40 @@ const CTX_MARGIN = 512
 export const OLLAMA_IMAGE_TOKENS = 1600
 const PS_TIMEOUT_MS = 800
 
-/** Rough, high-side token count for an /api/chat request (see the TS mirror). */
-export function estimateOllamaPromptTokens(req) {
+/** Estimated tokens of one text (measured numbers in the TS mirror). */
+function textTokens(s) {
+  let digits = 0
   let ascii = 0
   let other = 0
-  let images = 0
-  const count = (s) => {
-    for (let i = 0; i < s.length; i++) {
-      if (s.charCodeAt(i) < 128) ascii++
-      else other++
-    }
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i)
+    if (c >= 128) other++
+    else if (c >= 48 && c < 58) digits++
+    else ascii++
   }
-  for (const m of req?.messages ?? []) {
-    if (Array.isArray(m?.images)) images += m.images.length
-    const { images: _drop, ...rest } = m ?? {}
-    count(JSON.stringify(rest))
-  }
-  if (req?.tools?.length) count(JSON.stringify(req.tools))
-  return Math.ceil(ascii / 3.5) + other + images * OLLAMA_IMAGE_TOKENS
+  return ascii / (other > s.length * 0.005 ? 3.3 : 4.1) + digits + other
 }
 
 /** estimateOllamaPromptTokens by part (system, messages, tools, image count), for the sei#64 log line. */
 export function estimateOllamaPromptSections(req) {
-  const tokens = (s) => {
-    let ascii = 0
-    let other = 0
-    for (let i = 0; i < s.length; i++) {
-      if (s.charCodeAt(i) < 128) ascii++
-      else other++
-    }
-    return ascii / 3.5 + other
-  }
   let system = 0
   let messages = 0
   let images = 0
   for (const m of req?.messages ?? []) {
     if (Array.isArray(m?.images)) images += m.images.length
     const { images: _drop, ...rest } = m ?? {}
-    const t = tokens(JSON.stringify(rest))
+    const t = textTokens(JSON.stringify(rest))
     if (m?.role === 'system') system += t
     else messages += t
   }
-  const tools = req?.tools?.length ? tokens(JSON.stringify(req.tools)) : 0
+  const tools = req?.tools?.length ? textTokens(JSON.stringify(req.tools)) : 0
   return { system: Math.ceil(system), messages: Math.ceil(messages), tools: Math.ceil(tools), images }
+}
+
+/** Token count for an /api/chat request, a little high (see the TS mirror). */
+export function estimateOllamaPromptTokens(req) {
+  const p = estimateOllamaPromptSections(req)
+  return p.system + p.messages + p.tools + p.images * OLLAMA_IMAGE_TOKENS
 }
 
 /** The sei#64 diagnostics line: sizes and timings only, never prompt or reply text. MIRRORS main's ollamaContextLogLine. */

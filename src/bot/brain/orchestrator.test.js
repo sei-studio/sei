@@ -22,6 +22,7 @@ import {
   appendProcedureOnce,
   SEED_MAX_SESSION_ROWS,
 } from './orchestrator.js'
+import { LEAVE_GRACE_MS } from './leaving.js'
 
 // ───────────────────────── Change 2: template ─────────────────────────
 
@@ -451,6 +452,15 @@ describe('daily play limit (daily_dollar 429)', () => {
       expect(await run('openai', [[0, refused], [40_000, refused], [1000, fine], [40_000, refused], [1000, refused], [1000, fine]])).not.toHaveBeenCalled()
       // Two far apart are not enough either.
       expect(await run('openai', [[0, refused], [600_000, refused], [1000, fine]])).not.toHaveBeenCalled()
+      // T898: a model the provider no longer serves, the same.
+      const gone = failing('groq API 400: {"error":{"message":"The model `x` has been decommissioned and is no longer supported.","code":"model_decommissioned"}}')
+      const noAnswer = await run('groq', [[0, gone], [40_000, gone], [40_000, gone]])
+      expect(noAnswer).toHaveBeenCalledTimes(1)
+      expect(noAnswer.mock.calls[0][0]).toMatchObject({ error: 'MODEL_NOT_FOUND', message: expect.stringMatching(/^MODEL_NOT_FOUND\[groq\]/) })
+      expect(await run('groq', [[0, gone], [500, gone], [500, gone], [500, fine]])).not.toHaveBeenCalled()
+      // A server error in the same words passes: a gateway with no free channel.
+      const busy = failing('openai API 503: {"error":{"message":"No available channel for model x","code":"model_not_found"}}')
+      expect(await run('openai', [[0, busy], [40_000, busy], [40_000, busy], [40_000, busy]])).not.toHaveBeenCalled()
       // The model is not allowed: not about the key.
       expect(await run('anthropic', [[0, noModel], [40_000, noModel], [40_000, noModel], [40_000, noModel]])).not.toHaveBeenCalled()
     } finally {
@@ -969,7 +979,7 @@ describe('remember() nudges (260703b)', () => {
     expect(adapter.chat).not.toHaveBeenCalledWith('cya nerd')
     // Quit still proceeds — teardown fires once the goodbye defer elapses.
     expect(onQuitRequested).not.toHaveBeenCalled()
-    await vi.advanceTimersByTimeAsync(11_000)
+    await vi.advanceTimersByTimeAsync(11_000 + LEAVE_GRACE_MS)
     expect(onQuitRequested).toHaveBeenCalledTimes(1)
     // The loop ended (quit is terminal).
     expect(orch.currentLoop).toBeNull()
@@ -1176,11 +1186,13 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onQuitRequested, _anthropicOverride: provider })
     await orch.handleDispatch('sei:chat_received', chat('gtg, bye'))
 
-    const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
-    expect(md).toContain('Plan for next time in Minecraft: finish the cabin roof')
     // The model's own farewell is spoken as written.
     expect(adapter.chat).toHaveBeenCalledWith('cya, next time we finish the roof')
-    await vi.advanceTimersByTimeAsync(11_000)
+    await vi.advanceTimersByTimeAsync(11_000 + LEAVE_GRACE_MS)
+    // The plan is saved when she really goes (leaving.js).
+    await orch.finishLeaving()
+    const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
+    expect(md).toContain('Plan for next time in Minecraft: finish the cabin roof')
     // 261014: the player line rides to main (Home card), cleaned; it is not saved to memory.
     expect(onQuitRequested).toHaveBeenCalledWith({ nextStepHook: true, nextStepLine: 'Finish the cabin roof', nextStepGame: null })
     expect(md).not.toContain('Finish the cabin roof')
@@ -1198,9 +1210,10 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onQuitRequested, _anthropicOverride: provider })
     await orch.handleDispatch('sei:chat_received', chat('bye'))
 
+    await vi.advanceTimersByTimeAsync(11_000 + LEAVE_GRACE_MS)
+    await orch.finishLeaving()
     const md = await fs.readFile(config.memory.memory_md_path, 'utf8').catch(() => '')
     expect(md).not.toContain('Plan for next time')
-    await vi.advanceTimersByTimeAsync(11_000)
     expect(onQuitRequested).toHaveBeenCalledWith({ nextStepHook: false, nextStepLine: null, nextStepGame: null })
   })
 
@@ -1234,10 +1247,11 @@ describe('next_time hook on goodbye tools (261008)', () => {
     const { adapter } = makeAdapter()
     const orch = createOrchestrator({ adapter, config, reenqueue: () => {}, onQuitRequested, _anthropicOverride: provider })
     await orch.handleDispatch('sei:chat_received', chat('gtg'))
+    await vi.advanceTimersByTimeAsync(11_000 + LEAVE_GRACE_MS)
+    await orch.finishLeaving()
     const md = await fs.readFile(config.memory.memory_md_path, 'utf8')
     expect(md).toContain('Plan for next time in Stardew Valley: plant the parsnips on the farm')
     expect(md).not.toContain('in Minecraft: plant')
-    await vi.advanceTimersByTimeAsync(11_000)
     expect(onQuitRequested).toHaveBeenCalledWith({ nextStepHook: true, nextStepLine: null, nextStepGame: 'stardew' })
   })
 

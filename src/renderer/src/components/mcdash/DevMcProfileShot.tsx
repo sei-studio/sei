@@ -4,7 +4,7 @@
  * DevDashShot for `?dashshot=mcprofile`, with `&part=`:
  *
  *     lan          LanNotOpenModal (a summon found no open world)
- *     unsupported  UnsupportedVersionModal (world on 26.4)
+ *     unsupported  UnsupportedVersionModal (world on 99.1)
  *     forge        the Forge block (LanHostWarningModal, warning=forge)
  *     setup        McSetupModal on the "Connecting to world" tab
  *     done         the setup wizard's done step
@@ -65,7 +65,7 @@ export function DevMcProfileShot(): React.ReactElement {
     <div style={{ position: 'fixed', inset: 0, background: 'var(--desktop)' }}>
       {part === 'lan' ? <LanNotOpenModal characterId={CHAR} /> : null}
       {part === 'unsupported' ? (
-        <UnsupportedVersionModal characterId={CHAR} message="This world is running Minecraft 26.4, which Sei can't join yet." />
+        <UnsupportedVersionModal characterId={CHAR} message="This world is running Minecraft 99.1, which Sei can't join yet." />
       ) : null}
       {part === 'forge' ? (
         <LanHostWarningModal characterId={CHAR} warning="forge" host={{ client: 'forge', forgeModCount: 12 }} fromChat={false} />

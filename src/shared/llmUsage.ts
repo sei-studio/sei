@@ -127,10 +127,27 @@ export interface ModelPrice {
  * always free.
  */
 export const MODEL_PRICES: Record<string, ModelPrice> = {
-  // Anthropic
+  // Anthropic, from platform.claude.com/docs/en/about-claude/pricing on
+  // ANTHROPIC_PRICES_DATE (cw = the 5-minute cache write). The model picker
+  // shows these, so change the date with them. Haiku 5.5 costs 5x for a
+  // prompt over 100k tokens, which no Sei prompt reaches.
   'claude-haiku-5-5': { in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 },
+  'claude-fable-5-2': { in: 8, out: 40, cr: 0.2, cw: 10 },
+  'claude-fable-5-1': { in: 10, out: 50, cr: 0.25, cw: 12.5 },
+  'claude-fable-5': { in: 10, out: 50, cr: 1, cw: 12.5 },
+  'claude-mythos-5-2': { in: 8, out: 40, cr: 0.2, cw: 10 },
+  'claude-mythos-5-1': { in: 10, out: 50, cr: 0.25, cw: 12.5 },
+  'claude-mythos-5': { in: 10, out: 50, cr: 1, cw: 12.5 },
+  'claude-opus-5-6': { in: 4, out: 20, cr: 0.2, cw: 5 },
   'claude-opus-5-5': { in: 4, out: 20, cr: 0.2, cw: 5 },
+  'claude-opus-5': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-opus-4-8': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-opus-4-7': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-opus-4-6': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
+  'claude-sonnet-5-6': { in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  'claude-sonnet-5-5': { in: 2, out: 10, cr: 0.1, cw: 2.5 },
   'claude-sonnet-5': { in: 2, out: 10, cr: 0.2, cw: 2.5 },
+  'claude-sonnet-4-6': { in: 3, out: 15, cr: 0.3, cw: 3.75 },
   'claude-haiku-4-5': { in: 1, out: 5, cr: 0.1, cw: 1.25 },
   'claude-haiku-4.5': { in: 1, out: 5, cr: 0.1, cw: 1.25 },
   'claude-sonnet-4-5': { in: 3, out: 15, cr: 0.3, cw: 3.75 },
@@ -138,11 +155,28 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'claude-sonnet-4': { in: 3, out: 15, cr: 0.3, cw: 3.75 },
   'claude-opus-4-5': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
   'claude-opus-4.5': { in: 5, out: 25, cr: 0.5, cw: 6.25 },
-  // OpenAI
-  'gpt-6-luna': { in: 0.1, out: 0.5, cr: 0.01 },
-  'gpt-5.6-luna': { in: 0.2, out: 1.2, cr: 0.02 },
-  'gpt-6.1-sol': { in: 2, out: 10, cr: 0.1 },
-  'gpt-6-sol': { in: 2, out: 10, cr: 0.2 },
+  // OpenAI, from the model pages on developers.openai.com (261231; cw = the
+  // 30-minute cache write, where there is one).
+  'gpt-6.3-astra': { in: 8, out: 40, cr: 0.4, cw: 10 },
+  'gpt-6.2-astra': { in: 8, out: 40, cr: 0.4, cw: 10 },
+  'gpt-6-astra': { in: 10, out: 50, cr: 1, cw: 12.5 },
+  'gpt-6.2-sol': { in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  'gpt-6.1-sol': { in: 2, out: 10, cr: 0.1, cw: 2.5 },
+  'gpt-6-sol': { in: 2, out: 10, cr: 0.2, cw: 2.5 },
+  'gpt-6.1-terra': { in: 1, out: 5, cr: 0.05, cw: 1.25 },
+  'gpt-6-luna': { in: 0.1, out: 0.5, cr: 0.01, cw: 0.125 },
+  'gpt-5.6-sol': { in: 5, out: 30, cr: 0.5, cw: 6.25 },
+  'gpt-5.6-terra': { in: 2, out: 12, cr: 0.2, cw: 2.5 },
+  'gpt-5.6-luna': { in: 0.2, out: 1.2, cr: 0.02, cw: 0.25 },
+  'gpt-5.5-pro': { in: 30, out: 180 },
+  'gpt-5.4-pro': { in: 30, out: 180 },
+  'gpt-5.2-pro': { in: 21, out: 168 },
+  'gpt-5.5': { in: 5, out: 30, cr: 0.5 },
+  'gpt-5.4-nano': { in: 0.2, out: 1.25, cr: 0.02 },
+  'gpt-5.4-mini': { in: 0.75, out: 4.5, cr: 0.075 },
+  'gpt-5.4': { in: 2.5, out: 15, cr: 0.25 },
+  'gpt-5.2': { in: 1.75, out: 14, cr: 0.175 },
+  'gpt-5.3-codex': { in: 1.75, out: 14, cr: 0.175 },
   'gpt-5-nano': { in: 0.05, out: 0.4, cr: 0.005 },
   'gpt-5-mini': { in: 0.25, out: 2, cr: 0.025 },
   'gpt-5': { in: 1.25, out: 10, cr: 0.125 },
@@ -172,6 +206,24 @@ export const MODEL_PRICES: Record<string, ModelPrice> = {
   'qwen-plus': { in: 0.4, out: 1.2 },
   'qwen-max': { in: 1.6, out: 6.4 },
 };
+
+/** The day the Anthropic prices above were read (`YYYY-MM-DD`). */
+export const ANTHROPIC_PRICES_DATE = '2026-12-27';
+
+/**
+ * The price to show next to a Claude model in the picker, or null. Exact id
+ * (or its dated snapshot) only: a prefix match would give a model we do not
+ * know yet the price of an older one.
+ */
+export function pickerPriceFor(provider: string, model: string): ModelPrice | null {
+  if (provider !== 'anthropic') return null;
+  return MODEL_PRICES[model.replace(/-\d{8}$/, '')] ?? null;
+}
+
+/** `4` -> `$4`, `0.1` -> `$0.10`. */
+export function priceUsd(n: number): string {
+  return `$${Number.isInteger(n) ? n : n.toFixed(2)}`;
+}
 
 /** Price for a provider/model, `{in:0,out:0}` for Ollama, null when unknown. */
 export function priceFor(provider: string, model: string): ModelPrice | null {

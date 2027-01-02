@@ -23,7 +23,7 @@ const GLOBAL_DISPATCHER = Symbol.for('undici.globalDispatcher.1')
  * undici's setGlobalDispatcher (lib/global.js), without loading the package.
  * @param {{ dispatch: Function }} agent
  */
-function setGlobalDispatcher(agent) {
+export function setGlobalDispatcher(agent) {
   if (!agent || typeof agent.dispatch !== 'function') {
     throw new TypeError('Argument agent must implement Agent')
   }
@@ -33,6 +33,51 @@ function setGlobalDispatcher(agent) {
     enumerable: false,
     configurable: false,
   })
+}
+
+/**
+ * A dispatcher with no pooled connections, on the same route as the global one
+ * (261231, T876): for repeating a request whose pooled connection was dead.
+ * Its idle connection closes by itself (undici keep-alive, a few seconds).
+ * undefined = no dispatcher to copy; the caller then uses the global one.
+ * @returns {import('undici').Dispatcher | undefined}
+ */
+export function freshDispatcher() {
+  const g = /** @type {Record<symbol, any>} */ (/** @type {unknown} */ (globalThis))
+  return freshLike(g[GLOBAL_DISPATCHER])
+}
+
+/**
+ * @param {any} d
+ * @returns {any}
+ */
+export function freshLike(d) {
+  if (!d || typeof d.dispatch !== 'function') return undefined
+  // SystemProxyDispatcher and DirectRouteDispatcher: same routing, new agents.
+  if (typeof d.fresh === 'function') return d.fresh(freshLike)
+  try {
+    const made = new d.constructor()
+    return typeof made.dispatch === 'function' ? made : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
+ * The global dispatcher, after making sure Node's built-in fetch has created
+ * its own (a `data:` fetch, no network). undefined = no built-in fetch.
+ * @returns {Promise<any>}
+ */
+export async function currentDispatcher() {
+  const g = /** @type {Record<symbol, any>} */ (/** @type {unknown} */ (globalThis))
+  if (g[GLOBAL_DISPATCHER] === undefined && typeof globalThis.fetch === 'function') {
+    try {
+      await (await globalThis.fetch('data:,')).arrayBuffer()
+    } catch {
+      /* no built-in fetch dispatcher */
+    }
+  }
+  return g[GLOBAL_DISPATCHER]
 }
 
 /** @type {Promise<import('./proxyDispatcher.js').SystemProxyDispatcher> | null} */
@@ -47,14 +92,8 @@ export function installSystemProxy(opts) {
   if (installing) return installing
   const attempt = (async () => {
     const g = /** @type {Record<symbol, unknown>} */ (/** @type {unknown} */ (globalThis))
-    if (g[GLOBAL_DISPATCHER] === undefined && typeof globalThis.fetch === 'function') {
-      try {
-        await (await globalThis.fetch('data:,')).arrayBuffer()
-      } catch {
-        /* no built-in fetch dispatcher: the undici package's Agent serves DIRECT */
-      }
-    }
-    const builtIn = g[GLOBAL_DISPATCHER]
+    // Undefined = no built-in fetch: the undici package's Agent serves DIRECT.
+    const builtIn = await currentDispatcher()
     const { SystemProxyDispatcher, loadUndici } = await import('./proxyDispatcher.js')
     if (builtIn instanceof SystemProxyDispatcher) return builtIn
     // No built-in Agent (no built-in fetch): load undici, which puts its own

@@ -27,6 +27,12 @@ const RECENT_CALL_GRACE_MS = 8000;
 /** When each open call went LIVE (the renderer's connect, not the dial). */
 const liveSince = new Map<string, number>();
 
+/** 270101 (T912): the calls whose player has no microphone right now. */
+const noMic = new Set<string>();
+
+/** The most companions that were on the call at once while this one was (T871). */
+const mostOnCall = new Map<string, number>();
+
 /**
  * Calls main closed itself on an account switch (260926), with when. The
  * renderer tears its half of the call down afterwards and reports the hang-up
@@ -57,9 +63,12 @@ export function setCallActive(characterId: string, active: boolean): void {
     liveSince.delete(characterId);
     closedByMain.delete(characterId);
     unreported.delete(characterId);
+    mostOnCall.delete(characterId);
+    for (const id of activeCalls) mostOnCall.set(id, Math.max(mostOnCall.get(id) ?? 0, activeCalls.size));
   } else if (activeCalls.delete(characterId)) {
     endedCalls.set(characterId, Date.now());
     liveSince.delete(characterId);
+    noMic.delete(characterId);
   }
   if (activeCalls.size === 0) endCallTrail();
 }
@@ -109,6 +118,7 @@ export function closeAllCallsFromMain(): Array<{ characterId: string; connectedM
   }
   activeCalls.clear();
   liveSince.clear();
+  noMic.clear();
   unreported.clear();
   endCallTrail();
   return closed;
@@ -184,6 +194,27 @@ export function applyCallReport(r: {
   return { voiceCall: false, endedMs, stamp: true };
 }
 
+/**
+ * How many companions shared this companion's call, her included, at its
+ * fullest: 1 = she was alone with the player. Still answers right after the
+ * hang-up, when voice_call_ended is sent. Undefined: she never had a call.
+ */
+export function companionsOnCall(characterId: string): number | undefined {
+  return mostOnCall.get(characterId);
+}
+
+/** The renderer's word on the player's microphone. It may land a moment before
+ * the dial it belongs to, so an unknown call is kept, and read only with one. */
+export function setCallNoMic(characterId: string, on: boolean): void {
+  if (on) noMic.add(characterId);
+  else noMic.delete(characterId);
+}
+
+/** The player of this call types, because no microphone could be opened. */
+export function callHasNoMic(characterId: string): boolean {
+  return activeCalls.has(characterId) && noMic.has(characterId);
+}
+
 export function isCallActive(characterId: string): boolean {
   return activeCalls.has(characterId);
 }
@@ -228,6 +259,7 @@ export function clearAllCalls(): void {
   for (const id of activeCalls) endedCalls.set(id, now);
   activeCalls.clear();
   liveSince.clear();
+  noMic.clear();
   // The renderer is gone: no report is coming for these, and a stale entry
   // must not swallow a later call (closedByMain) or post one (unreported).
   closedByMain.clear();

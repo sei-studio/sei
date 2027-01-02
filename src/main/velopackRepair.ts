@@ -34,7 +34,7 @@ import path from 'node:path';
 import { noteNeutralExit, requestNormalStartNext } from './bootContext';
 import { writeFileDurableSync } from './durableWrite';
 import { isSeilinkHostLaunch } from './seilink/host/hostArgs';
-import { ciMark, pidRunsImage, userDataInstallId, velopackInstalled, velopackLoadError, velopackLog } from './velopackBoot';
+import { ciMark, clearLateLoadMarker, pidRunsImage, userDataInstallId, velopackInstalled, velopackLoadError, velopackLog } from './velopackBoot';
 import { compareVersions, parseRolloutRule, velopackPathsFor, type VelopackPaths } from './velopackFastApply';
 import {
   enoughDiskForMigration,
@@ -193,6 +193,21 @@ function detectLayout(): Layout | null {
 /** A Velopack install that Velopack cannot update: never hand it to electron-updater. */
 export function velopackLayoutBroken(): boolean {
   return !!layoutInfo?.broken;
+}
+
+/**
+ * updater.ts: this launch left Velopack's addon for later (T870) and then it
+ * would not load. From here on this is a launch that found 'not-installed':
+ * same count, and electron-updater stays away (velopackLayoutBroken).
+ */
+export function noteVelopackLoadFailed(): void {
+  if (!inited || !layoutInfo || layoutInfo.broken) return;
+  layoutInfo = { ...layoutInfo, broken: 'not-installed' };
+  log(`Velopack does not see this install: ${velopackLoadError() ?? 'no detail'}`);
+  // The late-load marker goes once the count is on disk: that alone makes the next launch load early.
+  void noteUpdaterFailure('not-installed').then(() => {
+    if (readRepairState().lastFailure) clearLateLoadMarker();
+  });
 }
 
 /** The updater must not check or apply now (a repair is due or under way). */

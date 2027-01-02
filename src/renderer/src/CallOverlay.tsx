@@ -516,10 +516,11 @@ export function CallOverlay(): React.ReactElement | null {
           {onCall && (
             <button
               type="button"
-              className={`${styles.chromeBtn} ${state.muted ? styles.chromeBtnToggled : ''}`}
-              title={state.muted ? t('Unmute') : t('Mute')}
-              aria-label={state.muted ? t('Unmute') : t('Mute')}
-              aria-pressed={state.muted === true}
+              className={`${styles.chromeBtn} ${state.muted && !state.noMic ? styles.chromeBtnToggled : ''}`}
+              title={state.noMic ? t('No microphone, press to try again') : state.micSilent ? t('No sound is coming from your microphone.') : state.muted ? t('Unmute') : t('Mute')}
+              // The dot in words: a title that differs from the label is not read out everywhere.
+              aria-label={state.noMic ? t('No microphone, press to try again') : `${state.muted ? t('Unmute') : t('Mute')}${state.micSilent ? `. ${t('No sound is coming from your microphone.')}` : ''}`}
+              aria-pressed={state.noMic ? undefined : state.muted === true}
               onClick={() => void sei.avatarOverlayMuteToggle?.().catch(() => {})}
             >
               <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">
@@ -531,7 +532,7 @@ export function CallOverlay(): React.ReactElement | null {
                   strokeWidth="1.2"
                   strokeLinecap="round"
                 />
-                {state.muted ? (
+                {state.muted || state.noMic ? (
                   <path
                     d="M1.6 1.6 L10.4 10.4"
                     stroke="currentColor"
@@ -540,6 +541,7 @@ export function CallOverlay(): React.ReactElement | null {
                   />
                 ) : null}
               </svg>
+              {state.micSilent ? <span className={styles.chromeBtnDot} aria-hidden="true" /> : null}
             </button>
           )}
 

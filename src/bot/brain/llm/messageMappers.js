@@ -4,6 +4,7 @@
 
 import { randomUUID } from 'crypto'
 import { rememberThoughtSignature, thoughtSignaturesFor } from './geminiThoughtSignatures.js'
+import { createTextJoiner } from './textJoin.js'
 
 // ─── Anthropic system blocks → flat system string ──────────────────────
 // systemBlocks: [{type:'text', text, cache_control?}]
@@ -190,7 +191,8 @@ export function openAIResponseToAnthropic(resp) {
     text,
     content: undefined,
     usage: resp?.usage,
-    stopReason: choice?.finish_reason ?? 'end_turn',
+    // A refusal has its own field and finish_reason 'stop'.
+    stopReason: msg.refusal ? 'refusal' : choice?.finish_reason ?? 'end_turn',
   }
 }
 
@@ -300,11 +302,13 @@ export function anthropicToGeminiContents(messages) {
 export function geminiResponseToAnthropic(resp) {
   const cand = resp?.candidates?.[0]
   const parts = cand?.content?.parts ?? []
+  const join = createTextJoiner()
   let text = ''
   const toolUses = []
   for (const p of parts) {
     if (!p) continue
-    if (typeof p.text === 'string') text += p.text
+    if (typeof p.text === 'string') text += join.push(p.text)
+    else join.cut()
     if (p.functionCall) {
       const id = `toolu_${randomUUID()}`
       rememberThoughtSignature(id, p.thoughtSignature ?? p.thought_signature)
@@ -320,6 +324,7 @@ export function geminiResponseToAnthropic(resp) {
     text,
     content: undefined,
     usage: resp?.usageMetadata,
-    stopReason: cand?.finishReason ?? 'STOP',
+    // A blocked prompt has no candidate at all.
+    stopReason: cand?.finishReason ?? resp?.promptFeedback?.blockReason ?? 'STOP',
   }
 }

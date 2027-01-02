@@ -119,6 +119,9 @@ export const paths = {
   // announcement to the INSTALL, delivered on the same cadence as the update
   // check, and must not re-announce itself on every account switch.
   noticesStatePath: () => path.join(userDataRoot(), 'notices.json'),
+  // 261231 (T891): the last Ollama model the player was told is too slow for
+  // games (ollamaGameNotice.ts). Device-global: it is about this computer.
+  ollamaNoticePath: () => path.join(userDataRoot(), 'ollama-notice.json'),
   // 260603: one-shot marker that the global→profile partition has run for
   // this install. Device-global (the partition is a one-time layout upgrade).
   partitionMarkerPath: () => path.join(userDataRoot(), 'profiles-partitioned.json'),
@@ -158,6 +161,8 @@ export const paths = {
   configPath: () => path.join(profileRootDir(), 'config.json'),
   /** Avatar library rows this profile will not download again (failed import, refused delete). */
   avatarLibrarySkipPath: () => path.join(profileRootDir(), 'avatar-library-skip.json'),
+  /** Stand-in voices for a free ElevenLabs key (voice/freePlanVoice.ts). */
+  freePlanVoicesPath: () => path.join(profileRootDir(), 'free-plan-voices.json'),
   charactersDir: () => path.join(profileRootDir(), 'characters'),
   characterPath: (id: string) => path.join(profileRootDir(), 'characters', `${id}.json`),
   characterPortraitPath: (id: string) => path.join(profileRootDir(), 'characters', `${id}.png`),

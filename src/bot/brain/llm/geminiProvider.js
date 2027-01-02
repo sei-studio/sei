@@ -8,18 +8,9 @@ import {
   anthropicToolsToGeminiTools,
   geminiResponseToAnthropic,
 } from './messageMappers.js'
-import {
-  callWithEmptyRetry,
-  geminiVariants,
-  loadThinkingFacts,
-  noteAnswer,
-  sendVariants,
-  thinkingKey,
-  thinkingUsage,
-  visibleText,
-} from './thinkingBudget.js'
 import { GEMINI_REPLACEMENT_MODEL, mapRetiredModel } from './modelRetirement.js'
 import { callTimeoutError } from './callTimeout.js'
+import { callWithRoom } from './thinkingRoom.js'
 
 const CAPABILITIES = { vision: true, cached: true, local: false }
 
@@ -31,31 +22,25 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
   // in llmCatalogSync.test.js); a parsed config carries the Zod default anyway.
   // 261221 (T759): a retired id (gemini-2.5-flash, the old default that
   // onboarding saved into many configs) runs the current default instead.
-  const model = mapRetiredModel('gemini', pcfg.model || GEMINI_REPLACEMENT_MODEL)
+  const model = mapRetiredModel('gemini', pcfg.model || GEMINI_REPLACEMENT_MODEL, undefined, { baseURL })
   const defaultTimeoutMs = config.anthropic?.timeout_ms ?? 20_000
 
   if (!apiKey) throw new Error(`gemini provider: api_key missing in llm.providers.gemini.api_key`)
 
-  const key = thinkingKey('gemini', baseURL, model, apiKey)
-  void loadThinkingFacts({ kind: 'gemini', baseUrl: baseURL, model, apiKey, fetchImpl, waitMs: 0 })
-
-  // 261226 (T815): Gemini charges hidden thinking against maxOutputTokens; see
-  // thinkingBudget.js for the room and the one extra try.
-  async function call(req) {
-    await loadThinkingFacts({ kind: 'gemini', baseUrl: baseURL, model, apiKey, fetchImpl, signal: req.signal })
-    const variantsFor = (prevRoom) => geminiVariants({ baseUrl: baseURL, model, maxTokens: req.maxTokens ?? 1024, prevRoom, apiKey })
-    return callWithEmptyRetry(variantsFor, (variants) => attempt(req, variants), {
-      signal: req.signal,
-      retryEmpty: req.maxRetries !== 0,
-      onEmpty: (e) => console.warn(
-        `[sei/llm] gemini ${model}: empty reply at the token limit; ${e.room > 0 ? 'the second try' : 'no larger limit left, so no second try'}${e.recovered ? ' answered' : ' did not help'}`,
-      ),
-    })
+  // 261226 (T815): an answer that thinking left empty is asked for once more.
+  // Not with maxRetries 0: the owed line (orchestrator.js) counts its requests.
+  const call = (p) => {
+    const { maxTokens = 1024, timeoutMs = defaultTimeoutMs, signal } = p
+    if (p.maxRetries === 0) return attempt(p, 0, timeoutMs)
+    return callWithRoom({ kind: 'gemini', baseUrl: baseURL, model, maxTokens, timeoutMs, fetchImpl, signal }, ({ room }, ms) => attempt(p, room, ms))
   }
 
-  async function attempt({ systemBlocks, tools, messages, signal, timeoutMs, maxTokens = 1024 }, variants) {
+  async function attempt({ systemBlocks, tools, messages, signal, maxTokens = 1024 }, room, budgetMs) {
     const systemText = flattenSystemBlocks(systemBlocks)
-    const body = { contents: anthropicToGeminiContents(messages) }
+    const body = {
+      contents: anthropicToGeminiContents(messages),
+      generationConfig: { maxOutputTokens: maxTokens + room },
+    }
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] }
     const t = anthropicToolsToGeminiTools(tools)
     if (t) body.tools = t
@@ -66,21 +51,15 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
       if (signal.aborted) controller.abort()
       else signal.addEventListener('abort', onParentAbort, { once: true })
     }
-    const budgetMs = timeoutMs ?? defaultTimeoutMs
     let timedOut = false
     const timer = setTimeout(() => { timedOut = true; controller.abort() }, budgetMs)
-    let sent
+    let resp
     try {
-      sent = await sendVariants({
-        key,
-        kind: 'gemini',
-        variants,
-        send: (v) => fetchImpl(`${baseURL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ ...body, generationConfig: v.fields }),
-          signal: controller.signal,
-        }),
+      resp = await fetchImpl(`${baseURL}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+        signal: controller.signal,
       })
     } catch (err) {
       throw timedOut && !signal?.aborted ? callTimeoutError('gemini', budgetMs) : err
@@ -88,17 +67,12 @@ export function createGeminiProvider(config, { fetchImpl = globalThis.fetch } = 
       clearTimeout(timer)
       if (signal) signal.removeEventListener('abort', onParentAbort)
     }
-    const { resp, variant } = sent
     if (!resp.ok) {
-      const text = sent.errText ?? await resp.text().catch(() => '')
+      const text = await resp.text().catch(() => '')
       throw Object.assign(new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`), { status: resp.status, headers: resp.headers })
     }
     const data = await resp.json()
-    const res = geminiResponseToAnthropic(data)
-    res.text = visibleText(res.text ?? '', { stopReason: res.stopReason, maxTokens, room: variant.room })
-    const spent = thinkingUsage(data?.usageMetadata)
-    noteAnswer(key, { res, thought: spent.reasoning > 0, total: spent.total, limit: maxTokens + variant.room })
-    return { res, room: variant.room }
+    return geminiResponseToAnthropic(data)
   }
 
   function buildCachedSystem(staticBlocks, toolList) {

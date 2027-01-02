@@ -9,6 +9,7 @@
 //        after     0.3 s after it ended
 //        inflight  during a model call (the 30 s silent check-in), mid-action
 //        firstTurn during her greeting, right after she joins
+//        calm      nothing running and nothing recent (27 s after that job)
 //        idle      nothing running, no call in flight (8 s after a small job)
 
 /** How long each action lasts when nobody interrupts it. */
@@ -17,10 +18,10 @@ const SHORT = ['craft', 'give'] // over in seconds: no "10 s or more left"
 const ALL = Object.keys(LASTS).filter((a) => a !== 'search')
 const secs = (ms) => `${ms / 1000}s`
 
-function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts, hitAt = null, endAt = null, endsAfter = null, noAnswer = null, does = null, later = false, watch }) {
+function cell({ action = null, when, says, model = 1000, fault = null, completion = null, voice = false, app = false, hit = false, hitTalk = false, quiet = null, callLimit, gap = 1200, lasts, hitAt = null, endAt = null, endsAfter = null, noAnswer = null, does = null, later = false, watch, fact = null, change = null, parts = false, shortAfter = false, sayGap = false }) {
   const list = Array.isArray(says) ? says : [says]
-  const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), hitAt && `hit-at-${secs(hitAt)}${hitTalk ? '-talks-of-it' : ''}`, endsAfter && `action-ends-at-${secs(endsAfter)}`, endAt && `session-ends-at-${secs(endAt)}`, quiet && `no-words${quiet.calls === Infinity ? '-ever' : quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`, later && 'on-the-next-call', does && `model-${does}`].filter(Boolean).join(' ')
-  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, hitAt, endAt, endsAfter, noAnswer, model_does: does, later, watch, lasts: endsAfter ? 8000 + endsAfter : lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
+  const id = [voice ? 'voice' : app ? 'app' : 'text', action ?? 'none', when, list.length > 2 ? `${list.length}x${list[0]}` : list.join('+'), secs(model), fault, callLimit && 'callLimit', hit && (hitTalk ? 'hit-talks-of-it' : 'hit'), hitAt && `hit-at-${secs(hitAt)}${hitTalk ? '-talks-of-it' : ''}`, endsAfter && `action-ends-at-${secs(endsAfter)}`, endAt && `session-ends-at-${secs(endAt)}`, quiet && `no-words${quiet.calls === Infinity ? '-ever' : quiet.calls > 1 ? `-x${quiet.calls}` : ''}: ${quiet.does}${lasts ? ` (${secs(lasts)} job)` : ''}`, completion && `then-${completion}`, later && 'on-the-next-call', fact && `${fact}-changes-at-${secs(change)}`, parts && 'three-messages', shortAfter && 'then-short', sayGap && `${secs(gap)}-apart`, does && `model-${does}`].filter(Boolean).join(' ')
+  return { id, action, when, says: list, model, fault, completion, voice, app, hit, hitTalk, quiet, callLimit, gap, hitAt, endAt, endsAfter, noAnswer, model_does: does, later, watch, fact, change, parts, shortAfter, lasts: endsAfter ? 8000 + endsAfter : lasts ?? (when === 'inflight' ? 60_000 : LASTS[action]) }
 }
 
 export const CELLS = []
@@ -152,10 +153,39 @@ for (const does of BEHAVIOURS) {
   }
 }
 
+// 17. The thing her line is about changes 1, 2 and 3 s after she decided on it
+// (1 s model, so 2, 3 and 4 s after the player's line): the mob dies, she
+// arrives, the block is placed, it is handed over, the item count goes up,
+// the order is replaced by another one.
+for (const after of [1000, 2000, 3000]) {
+  const change = 1000 + after
+  for (const action of ['fight', 'goTo', 'build', 'give']) add({ action, when: 'mid', says: 'question', endsAfter: change })
+  add({ action: 'gather', when: 'mid', says: 'question', fact: 'count', change })
+  add({ action: 'gather', when: 'mid', says: ['order', 'orderGive'], gap: change, sayGap: true, lasts: 60_000 })
+  // No action of hers runs: a mob is on her, and somebody or something kills it.
+  add({ when: 'calm', says: 'question', fact: 'mob', change })
+  // The one case left over: a calm chat about a thing that then moves away.
+  add({ when: 'calm', says: 'question', fact: 'sight', change })
+}
+// 18. A calm chat still reads as typed, and what is waiting comes out at once
+// and in order when a mob hits her or the player wants something.
+for (const model of [1000, 3000]) add({ when: 'calm', says: 'question', model })
+add({ when: 'calm', says: 'question', parts: true })
+for (const after of [300, 1500]) {
+  add({ when: 'calm', says: 'question', hitAt: 1000 + after })
+  add({ when: 'calm', says: 'question', hitAt: 1000 + after, parts: true })
+  add({ when: 'calm', says: ['question', 'order'], gap: 1000 + after, sayGap: true })
+  add({ when: 'calm', says: ['question', 'question'], gap: 1000 + after, sayGap: true, shortAfter: true })
+  add({ when: 'calm', says: ['question', 'question'], gap: 1000 + after, sayGap: true, shortAfter: true, parts: true })
+}
+
 /** What the table groups by. */
 export function groupOf(c) {
   if (c.model_does) return `model ${c.model_does}`
   if (c.noAnswer) return 'silence is right'
+  if (c.fact === 'sight') return 'a fact changes in a calm chat'
+  if (c.fact || c.endsAfter && !c.fault || c.says[1] === 'orderGive') return 'the fact changes 1 to 3 s after she decided'
+  if (c.when === 'calm') return 'calm chat'
   if (c.hitAt || (c.fault && (c.says.length > 1 || c.endsAfter))) return 'while the next try waits'
   if (c.voice) return 'voice'
   if (c.app) return 'typed in the app'

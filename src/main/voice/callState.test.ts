@@ -20,6 +20,9 @@ import {
   applyCallReport,
   endCallFromCompanion,
   liveCallsNow,
+  companionsOnCall,
+  callHasNoMic,
+  setCallNoMic,
 } from './callState';
 
 beforeEach(() => {
@@ -48,6 +51,28 @@ describe('liveCallsNow (T120 app-quit record)', () => {
     markCallLive('sui');
     endCallFromCompanion('sui');
     expect(liveCallsNow()).toEqual([]);
+  });
+});
+
+describe('companionsOnCall (T871, voice_call_ended.companions)', () => {
+  it('is the fullest the call was while she was on it, also after the hang-up', () => {
+    setCallActive('sui', true);
+    expect(companionsOnCall('sui')).toBe(1);
+    setCallActive('lyra', true);
+    setCallActive('marv', true);
+    setCallActive('lyra', false);
+    setCallActive('sui', false);
+    setCallActive('marv', false);
+    expect(['sui', 'lyra', 'marv'].map(companionsOnCall)).toEqual([3, 3, 3]);
+  });
+
+  it('starts over with her next call', () => {
+    setCallActive('sui', true);
+    setCallActive('lyra', true);
+    setCallActive('sui', false);
+    setCallActive('lyra', false);
+    setCallActive('sui', true);
+    expect(companionsOnCall('sui')).toBe(1);
   });
 });
 
@@ -238,5 +263,22 @@ describe('companion hang-up racing an account switch', () => {
     endCallFromCompanion('sui');
     vi.advanceTimersByTime(61_000);
     expect(closeAllCallsFromMain()).toEqual([]);
+  });
+});
+
+describe('a call without a microphone (T912)', () => {
+  it('holds for the open call it was said about, and not for the next one', () => {
+    clearAllCalls();
+    setCallNoMic('a', true); // it can land just before the dial
+    expect(callHasNoMic('a')).toBe(false);
+    setCallActive('a', true);
+    expect([callHasNoMic('a'), callHasNoMic('b')]).toEqual([true, false]);
+    setCallNoMic('a', false); // one was plugged in
+    expect(callHasNoMic('a')).toBe(false);
+    setCallNoMic('a', true);
+    setCallActive('a', false);
+    setCallActive('a', true);
+    expect(callHasNoMic('a')).toBe(false);
+    clearAllCalls();
   });
 });

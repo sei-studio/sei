@@ -33,6 +33,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { reportableModelId } from './mcActionTelemetry';
 import { resolveRetiredModel } from '../bot/brain/llm/modelRetirement.js';
+import { isPublicOpenRouterModel } from '../bot/brain/llm/thinkingRoom.js';
 
 export type ReleaseChannel = 'stable' | 'beta' | 'test' | 'dev';
 
@@ -201,10 +202,12 @@ export function surfaceModelProps(
       : '';
   const stored = picked || (provider === 'chatgpt' ? '' : defaultModels[provider] || '');
   if (!stored) return { model_id: null, model_remapped: false };
-  const r = resolveRetiredModel(provider, stored);
+  const base = (entry as { base_url?: unknown } | null | undefined)?.base_url;
+  const r = resolveRetiredModel(provider, stored, { baseURL: typeof base === 'string' ? base.trim() : null });
   const kind = provider === 'ollama' ? 'ollama' : provider === 'chatgpt' ? 'chatgpt' : 'byok';
   return {
-    model_id: reportableModelId(kind, provider, r.model.slice(0, 80)),
+    // OpenRouter paths can name a user, so only an id its public catalogue has (T815).
+    model_id: provider === 'openrouter' && isPublicOpenRouterModel(r.model) ? r.model : reportableModelId(kind, provider, r.model.slice(0, 80)),
     model_remapped: r.retiredFrom !== null,
   };
 }

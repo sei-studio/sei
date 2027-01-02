@@ -15,9 +15,11 @@ import {
   END_CALL_TOOL,
   LAUNCH_TOOL,
   VOICE_CALL_TEXT_LINE,
+  callLineOrderNote,
 } from './chatPrompts';
 import { VOICE_CALL_PRIMER, VOICE_CALL_PRIMER_BASE, VOICE_CALL_SAY_FIRST } from '../../bot/brain/promptLibrary.js';
 import { savedNoteMarker } from './transcript';
+import type { OpenCallLine } from '../../shared/ipc';
 
 const WEB = [{ name: 'search' }];
 
@@ -140,20 +142,27 @@ describe('allowSilence', () => {
 });
 
 /**
- * 261010: Backseat's reply text is the spoken line and it has no say() tool,
- * so the primer's say()-first sentence is swapped there. Everyone else keeps
- * the primer exactly as it was.
+ * 261010: where the reply text is the spoken line and there is no say() tool,
+ * the primer's say()-first sentence is swapped: Backseat, and since T871 every
+ * call on the chat surface.
  */
 describe('voiceSpeech', () => {
   const head = (over: Record<string, unknown>) => blocks({ voiceCall: true, ...over })[0].text as string;
 
-  it('keeps the say()-first primer by default', () => {
-    expect(head({})).toContain(VOICE_CALL_PRIMER);
+  it('a game surface keeps the say()-first primer by default', () => {
+    expect(head({ surface: 'game' })).toContain(VOICE_CALL_PRIMER);
     expect(VOICE_CALL_PRIMER).toBe(VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST);
   });
 
+  it('a chat call says the text is the line, alone or in a group', () => {
+    for (const over of [{}, { voicePeers: ['Sui'] }]) {
+      expect(head(over)).toContain(VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE);
+      expect(head(over)).not.toContain(VOICE_CALL_SAY_FIRST);
+    }
+  });
+
   it('tells a text surface its text is the line, with no say()', () => {
-    const t = head({ voiceSpeech: 'text' });
+    const t = head({ surface: 'game', voiceSpeech: 'text' });
     expect(t).toContain(VOICE_CALL_PRIMER_BASE);
     expect(t).toContain(VOICE_CALL_TEXT_LINE);
     expect(t).not.toContain(VOICE_CALL_SAY_FIRST);
@@ -173,5 +182,75 @@ describe('buildSystemBlocks persona placeholders (T111)', () => {
   it('says "the player" when no preferred name is set', () => {
     const text = blocks({ persona: { source: '', expanded: 'You trust {{user}}.' }, preferredName: '' })[1].text;
     expect(text).toContain('You trust the player.');
+  });
+});
+
+describe('groupCallNote (T871)', () => {
+  it('names everybody on the call and says whose line a line is', () => {
+    const t = blocks({ voiceCall: true, voicePeers: ['Marv', 'Lyra'] })[0].text as string;
+    expect(t).toContain('the player and Marv and Lyra (3 of you companions, plus the player)');
+    expect(t).toContain('when the player asks something of the whole group, answer for yourself');
+    expect(t).toContain('something that sounds like your name');
+  });
+
+  it('keeps an open request of hers open, and leaves the others their lines (T871)', () => {
+    const t = blocks({ voiceCall: true, voicePeers: ['Sui'] })[0].text as string;
+    const open = t.indexOf('What the player asked of you earlier in the call stays yours until you have answered it or done it');
+    const silent = t.indexOf('With nothing open for you, a line the player says to one of the others is answered by that one, and your reply is exactly (silence)');
+    expect(open).toBeGreaterThan(-1);
+    expect(silent).toBeGreaterThan(open);
+    // The turn's own note says the same of it.
+    const note = callLineOrderNote({ asked: 'after', first: 'Sui', answered: true, open: [{ text: 'come over here' }] });
+    expect(note).toContain('You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now.');
+  });
+
+  describe('the note of a turn that waited (T871)', () => {
+    const START = "[The player's last line has the name Natsu in it, so Natsu was asked first. What Natsu said is above. ";
+    const CHOICE = 'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]';
+    const note = (open?: OpenCallLine[]): string => callLineOrderNote({ asked: 'after', first: 'Natsu', answered: true, ...(open ? { open } : {}) });
+    const bye = { text: 'Bye Sui, talk later.', named: true };
+    const job = { text: 'Sui, I got the job!', named: true };
+    const rain = { text: "ugh, it's raining again" };
+
+    it('nothing open: silence is a choice', () => {
+      expect(note()).toBe(START + CHOICE);
+      expect(note([])).toBe(START + CHOICE);
+      expect(callLineOrderNote({ asked: 'first' })).toBe('[This line has your name in it, so you are asked first.]');
+    });
+
+    it('one line with her name open: it is quoted, and silence is not offered', () => {
+      expect(note([bye])).toBe(
+        START +
+          'Before the last line the player said "Bye Sui, talk later.", with your name in it. You have not answered that yet, so it is still waiting for you. ' +
+          'It is your turn now: answer the player on that, and if it asks you to do something, do it. Leave the last line to Natsu unless it asks something of you too.]',
+      );
+    });
+
+    it('two of them: both, in order', () => {
+      expect(note([bye, job])).toBe(
+        START +
+          'Before the last line the player said "Bye Sui, talk later." and then "Sui, I got the job!", with your name in them. You have not answered those yet, so they are still waiting for you. ' +
+          'It is your turn now: answer the player on those, and if they ask you to do something, do it. Leave the last line to Natsu unless it asks something of you too.]',
+      );
+      expect(note([{ ...bye, begun: true }, job])).toContain('You have not finished answering those yet, so they');
+    });
+
+    it('open, but without her name or answered in part: a condition, and silence stays a choice', () => {
+      const text = START + 'You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now. ' + CHOICE;
+      expect(note([rain])).toBe(text);
+      expect(note([{ ...bye, begun: true }])).toBe(text);
+    });
+
+    it('one of each: both, and only hers is waiting for sure', () => {
+      expect(note([rain, job])).toContain(
+        'Before the last line the player said "ugh, it\'s raining again" and then "Sui, I got the job!". You have not answered those yet. ' +
+          'What has your name in it is still waiting for you, and so is anything there that asks something of you. It is your turn now: ',
+      );
+      expect(note([rain, job])).not.toContain('(silence)');
+    });
+  });
+
+  it('is absent on a call with one companion', () => {
+    expect(blocks({ voiceCall: true })[0].text as string).not.toContain('[group call]');
   });
 });

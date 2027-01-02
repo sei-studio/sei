@@ -15,11 +15,14 @@
 import { providerFromRegionMessage } from '@shared/providerRegion';
 import { byokQuotaLine } from '@shared/byokQuota';
 import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
+import { OLLAMA_ANSWERED, ollamaGameLine } from '@shared/ollamaGame';
 import { BACKSEAT_FAIL_COPY, isBackseatFailReason, type BackseatFailReason } from '@shared/backseatFailure';
 import { OWN_KEY_COPY, OWN_KEY_NAMED_AFTER, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
+import { GREETING_ROW_PREFIX, greetingFailReason, greetingFixedOutside, greetingRowReason, nothingSaid } from '@shared/greetingFailure';
 import { joinSentences } from '@shared/uiLanguage';
 import { t, uiLanguage } from '../i18n';
 import { currentResetLine } from '../useResetLine';
+import { greetingLine } from '../greetingLine';
 import { create } from 'zustand';
 import { sei } from '../ipcClient';
 import { useDataStore } from './useDataStore';
@@ -32,6 +35,7 @@ import {
   notifyCompanionText,
   notifyPlayerText,
   notifyTurnFailed,
+  notifyTurnOver,
   isVoiceCallActive,
   requestRemoteEndCall,
   voiceCallPeers,
@@ -40,7 +44,7 @@ import {
 import { notifyChatUserSend, offerChatLine } from '../voice/chatBroadcast';
 import { refOf, type ChatAttachmentUpload } from '@shared/chatAttachments';
 import { CHAT_HISTORY_PAGE, chatRowHidden } from '@shared/ipc';
-import type { ChatMessage, ChatPreview, ChatReplyRef, ChatSendResult } from '@shared/ipc';
+import type { CallLineOrder, ChatMessage, ChatPreview, ChatReplyRef, ChatSendResult } from '@shared/ipc';
 
 interface ChatState {
   /** characterId → ordered message list (oldest first). */
@@ -70,8 +74,18 @@ interface ChatState {
    */
   previews: Record<string, ChatPreview>;
 
-  /** Fetch the persisted transcript once. No-op if already loaded. */
+  /**
+   * Fetch the persisted transcript once. No-op if already loaded, except that
+   * a first greeting that failed is tried again (T862): the player may have
+   * fixed the key in between.
+   */
   load: (characterId: string) => Promise<void>;
+  /**
+   * T862: ask for the first greeting again, from the button under its failure
+   * line. `onReturn`: the player came back to the window instead, so only for
+   * failures that are fixed outside Sei, and not twice in a few seconds.
+   */
+  retryGreeting: (characterId: string, opts?: { onReturn?: boolean }) => Promise<void>;
   /**
    * Prepend the page of transcript rows above the oldest loaded one (called by
    * ChatScreen when the user scrolls to the top). No-op while a page is already
@@ -95,7 +109,15 @@ interface ChatState {
      *  the line is still a call row but stays visible (ChatMessage.typed);
      *  her reply is spoken and hidden. While this companion is watching the
      *  player's screen (Backseat) the line goes to that loop instead. */
-    opts?: { interrupted?: { line: string }; typed?: boolean; attachments?: ChatAttachmentUpload[] },
+    opts?: {
+      interrupted?: { line: string };
+      /** T871: who is asked first about a group-call line. */
+      order?: CallLineOrder;
+      typed?: boolean;
+      /** T862: a microphone line of a call (analytics only: first_moment_action `input`). */
+      spoken?: boolean;
+      attachments?: ChatAttachmentUpload[];
+    },
   ) => Promise<ChatSendResult | null>;
   /**
    * 260705: drop the local cache for a character so the next load() refetches.
@@ -148,6 +170,18 @@ const pushPending: Record<string, number> = {};
  */
 const turnHold: Record<string, number> = {};
 
+/** 261231: how many sends of this character main has not answered yet. */
+const sending: Record<string, number> = {};
+const sentAt: Record<string, number> = {};
+/**
+ * Whether a turn she was sent is still being worked on. Lines of it may be out
+ * already (a call hears each sentence as it is written). A message handed to a
+ * game session does not count: main answers that at once.
+ */
+export const chatTurnRunning = (characterId: string): boolean => (sending[characterId] ?? 0) > 0;
+/** When the newest of them was sent (Date.now()), or null while none is running. */
+export const chatTurnSince = (characterId: string): number | null => (chatTurnRunning(characterId) ? sentAt[characterId] : null);
+
 /**
  * Account scope generation. Bumped by resetForScope(); every async path
  * captures it when it starts and drops its writes if it changed meanwhile, so
@@ -177,14 +211,29 @@ export function isChatgptPlanError(err: unknown): boolean {
  * puts "Switch to Sei" under the newest one.
  */
 export const OWN_KEY_ROW_PREFIX = 'local-err-ownkey-';
+/** A model on their computer that is still loading (T891). */
+const LOADING_ROW_PREFIX = 'local-err-ollamaload-';
 /** Other standing reasons that are shown one at a time, without the button. */
-const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-'];
+const STANDING_ROW_PREFIXES = [OWN_KEY_ROW_PREFIX, 'local-err-backseat-', 'local-err-allowance-', LOADING_ROW_PREFIX, GREETING_ROW_PREFIX];
 
 /** The reason in an own-key row's id, or null for any other row. */
 export function ownKeyRowReason(id: string): string | null {
   if (!id.startsWith(OWN_KEY_ROW_PREFIX)) return null;
   return id.slice(OWN_KEY_ROW_PREFIX.length).replace(/-[^-]*$/, '');
 }
+
+/** Her words arrived (or a newer failure): the greeting's line is over, and so is "still loading". */
+function withoutWaitingRows(list: ChatMessage[] | undefined): ChatMessage[] {
+  return (list ?? []).filter((m) => greetingRowReason(m.id) === null && !m.id.startsWith(LOADING_ROW_PREFIX));
+}
+
+/** Characters whose first greeting failed and is still owed → when it failed. */
+const greetingOwed: Record<string, number> = {};
+/** The greeting being made right now, per character: opens, the button and a return share it. */
+const greetingRun: Record<string, Promise<void>> = {};
+/** Opening the chat again asks again, but one open never asks twice. */
+const REOPEN_GAP_MS = 1500;
+const RETURN_GAP_MS = 5000;
 
 /**
  * T823: every failed message has its reason right under it, and the reason
@@ -266,9 +315,7 @@ export function chatFailureLine(err: unknown, named = true): string {
   if (own?.reason === 'no_credit') return byokQuotaLine(t, own.kind);
   // 261221 (T759): the provider does not serve the picked model (a retired
   // Gemini id, an OpenAI model_not_found). Tagged in main/llm/index.ts.
-  if (own?.reason === 'model') {
-    return own.kind === 'anthropic' ? ownKeyLine(t, 'not_found', own.kind) : t(MODEL_UNAVAILABLE_COPY);
-  }
+  if (own?.reason === 'model') return t(MODEL_UNAVAILABLE_COPY);
   // T823: the other own-key failures main tags.
   if (own && named && own.reason in OWN_KEY_COPY) return ownKeyLine(t, own.reason as keyof typeof OWN_KEY_COPY, own.kind);
   if (isAllowanceSpent(err)) return allowanceSpentLine();
@@ -297,6 +344,22 @@ export function chatFailureLine(err: unknown, named = true): string {
 /** One of our own rows (a failure line), not her words: it cannot be replied to. */
 export const isAppRow = (m: Pick<ChatMessage, 'id'>): boolean => m.id.startsWith('local-err-');
 
+/**
+ * The player's own lines carry a local id here and another one on disk. A line
+ * typed on a call before this chat was ever opened is in both when it opens:
+ * the saved one stays, each for one line only, so the same words said twice
+ * are still there twice.
+ */
+function withoutSavedLines(rows: ChatMessage[], history: ChatMessage[]): ChatMessage[] {
+  const saved = history.filter((m) => m.role === 'user');
+  return rows.filter((m) => {
+    if (m.role !== 'user' || !m.id.startsWith('local-')) return true;
+    const at = saved.findIndex((h) => h.text === m.text && h.ts >= m.ts - 1000 && h.ts < m.ts + 60_000);
+    if (at >= 0) saved.splice(at, 1);
+    return at < 0;
+  });
+}
+
 /** A failure row. `local-err-` ids are app copy: never read aloud (chatBroadcast) or persisted. */
 function failureRow(idPart: string, text: string, now: number = Date.now()): ChatMessage {
   return { id: `local-err-${idPart}-${now}`, role: 'companion', text, ts: now };
@@ -321,6 +384,20 @@ function noticeRow(characterId: string, notice: NonNullable<ChatMessage['notice'
     const line = byokQuotaLine(t, notice.provider);
     notifyCallNotice(characterId, line, { untilSpoken: true });
     return failureRow('ownkey-no_credit', line);
+  }
+  if (notice.code === 'GREETING_FAILED') {
+    // T864: she could not answer the phone. On the call only: the chat asks
+    // for its own greeting, and says so itself when that fails.
+    const reason = greetingFailReason(notice.error);
+    if (reason) notifyCallNotice(characterId, greetingLine(notice.error, reason, allowanceSpentLine), { untilSpoken: true });
+    return null;
+  }
+  if (notice.code === 'OLLAMA_GAME') {
+    if (notice.reason === OLLAMA_ANSWERED) return null;
+    const line = ollamaGameLine(t, notice.reason, notice.seconds);
+    notifyCallNotice(characterId, line, { untilSpoken: true });
+    // Still loading is no failure of theirs: no "Switch to Sei" under it.
+    return failureRow(notice.reason === 'loading' ? 'ollamaload' : `ownkey-ollama_${notice.reason}`, line);
   }
   if (notice.code !== 'BACKSEAT_FAILED' || !isBackseatFailReason(notice.reason)) return null;
   const line = t(BACKSEAT_FAIL_COPY[notice.reason]);
@@ -414,7 +491,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         if (list.some((m) => m.id === message.id)) return {} as Partial<ChatState>;
         appended = true;
         return {
-          messages: { ...s.messages, [characterId]: [...list, message] },
+          messages: {
+            ...s.messages,
+            [characterId]: [...(message.role === 'companion' ? withoutWaitingRows(list) : list), message],
+          },
           // Stay "typing" while more of this burst is still queued behind us,
           // or while the turn that pushed it is still running (sei#62).
           awaiting: { ...s.awaiting, [characterId]: (pushPending[characterId] ?? 0) > 0 || turnHold[characterId] !== undefined },
@@ -426,6 +506,13 @@ export const useChatStore = create<ChatState>((set, get) => {
     offChatMessage = sei.onChatMessage?.(({ characterId, message, speech }) => {
       // 261220 (T727, T730): why a screen look failed.
       if (message.notice) {
+        // T891: she answered in the game, so her model is loaded.
+        if (message.notice.code === 'OLLAMA_GAME' && message.notice.reason === OLLAMA_ANSWERED) {
+          set((s) => ({
+            messages: { ...s.messages, [characterId]: (s.messages[characterId] ?? []).filter((m) => !m.id.startsWith(LOADING_ROW_PREFIX)) },
+          }));
+          return;
+        }
         const row = noticeRow(characterId, message.notice);
         if (row) {
           set((s) => ({
@@ -493,6 +580,103 @@ export const useChatStore = create<ChatState>((set, get) => {
     /* preload without onChatMessage — routed replies just won't stream live */
   }
 
+  /**
+   * Ask main for the first-meeting greeting and reveal it, or say why there is
+   * none. Main decides whether there is one to make (never twice), so asking
+   * again is safe. One at a time per character.
+   */
+  const greet = (characterId: string): Promise<void> => {
+    const running = greetingRun[characterId];
+    if (running) return running;
+    const run = greetOnce(characterId).finally(() => {
+      if (greetingRun[characterId] === run) delete greetingRun[characterId];
+    });
+    greetingRun[characterId] = run;
+    return run;
+  };
+
+  const greetOnce = async (characterId: string): Promise<void> => {
+    if (!sei.chatOpened) return;
+    const epoch = scopeEpoch;
+    const put = setIn(epoch);
+    const sent = sendSeq[characterId];
+    // The player wrote meanwhile (or the account changed): that turn owns the
+    // typing indicator, and a greeting that did not come is no news.
+    const overtaken = (): boolean => epoch !== scopeEpoch || sendSeq[characterId] !== sent;
+    const typing = (on: boolean) => (s: ChatState): Partial<ChatState> =>
+      overtaken() ? {} : { awaiting: { ...s.awaiting, [characterId]: on } };
+    // Show the typing indicator while we wait.
+    put(typing(true));
+    // undefined unless this is the armed first-moment companion.
+    const firstMoment = useFirstMomentStore.getState();
+    let fmOpts: Awaited<ReturnType<typeof firstMoment.greetingOptions>>;
+    try {
+      fmOpts = await firstMoment.greetingOptions(characterId);
+    } catch {
+      // Planning failed: greet the ordinary way, and settle the moment so
+      // it cannot sit in 'greeting' for the rest of the session.
+      fmOpts = undefined;
+      useFirstMomentStore.getState().greetingResult(characterId, false, 'options_failed');
+    }
+    try {
+      const greeting = fmOpts ? await sei.chatOpened(characterId, fmOpts) : await sei.chatOpened(characterId);
+      // On a call with her, "nothing" only means the call has the floor: the
+      // greeting stays owed and its line stays up until she speaks.
+      const waits = greeting.length === 0 && greetingOwed[characterId] !== undefined && isVoiceCallActive(characterId);
+      if (epoch === scopeEpoch && !waits) delete greetingOwed[characterId];
+      // Reveal a multi-message greeting one bubble at a time, each with its
+      // OWN typing delay — same theater send() uses — instead of dumping the
+      // whole greeting at once (a two-part hello must arrive as two texts,
+      // one after the other). Realistic-typing OFF → fixed inter-bubble gap.
+      const realism = useUiStore.getState().realisticTyping;
+      const seen = new Set((get().messages[characterId] ?? []).map((m) => m.id));
+      const fresh = greeting.filter((m) => !seen.has(m.id));
+      for (let i = 0; i < fresh.length; i++) {
+        const waitMs = realism ? typingDelayMs(fresh[i].text) : i > 0 ? REPLY_GAP_MS : 0;
+        if (waitMs > 0) {
+          put(typing(true));
+          await delay(waitMs);
+        }
+        put((s) => ({
+          messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fresh[i]] },
+          ...typing(i < fresh.length - 1)(s),
+        }));
+        // T630: a greeting is a new reply, generated just now (history was
+        // empty). Read aloud like one; loaded history never is.
+        offerChatLine(characterId, fresh[i], {
+          prev: i > 0 ? fresh[i - 1].text : undefined,
+          more: i < fresh.length - 1,
+        });
+      }
+      if (fresh.length === 0 && !overtaken()) {
+        put((s) => ({
+          ...(waits ? {} : { messages: { ...s.messages, [characterId]: withoutWaitingRows(s.messages[characterId]) } }),
+          ...typing(false)(s),
+        }));
+      }
+      // The card shows only after the whole greeting has been revealed. An
+      // empty greeting (main found the companion ineligible) falls back.
+      // Counted on what main returned, not on `fresh`: a line main already
+      // pushed over chat:message is still part of the greeting.
+      if (fmOpts) {
+        const ok = greeting.length > 0;
+        useFirstMomentStore.getState().greetingResult(characterId, ok, ok ? undefined : waits ? 'greeting_failed' : 'no_greeting');
+      }
+    } catch (err) {
+      if (overtaken()) return;
+      if (fmOpts) useFirstMomentStore.getState().greetingResult(characterId, false, 'greeting_failed');
+      // T862: say what is wrong. The greeting stays owed: the button, opening
+      // the chat again, or coming back from fixing it asks once more.
+      greetingOwed[characterId] = Date.now();
+      const reason = greetingFailReason(err);
+      const row = reason ? failureRow(`greeting-${reason}`, greetingLine(err, reason, allowanceSpentLine)) : null;
+      put((s) => ({
+        ...(row ? { messages: { ...s.messages, [characterId]: withStandingRow(s.messages[characterId] ?? [], row) } } : {}),
+        ...typing(false)(s),
+      }));
+    }
+  };
+
   return {
   messages: {},
   awaiting: {},
@@ -515,6 +699,11 @@ export const useChatStore = create<ChatState>((set, get) => {
   load: async (characterId) => {
     const put = setIn(scopeEpoch);
     if (get().loaded[characterId]) {
+      const failedAt = greetingOwed[characterId];
+      if (failedAt !== undefined && !get().loading[characterId]) {
+        if (Date.now() - failedAt >= REOPEN_GAP_MS) await greet(characterId);
+        return;
+      }
       // The guided first moment rides the greeting of the FIRST load. A chat
       // already loaded this app session (and not mid-fetch, where the first
       // load still owns it) will not greet again, so settle an armed moment as
@@ -544,7 +733,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       put((s) => {
         const existing = s.messages[characterId] ?? [];
         const seenIds = new Set(history.map((m) => m.id));
-        const extras = existing.filter((m) => !seenIds.has(m.id));
+        const extras = withoutSavedLines(existing.filter((m) => !seenIds.has(m.id)), history);
         return {
           messages: { ...s.messages, [characterId]: extras.length ? [...history, ...extras] : history },
           loading: { ...s.loading, [characterId]: false },
@@ -556,70 +745,15 @@ export const useChatStore = create<ChatState>((set, get) => {
       // opened. Main decides eligibility (unique companion, never chatted) and
       // returns any greeting replies to append — the renderer never decides
       // policy, so calling on every empty open is fine (main no-ops otherwise).
-      // Show the typing indicator while we wait, then append via the same deduped
-      // path a live push uses.
       const firstMoment = useFirstMomentStore.getState();
-      if (history.length > 0) {
+      if (!nothingSaid(history)) {
         // The guided first moment (260926) rides the first-meeting greeting,
         // which needs an empty transcript. Anything already here means no
         // greeting, so no card: settle it as a silent fallback.
         firstMoment.greetingResult(characterId, false, 'history');
       }
-      if (history.length === 0 && sei.chatOpened) {
-        put((s) => ({ awaiting: { ...s.awaiting, [characterId]: true } }));
-        // undefined unless this is the armed first-moment companion.
-        let fmOpts: Awaited<ReturnType<typeof firstMoment.greetingOptions>>;
-        try {
-          fmOpts = await firstMoment.greetingOptions(characterId);
-        } catch {
-          // Planning failed: greet the ordinary way, and settle the moment so
-          // it cannot sit in 'greeting' for the rest of the session.
-          fmOpts = undefined;
-          useFirstMomentStore.getState().greetingResult(characterId, false, 'options_failed');
-        }
-        try {
-          const greeting = fmOpts
-            ? await sei.chatOpened(characterId, fmOpts)
-            : await sei.chatOpened(characterId);
-          // Reveal a multi-message greeting one bubble at a time, each with its
-          // OWN typing delay — same theater send() uses — instead of dumping the
-          // whole greeting at once (a two-part hello must arrive as two texts,
-          // one after the other). Realistic-typing OFF → fixed inter-bubble gap.
-          const realism = useUiStore.getState().realisticTyping;
-          const seen = new Set((get().messages[characterId] ?? []).map((m) => m.id));
-          const fresh = greeting.filter((m) => !seen.has(m.id));
-          for (let i = 0; i < fresh.length; i++) {
-            const waitMs = realism ? typingDelayMs(fresh[i].text) : i > 0 ? REPLY_GAP_MS : 0;
-            if (waitMs > 0) {
-              put((s) => ({ awaiting: { ...s.awaiting, [characterId]: true } }));
-              await delay(waitMs);
-            }
-            put((s) => ({
-              messages: appendMessage(s.messages, characterId, fresh[i]),
-              awaiting: { ...s.awaiting, [characterId]: i < fresh.length - 1 },
-            }));
-            // T630: a greeting is a new reply, generated just now (history was
-            // empty). Read aloud like one; loaded history never is.
-            offerChatLine(characterId, fresh[i], {
-              prev: i > 0 ? fresh[i - 1].text : undefined,
-              more: i < fresh.length - 1,
-            });
-          }
-          if (fresh.length === 0) put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
-          // The card shows only after the whole greeting has been revealed. An
-          // empty greeting (main found the companion ineligible) falls back.
-          // Counted on what main returned, not on `fresh`: a line main already
-          // pushed over chat:message is still part of the greeting.
-          if (fmOpts) {
-            const ok = greeting.length > 0;
-            useFirstMomentStore.getState().greetingResult(characterId, ok, ok ? undefined : 'no_greeting');
-          }
-        } catch {
-          put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
-          // Greeting call failed (LLM down, bad key, timeout): the normal chat
-          // screen, with no card and no error.
-          if (fmOpts) useFirstMomentStore.getState().greetingResult(characterId, false, 'greeting_failed');
-        }
+      if (nothingSaid(history)) {
+        await greet(characterId);
       }
     } catch {
       put((s) => ({
@@ -627,6 +761,16 @@ export const useChatStore = create<ChatState>((set, get) => {
         loading: { ...s.loading, [characterId]: false },
       }));
     }
+  },
+
+  retryGreeting: async (characterId, opts) => {
+    if (opts?.onReturn) {
+      const failedAt = greetingOwed[characterId];
+      const last = (get().messages[characterId] ?? []).at(-1);
+      const reason = last ? greetingRowReason(last.id) : null;
+      if (failedAt === undefined || Date.now() - failedAt < RETURN_GAP_MS || !reason || !greetingFixedOutside(reason)) return;
+    }
+    await greet(characterId);
   },
 
   loadOlder: async (characterId) => {
@@ -673,9 +817,12 @@ export const useChatStore = create<ChatState>((set, get) => {
     // was up, the moment is settled so it never lands under their message.
     const fm = useFirstMomentStore.getState();
     if (fm.characterId === characterId) {
-      if (fm.status === 'ready') fm.act('typed');
-      else if (fm.status === 'armed' || fm.status === 'greeting') fm.greetingResult(characterId, false, 'typed_first');
+      const input = opts?.spoken ? 'spoken' : 'typed';
+      if (fm.status === 'ready') fm.act('typed', input);
+      else if (fm.status === 'armed' || fm.status === 'greeting') fm.greetingResult(characterId, false, 'typed_first', input);
     }
+    // T862: the player spoke first, so no greeting is owed any more.
+    delete greetingOwed[characterId];
 
     // T630: whatever was being read aloud is stale once she answers.
     notifyChatUserSend(characterId);
@@ -687,7 +834,7 @@ export const useChatStore = create<ChatState>((set, get) => {
     // The director's own sends pass voicePeers, so this only fires for surfaces
     // that bypass it. Must run BEFORE chatSend below — streamed reply lines
     // start arriving while the send is still in flight.
-    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text);
+    if (inCallEarly && !(voicePeers && voicePeers.length)) notifyPlayerText(characterId, text, opts?.typed === true);
     // A typed mid-call send reaches here WITHOUT voicePeers (the composer knows
     // nothing about the call); the reply must still be framed as a group turn —
     // the other companions on the call — or the model answers with solo-call
@@ -747,7 +894,10 @@ export const useChatStore = create<ChatState>((set, get) => {
     // sei#62: hold the typing indicator over lines main pushes mid-turn (see
     // turnHold). Released the moment main answers, before the reveal below.
     if (!inCall) turnHold[characterId] = token;
+    sending[characterId] = (sending[characterId] ?? 0) + 1;
+    sentAt[characterId] = Date.now();
     const releaseHold = (): void => {
+      sending[characterId] = Math.max(0, (sending[characterId] ?? 1) - 1);
       if (turnHold[characterId] === token) delete turnHold[characterId];
     };
     // Kick the reply off NOW so model generation overlaps the reading pause.
@@ -757,6 +907,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       replyTo,
       ...(effectivePeers.length ? { voicePeers: effectivePeers } : {}),
       ...(opts?.interrupted ? { interrupted: opts.interrupted } : {}),
+      ...(opts?.order ? { order: opts.order } : {}),
       ...(typed ? { typed: true } : {}),
       ...(attachments ? { attachments } : {}),
     });
@@ -820,7 +971,7 @@ export const useChatStore = create<ChatState>((set, get) => {
           if (!isCurrent()) return result;
         }
         put((s) => ({
-          messages: appendMessage(s.messages, characterId, replies[i]),
+          messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), replies[i]] },
           awaiting: { ...s.awaiting, [characterId]: !inCall && i < replies.length - 1 },
         }));
         // Voice calls (260705): speak each reply bubble as it lands. The TTS
@@ -848,7 +999,7 @@ export const useChatStore = create<ChatState>((set, get) => {
       // Voice calls (260705): the companion called end_call() this turn. Its
       // goodbye replies are already queued for TTS above; the voice store ends
       // the call once they finish playing.
-      if (result.endCall) requestRemoteEndCall(characterId);
+      if (result.endCall) requestRemoteEndCall(characterId, sentAt[characterId]);
       // #6 — main stamped last_chatted on this successful reply; refresh the
       // character so the Home grid + IconRail re-sort by last interaction.
       void useDataStore.getState().refreshCharacter(characterId);
@@ -885,7 +1036,10 @@ export const useChatStore = create<ChatState>((set, get) => {
         }));
         return null;
       }
-      if (ownKeyFailureOf(err)?.reason !== 'timeout' && !isChatgptPlanError(err) && notifyTurnFailed(characterId)) {
+      // T815: nor is an answer that was empty twice asked for again (up to
+      // eight paid requests for one line): the call says so at once.
+      const emptyTwice = /EMPTY_AT_LIMIT/.test(String((err as { message?: string })?.message ?? err));
+      if (!emptyTwice && ownKeyFailureOf(err)?.reason !== 'timeout' && !isChatgptPlanError(err) && notifyTurnFailed(characterId)) {
         put((s) => ({ awaiting: { ...s.awaiting, [characterId]: false } }));
         return null;
       }
@@ -904,15 +1058,20 @@ export const useChatStore = create<ChatState>((set, get) => {
         text: chatFailureLine(err, false),
         ts: Date.now(),
       };
+      // 270101 (T912): typed on a call, where the thread may not be on screen.
+      if ((opts?.typed || emptyTwice) && isVoiceCallActive(characterId)) notifyCallNotice(characterId, fallback.text, { untilSpoken: true });
       put((s) => ({
-        messages: appendMessage(s.messages, characterId, fallback),
+        messages: { ...s.messages, [characterId]: [...withoutWaitingRows(s.messages[characterId]), fallback] },
         awaiting: { ...s.awaiting, [characterId]: false },
       }));
       return null;
+    } finally {
+      if (isCurrent()) notifyTurnOver(characterId);
     }
   },
 
   evictLocal: (characterId) => {
+    delete greetingOwed[characterId];
     set((s) => ({
       messages: { ...s.messages, [characterId]: [] },
       awaiting: { ...s.awaiting, [characterId]: false },
@@ -928,7 +1087,10 @@ export const useChatStore = create<ChatState>((set, get) => {
     for (const k of Object.keys(pushQueue)) delete pushQueue[k];
     for (const k of Object.keys(pushPending)) delete pushPending[k];
     for (const k of Object.keys(turnHold)) delete turnHold[k];
+    for (const k of Object.keys(sending)) delete sending[k];
     for (const k of Object.keys(ownKeyStreak)) delete ownKeyStreak[k];
+    for (const k of Object.keys(greetingOwed)) delete greetingOwed[k];
+    for (const k of Object.keys(greetingRun)) delete greetingRun[k];
     set({
       messages: {},
       awaiting: {},
@@ -965,7 +1127,7 @@ export function chatPreviewFor(s: ChatState, characterId: string): ChatPreview |
   if (list && list.length > 0) {
     for (let i = list.length - 1; i >= 0; i--) {
       const m = list[i];
-      if (chatRowHidden(m)) continue;
+      if (chatRowHidden(m) || greetingRowReason(m.id) !== null) continue;
       if (m.role === 'system' && m.event === undefined) continue;
       // T630: an attachment-only message previews as its first file's name.
       const text = !m.text.trim() && m.attachments?.length ? m.attachments[0].name : m.text;

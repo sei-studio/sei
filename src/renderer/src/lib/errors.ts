@@ -17,8 +17,11 @@ import { t } from './i18n';
 import { MC_RANGE_VARS } from './mcVersions';
 import { PROVIDER_REGION_COPY, PROVIDER_REGION_FALLBACK_NAME, providerFromRegionMessage } from '@shared/providerRegion';
 import { OWN_KEY_COPY, ownKeyFailureOf, ownKeyLine, type OwnKeyReason } from '@shared/ownKeyFailure';
+import { MODEL_UNAVAILABLE_COPY } from '@shared/modelUnavailable';
 import { BYOK_QUOTA_COPY, byokQuotaKindFromMessage, byokQuotaLine } from '@shared/byokQuota';
 import { errorMessageOf, stripIpcWrapper } from '@shared/ipcError';
+import { resetsDaily } from '@shared/freePlayReset';
+import { STARDEW_MIN_GAME_VERSION } from '@shared/stardewIpc';
 
 /**
  * Plain-English error copy. Verbatim from UI-SPEC §"Plain-English error copy".
@@ -69,7 +72,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   // 261007: no longer says "Forge or NeoForge" only, or recommends minimaps:
   // half of the rejections in the 30 days to 261006 were Fabric worlds, and
   // both on 0.6.7 named Xaero's Minimap and World Map as the required mods.
-  MODDED_HOST_REJECTED: "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Map mods can count too, like Xaero's Minimap. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.",
+  // 261231 (T860): the map mod sentence is gone, those worlds let Sei in since T615.
+  MODDED_HOST_REJECTED: "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.",
   // 261007: kicked with multiplayer.disconnect.unverified_username. A plain
   // Open to LAN world lets Sei in without an account, so this is a server
   // with online-mode on, or a mod that turns it on. Retrying does not help
@@ -88,6 +92,8 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SKIN_FILE_INVALID: "That doesn't look like a Minecraft skin PNG. Skins must be 64×64 pixels.",
   SKIN_SERVER_PORT_TAKEN: "Sei couldn't reserve a local port for serving skins. Restart Sei and try again.",
   WIZARD_PERMISSION_DENIED: "Sei doesn't have permission to write to your Minecraft folder. Grant access and try again.",
+  // The 3-day wording (paid plans). Free accounts on daily windows get
+  // CLOUD_CREDITS_DEPLETED_DAILY through errorCopyText (261224).
   CLOUD_CREDITS_DEPLETED: "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.",
   DAILY_LIMIT_REACHED: "Too many requests right now. Wait a little and try again.",
   // 261207 (T643a): the persona moderation popup explains it; this is the
@@ -129,6 +135,7 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   PROVIDER_REGION_UNSUPPORTED: PROVIDER_REGION_COPY,
   // 261220 (T727): {provider} comes from the status message (errorCopyText).
   BYOK_QUOTA: BYOK_QUOTA_COPY,
+  MODEL_NOT_FOUND: MODEL_UNAVAILABLE_COPY,
   OLLAMA_MODEL_NO_TOOLS: "This Ollama model can't use tools, and your companion needs them to talk and act in games. Pick a model with tool support in Playtime, like qwen3 or qwen3-vl, then press Launch again.",
   // 261017 (issue #46): ChatGPT plan.
   CHATGPT_USAGE_LIMIT: "You've reached your ChatGPT plan's usage limit. Check Manage usage in ChatGPT to see when it resets, or switch to another AI option in Playtime.",
@@ -142,27 +149,44 @@ export const ERROR_COPY: Record<ErrorClass, string> = {
   SMAPI_INSTALL_FAILED: "Couldn't install SMAPI, the mod loader Stardew Valley needs. Make sure the game is closed and try the setup again, or install SMAPI from smapi.io and then re-run the setup.",
   // 261104: SMAPI failures by cause.
   SMAPI_NETWORK_FAILED: "Couldn't download SMAPI, the mod loader Stardew Valley needs. Check your internet connection, then try the setup again.",
-  SMAPI_PERMISSION_DENIED: "SMAPI wasn't allowed to change the Stardew Valley folder. Close the game and Steam, then try the setup again. If it keeps failing, install SMAPI from smapi.io and re-run the setup.",
+  SMAPI_PERMISSION_DENIED: "Sei isn't allowed to change the Stardew Valley folder. Close the game and Steam, then try the setup again. If it keeps failing, your computer is protecting that folder: move the game to another folder or drive, then check again.",
   SMAPI_GAME_RUNNING: "Stardew Valley is running, so SMAPI can't be installed. Close the game, then try the setup again.",
+  // T873: {min} is filled by errorCopyText and installErrorCopy.
+  STARDEW_DISK_FULL: "The drive is full, so the Stardew Valley setup couldn't finish. Free up some space, then try the setup again.",
+  SMAPI_UPDATE_BLOCKED: "Sei can't replace some of SMAPI's files, so your SMAPI was left as it is. Allow changes to your Stardew Valley folder, then run the setup again.",
+  STARDEW_GAME_TOO_OLD: 'This Stardew Valley is too old for Sei. Update the game to {min} or newer, then check again.',
   SMAPI_ANTIVIRUS_SUSPECTED: "SMAPI was installed, but your antivirus most likely removed it. Allow StardewModdingAPI.exe in your antivirus, then run the setup again. In Windows Security: Virus & threat protection, Protection history, pick the item, then Allow on device.",
 };
+
+/** CLOUD_CREDITS_DEPLETED for an account whose allowance resets daily (261224: free). */
+export const CLOUD_CREDITS_DEPLETED_DAILY =
+  "You've used your credits for now. They reset every day. Upgrade or top up in Playtime, or switch to your own API key there.";
 
 /**
  * The translated copy for an error class, with every placeholder the table
  * uses filled in (today the Minecraft version range). Prefer this over a bare
  * `t(ERROR_COPY[cls])`, which would render `{recommended}` literally.
+ *
+ * `opts.periodDays` is the credits store's `period_days` (the account's current
+ * allowance window). 1 picks the daily wording of CLOUD_CREDITS_DEPLETED;
+ * anything else, or unknown, keeps the 3-day wording.
  */
 export function errorCopyText(
   cls: ErrorClass,
   tr: (en: string, params?: Record<string, string | number>) => string = t,
   message?: string,
+  opts?: { periodDays?: number | null },
 ): string {
+  if (cls === 'CLOUD_CREDITS_DEPLETED' && resetsDaily(opts?.periodDays)) {
+    return tr(CLOUD_CREDITS_DEPLETED_DAILY);
+  }
   if (cls === 'PROVIDER_REGION_UNSUPPORTED') {
     const name = providerFromRegionMessage(message) ?? PROVIDER_REGION_FALLBACK_NAME;
     return tr(PROVIDER_REGION_COPY, { provider: name === PROVIDER_REGION_FALLBACK_NAME ? tr(name) : name });
   }
   if (cls === 'BYOK_QUOTA') return byokQuotaLine(tr, byokQuotaKindFromMessage(message));
   if (cls === 'INVALID_API_KEY') return ownKeyLine(tr, 'refused', ownKeyFailureOf(message ?? '')?.kind ?? '');
+  if (cls === 'STARDEW_GAME_TOO_OLD') return tr(ERROR_COPY.STARDEW_GAME_TOO_OLD, { min: STARDEW_MIN_GAME_VERSION });
   return tr(ERROR_COPY[cls] ?? ERROR_COPY.BOT_CRASH, MC_RANGE_VARS);
 }
 
@@ -175,6 +199,7 @@ export function ownKeyErrorReason(cls: ErrorClass): OwnKeyReason | null {
   if (cls === 'LOCAL_NO_API_KEY') return 'no_key';
   if (cls === 'BYOK_QUOTA') return 'no_credit';
   if (cls === 'INVALID_API_KEY') return 'refused';
+  if (cls === 'MODEL_NOT_FOUND') return 'model';
   if (cls === 'PROVIDER_REGION_UNSUPPORTED') return 'region';
   if (cls === 'OLLAMA_NOT_RUNNING' || cls === 'OLLAMA_MODEL_MISSING' || cls === 'OLLAMA_MODEL_NO_TOOLS') return 'ollama';
   return null;
@@ -329,10 +354,10 @@ export function classifyRendererError(err: unknown): { class: ErrorClass; copy: 
   if (/keychain|safestorage|encryption.*unavailable|decrypt/i.test(lower)) {
     return { class: 'KEYCHAIN_LOCKED', copy: t(ERROR_COPY.KEYCHAIN_LOCKED) };
   }
-  if (/invalid.*api.*key|401|unauthorized|x-api-key/i.test(lower)) {
+  if (/invalid.*api.*key|(?<!\d)401(?!\d)|unauthorized|x-api-key/i.test(lower)) {
     return { class: 'INVALID_API_KEY', copy: errorCopyText('INVALID_API_KEY') };
   }
-  if (/429|rate.?limit|throttl/i.test(lower)) {
+  if (/(?<!\d)429(?!\d)|rate.?limit|throttl/i.test(lower)) {
     return { class: 'RATE_LIMITED', copy: t(ERROR_COPY.RATE_LIMITED) };
   }
   if (/enotfound|enetunreach|getaddrinfo|dns|offline|fetch failed/i.test(lower)) {

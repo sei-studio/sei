@@ -43,6 +43,10 @@ on:
       - 'src/main/velopack*.ts'
       - 'src/main/winPowerShell.ts'
       - 'electron.vite.config.ts'
+      - 'src/main/auth/**'
+      - 'scripts/lib/supabaseBundle.mjs'
+      - 'scripts/lib/packagedSupabase.mjs'
+      - 'scripts/check-packaged-supabase.mjs'
       - 'src/main/updater.ts'
       - 'src/main/windowChrome.ts'
       - 'src/main/index.ts'
@@ -198,6 +202,11 @@ jobs:
               if (!fs.existsSync(d + "/" + f)) fail("missing " + f);
             console.log("feed OK");
           ' "$OUT/vp"
+
+      - name: Check the packaged supabase-js
+        # 261231: without it the app falls back to the installed package and
+        # still opens its window, so the scenarios below would stay green.
+        run: node scripts/check-packaged-supabase.mjs release --expect 1
 
       - uses: actions/upload-artifact@v4
         with:

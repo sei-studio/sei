@@ -24,7 +24,11 @@ export const LOCAL_NO_API_KEY = 'LOCAL_NO_API_KEY';
 
 const PROXY_BASE_URL = process.env.SEI_PROXY_URL ?? 'https://api.sei.gg';
 
-/** The companion model (src/shared/llmCatalog.ts COMPANION_MODEL), same as the bot's default. */
+/**
+ * The companion model (src/shared/llmCatalog.ts COMPANION_MODEL), same as the
+ * bot's default. An own key's picked model replaces it in the LLM layer
+ * (llm/anthropic.ts, 261227), so background helpers can still name this one.
+ */
 export const CHAT_MODEL = COMPANION_MODEL;
 export const CHAT_TIMEOUT_MS = 30_000;
 

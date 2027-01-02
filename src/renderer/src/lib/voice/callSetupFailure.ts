@@ -19,6 +19,8 @@
  * paths and driver strings, and labels name the player's hardware.
  */
 
+import type { MicMissing } from '@shared/callMic';
+
 export const CALL_SETUP_STAGES = [
   /** getUserMedia refused: OS privacy switch, or the permission handler. */
   'mic_permission',
@@ -140,7 +142,7 @@ export function callSetupFailureProps(err: unknown): { stage: CallSetupStage; er
   if (/VOICE_NO_SESSION|VOICE_NO_CREDITS|VOICE_RATE_LIMITED|VOICE_NOT_CONFIGURED|PROXY_/.test(msg)) {
     return { stage: 'proxy_session', error_name: name };
   }
-  if (/VOICE_ELEVEN_|VOICE_NEEDS_PAID_PLAN|VOICE_NOT_IN_LIBRARY/.test(msg)) {
+  if (/VOICE_ELEVEN_|VOICE_NEEDS_PAID_PLAN|VOICE_NOT_IN_LIBRARY|VOICE_RETIRED/.test(msg)) {
     return { stage: 'tts_or_voice_connect', error_name: name };
   }
   if (looksLikeRefusal(rawName, msg)) return { stage: 'mic_permission', error_name: name };
@@ -148,4 +150,18 @@ export function callSetupFailureProps(err: unknown): { stage: CallSetupStage; er
     return { stage: 'mic_capture', error_name: name };
   }
   return { stage: 'other', error_name: name };
+}
+
+/**
+ * Why the call has no microphone (270101, T912), or null when that is not what
+ * went wrong. These two leave a call that works except for the player's voice,
+ * so it goes on and they type. A refusal has its own card; anything else that
+ * failed at the mic (no capture support at all, an unknown error) stays an
+ * error, since we cannot say what the player should do about it.
+ */
+export function micMissing(err: unknown): MicMissing | null {
+  if (callSetupFailureProps(err).stage !== 'mic_capture') return null;
+  const name = (err as { name?: unknown } | null)?.name;
+  if (name === 'NotFoundError' || name === 'OverconstrainedError' || /device not found/i.test(errorMessage(err))) return 'not_found';
+  return name === 'NotReadableError' || name === 'AbortError' ? 'busy' : null;
 }

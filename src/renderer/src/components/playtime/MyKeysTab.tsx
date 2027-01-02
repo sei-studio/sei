@@ -15,6 +15,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import type { UserConfig } from '@shared/characterSchema';
 import { DEFAULT_MODELS } from '@shared/llmCatalog';
+import { resolveRetiredModel } from '../../../../bot/brain/llm/modelRetirement.js';
+import { OLLAMA_PICK_COPY } from '@shared/ollamaGame';
 import {
   DEFAULT_SPEND_ALERT_USD,
   EMPTY_LEDGER,
@@ -35,9 +37,11 @@ import { Toggle } from '../Toggle';
 import { MyKeysSetup, type MyKeysSetupProps } from './MyKeysSetup';
 import { ModelSelect, Row, SpendChart, keyNotTakenText } from './PlaytimeParts';
 import { VoicePanel } from './VoicePanel';
+import { modelPriceNote } from '../../lib/modelPrices';
 import styles from '../../screens/PlaytimeScreen.module.css';
 
-const KEY_BULLETS = 16;
+// Few, so the row has room for a model with its price in the longest language.
+const KEY_BULLETS = 6;
 const NO_CHATGPT: readonly Provider[] = ['chatgpt'];
 
 /** Splits a translated sentence around one placeholder, so a control can sit in it. */
@@ -94,6 +98,9 @@ export function BrainSection({
   const [draft, setDraft] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [listError, setListError] = useState<string | null>(null);
+  // T891: why a running game did not take the Ollama model picked last.
+  const [pickError, setPickError] = useState<string | null>(null);
+  const pick = useRef(0);
   // T823: a new key is checked before it replaces the saved one. Cancel, a
   // provider change or leaving drops the check, and its answer with it.
   const [checking, setChecking] = useState(false);
@@ -104,7 +111,7 @@ export function BrainSection({
     setChecking(false);
     setAnyway(false);
   };
-  useEffect(() => () => void (attempt.current += 1), []);
+  useEffect(() => () => void ((attempt.current += 1), (pick.current += 1)), []);
   const keyless = provider === 'ollama';
 
   useEffect(() => {
@@ -120,20 +127,26 @@ export function BrainSection({
     };
   }, []);
 
-  const stored = (() => {
-    const entry = (cfg.provider_config as Record<string, unknown> | undefined)?.[provider];
-    const m = entry && typeof entry === 'object' ? (entry as { model?: unknown }).model : undefined;
-    return typeof m === 'string' && m.trim() ? m.trim() : undefined;
+  const model = (() => {
+    const raw = (cfg.provider_config as Record<string, unknown> | undefined)?.[provider];
+    const { model: m, base_url: base } = (raw && typeof raw === 'object' ? raw : {}) as { model?: unknown; base_url?: unknown };
+    const saved = typeof m === 'string' && m.trim() ? m.trim() : DEFAULT_MODELS[provider];
+    // T898: a saved id its provider shut down runs its replacement; show that one.
+    return resolveRetiredModel(provider, saved, { baseURL: typeof base === 'string' ? base.trim() : null }).model;
   })();
-  const model = stored ?? DEFAULT_MODELS[provider];
 
-  const onPickModel = (id: string): void => {
-    void persist((c) => {
+  const onPickModel = async (id: string): Promise<void> => {
+    const mine = ++pick.current;
+    setPickError(null);
+    const ok = await persist((c) => {
       const pc = { ...((c.provider_config as Record<string, unknown> | undefined) ?? {}) };
       const prev = pc[provider];
       pc[provider] = { ...(prev && typeof prev === 'object' ? (prev as Record<string, unknown>) : {}), model: id };
       return { ...c, provider_config: pc };
     });
+    if (!ok || provider !== 'ollama') return;
+    const why = await sei.llmOllamaPicked().catch(() => null);
+    if (why && mine === pick.current) setPickError(t(OLLAMA_PICK_COPY[why], { model: id }));
   };
 
   // A different vendor: the saved key belongs to the old one (it would 401
@@ -142,6 +155,8 @@ export function BrainSection({
   const onChangeProvider = async (next: Provider): Promise<void> => {
     if (next === provider || next === 'chatgpt') return;
     dropCheck();
+    pick.current += 1;
+    setPickError(null);
     const ok = await persist((c) => ({ ...c, provider: next, provider_config: c.provider_config ?? {} }));
     if (!ok) return;
     try {
@@ -238,7 +253,7 @@ export function BrainSection({
                 provider={provider}
                 value={model}
                 enabled={hasKey || keyless}
-                onPick={onPickModel}
+                onPick={(id) => void onPickModel(id)}
                 onError={setListError}
               />
               {keyless ? (
@@ -261,10 +276,16 @@ export function BrainSection({
         <p className={`${styles.note} ${styles.noteError}`} role="alert">
           {error}
         </p>
+      ) : pickError && !editing ? (
+        <p className={`${styles.note} ${styles.noteError}`} role="alert">
+          {pickError}
+        </p>
       ) : listError && !editing ? (
         <p className={`${styles.note} ${styles.noteError}`} role="alert">
           {listError}
         </p>
+      ) : provider === 'anthropic' && !editing ? (
+        <p className={styles.note}>{modelPriceNote(model, t)}</p>
       ) : null}
     </section>
   );

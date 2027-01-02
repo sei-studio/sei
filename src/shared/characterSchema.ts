@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { mcUsernameFromName } from '../bot/names.js';
 import { UI_LANGUAGES } from './uiLanguage';
+import { MOVE_OUT_REASONS } from './openAtLogin';
 
 /**
  * 260516-0yw: persona is now an object with `source` (user's short blurb,
@@ -428,8 +429,8 @@ export function cloudAvatarOf(c: Pick<Character, 'metadata'>): CloudAvatarRef | 
 /**
  * 261027 lazy skins: `metadata.skin_pending === true` marks a character whose
  * Minecraft skin is still the free painted placeholder from creation. The
- * Gemini skin (a billed call) is made the first time the owner opens the
- * Minecraft launch panel or launches, or when they press the skin button
+ * Gemini skin (a billed call) is made the first time the owner launches
+ * Minecraft with it (261227), or when they press the skin button
  * (main/skinGeneration.ts). Any final skin (generated, uploaded, searched,
  * removed) clears it. Rides the cloud row with the rest of metadata.
  */
@@ -747,7 +748,8 @@ export const UserConfigSchema = z.object({
    * message length at a fast-reader speed), then keeps the indicator up for a
    * stretch proportional to each reply bubble at a fast-typist speed. The same
    * pacing is bridged to the in-game Minecraft bot (botSupervisor →
-   * config.realistic_typing). Off makes replies appear as soon as the model
+   * config.realistic_typing), which sends at once while she or the player is
+   * busy (bot/brain/typingPolicy.js). Off makes replies appear as soon as the model
    * returns. Default on for a more human feel; `.optional().default(true)`
    * keeps existing config.json files (which lack the field) on the new default.
    */
@@ -1172,6 +1174,20 @@ export const UserConfigSchema = z.object({
    */
   analytics_opt_out: z.boolean().optional(),
   /**
+   * 261227: when the player last used the "Usage analytics" switch in this
+   * profile (ISO time). Absent when `analytics_opt_out` was not the player's
+   * own act here: never set, written by accepting the terms, carried over from
+   * another profile, or from a version before this field. Read by
+   * profile/carrySettings.ts.
+   */
+  analytics_choice_at: z.string().optional(),
+  /**
+   * 261227: true when `analytics_opt_out` here is an account's, left behind by
+   * its sign-out (carrySettings.ts). It may be another person's, so it does not
+   * switch off the next account that is on. Cleared by the switch.
+   */
+  analytics_opt_out_left_behind: z.boolean().optional(),
+  /**
    * 260707 analytics: stable, per-profile anonymous install identifier used as
    * the PostHog `distinctId` for local (never-signed-in) users. A random UUID
    * minted lazily on first analytics init (configStore.updateConfig) and never
@@ -1282,6 +1298,12 @@ export const UserConfigSchema = z.object({
     })
     .nullable()
     .optional(),
+  /**
+   * 261230 (T868): why `seilink_moved_in` was last cleared on this profile
+   * (analytics: seilink_login_launch.reason). Main-owned; dropped by the next
+   * move-in. A value from a newer build reads as absent.
+   */
+  seilink_move_out_reason: z.enum(MOVE_OUT_REASONS).optional().catch(undefined),
   // 261105 (T337): `seilink_enabled` (the Settings > Labs "Desktop room"
   // toggle) was removed. SeiLink is available wherever the OS supports it
   // (src/main/seilink/gate.ts). z.object strips the old key on read, so an

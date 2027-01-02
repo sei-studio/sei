@@ -192,6 +192,10 @@ async function proceedMinecraftSummon(id: string): Promise<void> {
     await summonWithHostGate(id, fromChat, lan.host);
     return;
   }
+  // 261227: Launch was pressed, so her Minecraft skin is made now, while the
+  // player opens their world (main skips it when she already has one). With a
+  // world open, main starts it from the summon itself.
+  void sei.ensureSkin(id).catch(() => {});
   ui.setPendingSummon(id);
   ui.setPendingSummonGame('minecraft');
   // Remember the origin so the McSetupModal auto-resume lands back in chat too.

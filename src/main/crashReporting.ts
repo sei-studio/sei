@@ -161,10 +161,12 @@ export function pageName(url: string): string {
  * (`network.mojom.NetworkService`, `audio.mojom.AudioService`) pass as is.
  */
 export function serviceToken(serviceName: string | undefined, name: string | undefined): string | null {
+  // T915: for a utilityProcess Electron puts our `serviceName` option in
+  // `name`; its own serviceName is 'node.mojom.NodeService' for every one.
+  if ([serviceName, name].some((n) => n?.trim().startsWith('sei-bot'))) return 'sei_bot';
   const raw = (serviceName || name || '').trim();
   if (!raw) return null;
-  if (raw.startsWith('sei-bot')) return 'sei_bot';
-  return /^[A-Za-z0-9 ._-]{1,64}$/.test(raw) && !/\d{3,}|[0-9a-f]{8,}/i.test(raw) ? raw.slice(0, 64) : 'other';
+  return /^[A-Za-z0-9 ._-]{1,64}$/.test(raw) && !/\d{3,}|[0-9a-f]{8,}/i.test(raw) ? raw.slice(0, 64).replace(/ +/g, '_') : 'other';
 }
 
 export function isCompanionBot(info: ChildGoneInfo): boolean {

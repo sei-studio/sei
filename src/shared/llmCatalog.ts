@@ -106,7 +106,9 @@ export const QWEN_INTL_BASE_URL = 'https://dashscope-intl.aliyuncs.com/compatibl
 /**
  * The Anthropic model every companion surface runs on: game brains, typed
  * chat, voice calls, Backseat, chess, Draw!, the one-off utility calls, and
- * the BYOK Anthropic default. 261008: Haiku 4.5 -> Haiku 5.5 (about 7-9x
+ * the BYOK Anthropic default. On an own Anthropic key with another model
+ * picked, what she says and does runs the pick and only the utility calls
+ * stay here (261227, docs/agents/playtime.md). 261008: Haiku 4.5 -> Haiku 5.5 (about 7-9x
  * cheaper a turn, equal or better on the measured surfaces; see
  * docs/haiku55-game-sim-2026-10-08.md). Haiku 5 requests always go out with
  * thinking disabled (src/bot/brain/llm/anthropicModelDefaults.js). The bot
@@ -119,7 +121,10 @@ export const COMPANION_MODEL = 'claude-haiku-5-5';
 /** Default model per provider when the user has not picked one. */
 export const DEFAULT_MODELS: Record<ProviderKind, string> = {
   anthropic: COMPANION_MODEL,
-  openai: 'gpt-5-mini',
+  // 261231 (T898): gpt-5-mini was shut down on 2026-12-11. gpt-6-luna is
+  // OpenAI's cheapest current model. The other defaults below marked T898 were
+  // dead too; saved ids are mapped in src/bot/brain/llm/modelRetirement.js.
+  openai: 'gpt-6-luna',
   deepseek: 'deepseek-v4-flash',
   qwen: 'qwen-plus',
   // 261221 (T759): gemini-2.5-flash is retired for new API users (404 "no
@@ -132,10 +137,12 @@ export const DEFAULT_MODELS: Record<ProviderKind, string> = {
   openrouter: 'anthropic/claude-haiku-4.5',
   ollama: 'llama3.1',
   mistral: 'mistral-large-latest',
-  together: 'meta-llama/Llama-3.3-70B-Instruct-Turbo',
-  groq: 'llama-3.3-70b-versatile',
-  fireworks: 'accounts/fireworks/models/llama-v3p1-70b-instruct',
-  cerebras: 'llama-3.3-70b',
+  // T898: these four always think; bot/brain/llm/openaiReasoning.js
+  // (hostedReasoningEffort) asks for little and leaves room for it.
+  together: 'zai-org/GLM-5.3-Flash',
+  groq: 'openai/gpt-oss-120b',
+  fireworks: 'accounts/fireworks/models/glm-5p3-flash',
+  cerebras: 'gpt-oss-120b',
   perplexity: 'sonar',
   // Static fallback only: the real default comes from the signed-in
   // account's /v1/models catalog (pickDefaultChatgptModel).
@@ -171,11 +178,13 @@ export function modelVision(provider: ProviderKind, model: string): VisionVerdic
     case 'anthropic':
       return 'yes'; // every shipping Claude model is multimodal
     case 'openai':
-      if (/gpt-5|gpt-4o|gpt-4\.1|^o[34]/.test(m)) return 'yes';
+      if (/gpt-[5-9]|gpt-4o|gpt-4\.1|^o[34]/.test(m)) return 'yes';
       if (/gpt-3\.5|davinci|babbage/.test(m)) return 'no';
       return 'unknown';
     case 'deepseek':
-      return 'no'; // V4 Flash/Pro are text-only (260816)
+      // V4 Flash/Pro are text-only (260816). The docs list vision for the name
+      // deepseek-flash only (261231).
+      return m === 'deepseek-flash' ? 'yes' : 'no';
     case 'qwen':
       if (/-vl|omni/.test(m)) return 'yes';
       return 'no'; // qwen-plus/max/turbo/qwen3-* text models
@@ -187,7 +196,7 @@ export function modelVision(provider: ProviderKind, model: string): VisionVerdic
       return 'unknown';
     case 'openrouter': {
       // The slug's suffix names the underlying family.
-      if (/gpt-5|gpt-4o|claude|gemini|-vl|vision|pixtral|llama-3\.2-(11|90)b/.test(m)) return 'yes';
+      if (/gpt-[5-9]|gpt-4o|claude|gemini|-vl|vision|pixtral|llama-3\.2-(11|90)b/.test(m)) return 'yes';
       if (/deepseek|mistral-(7b|large)|qwen(?!.*vl)/.test(m)) return 'no';
       return 'unknown';
     }

@@ -21,6 +21,9 @@ describe('stardew prompts', () => {
     expect(CAPABILITY_PARAGRAPH).toMatch(/cannot see the game as an image/)
     expect(ACTION_RULES).toMatch(/#N handle/)
     expect(SESSION_END_CLAUSE).toMatch(/quit_game/)
+    // 261231: where she decides whether they are leaving, going to bed is
+    // told as the farm's way to end a day.
+    expect(SESSION_END_CLAUSE).toMatch(/Going to bed is how a day ends here/)
   })
 
   it('describes follow as a standing order that a trip only puts on hold', () => {

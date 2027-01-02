@@ -8,19 +8,10 @@
 import type { ProviderKind } from '../../shared/llmCatalog';
 import { modelVision } from '../../shared/llmCatalog';
 import type { LlmCallParams, LlmProvider, LlmResult } from './types';
+import { isRefusedStop } from '../../bot/brain/llm/refusedAnswer.js';
 import { requestDeadline, timeoutOr } from './timeout';
-import {
-  callWithEmptyRetry,
-  geminiVariants,
-  loadThinkingFacts,
-  noteAnswer,
-  sendVariants,
-  thinkingKey,
-  thinkingUsage,
-  visibleText,
-  type TokenVariant,
-} from '../../bot/brain/llm/thinkingBudget.js';
-import { reportEmptyAtLimit } from './emptyReply';
+import { callWithRoom } from '../../bot/brain/llm/thinkingRoom.js';
+import { charCapFor } from './chatgptResponses';
 import {
   anthropicToGeminiContents,
   anthropicToolsToGeminiTools,
@@ -46,29 +37,22 @@ export function createGeminiProvider(opts: {
   const baseUrl = opts.baseUrl ?? DEFAULT_BASE_URL;
   const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
 
-  const key = thinkingKey(KIND, baseUrl, model, apiKey);
-
-  async function call(p: LlmCallParams): Promise<LlmResult> {
-    // 261226 (T815): Gemini charges hidden thinking against maxOutputTokens
-    // (3.x models think by default), so leave room for it, and ask once
-    // more when nothing came back.
-    await loadThinkingFacts({ kind: KIND, baseUrl, model, apiKey, fetchImpl, signal: p.signal });
-    const res = await callWithEmptyRetry(
-      (prevRoom) => geminiVariants({ baseUrl, model, maxTokens: p.maxTokens, prevRoom, apiKey }),
-      (variants) => attempt(p, variants),
-      {
-        signal: p.signal,
-        retryEmpty: p.retryEmpty,
-        onEmpty: (e) => reportEmptyAtLimit(KIND, model, p.maxTokens, e),
-      },
+  // 261226 (T815): Gemini charges its thinking to maxOutputTokens.
+  const call = (p: LlmCallParams): Promise<LlmResult> =>
+    callWithRoom(
+      { kind: KIND, baseUrl, model, maxTokens: p.maxTokens, timeoutMs: p.timeoutMs ?? DEFAULT_TIMEOUT_MS, fetchImpl, signal: p.signal },
+      ({ room }, timeoutMs) => attempt(p, room, timeoutMs),
     );
-    if (p.onTextDelta && res.text) await p.onTextDelta(res.text);
-    return res;
-  }
 
-  async function attempt(p: LlmCallParams, variants: TokenVariant[]): Promise<{ res: LlmResult; room: number }> {
+  async function attempt(p: LlmCallParams, room: number, timeoutMs: number): Promise<LlmResult> {
     const systemText = flattenSystem(p.system);
-    const body: Record<string, unknown> = { contents: anthropicToGeminiContents(p.messages) };
+    const body: Record<string, unknown> = {
+      contents: anthropicToGeminiContents(p.messages),
+      generationConfig: {
+        maxOutputTokens: p.maxTokens + room,
+        ...(p.stopSequences?.length ? { stopSequences: p.stopSequences } : {}),
+      },
+    };
     if (systemText) body.systemInstruction = { parts: [{ text: systemText }] };
     const tools = anthropicToolsToGeminiTools(p.tools);
     if (tools) body.tools = tools;
@@ -84,47 +68,34 @@ export function createGeminiProvider(opts: {
       if (p.signal.aborted) controller.abort();
       else p.signal.addEventListener('abort', onParentAbort, { once: true });
     }
-    const timeoutMs = p.timeoutMs ?? DEFAULT_TIMEOUT_MS;
     const deadline = requestDeadline(controller, timeoutMs);
-    let sent: Awaited<ReturnType<typeof sendVariants>>;
+    let resp: Response;
     try {
-      sent = await sendVariants({
-        key,
-        kind: KIND,
-        variants,
-        send: (v) =>
-          fetchImpl(`${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({
-              ...body,
-              generationConfig: {
-                ...v.fields,
-                ...(p.stopSequences?.length ? { stopSequences: p.stopSequences } : {}),
-              },
-            }),
-            signal: controller.signal,
-          }),
-      });
+      resp = await fetchImpl(
+        `${baseUrl}/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(body),
+          signal: controller.signal,
+        },
+      );
     } catch (err) {
       throw timeoutOr(err, deadline, p.signal, 'gemini', timeoutMs);
     } finally {
       deadline.clear();
       if (p.signal) p.signal.removeEventListener('abort', onParentAbort);
     }
-    const resp = sent.resp as Response;
-    const { room } = sent.variant;
     if (!resp.ok) {
-      const text = sent.errText ?? (await resp.text().catch(() => ''));
+      const text = await resp.text().catch(() => '');
       throw new Error(`gemini API ${resp.status}: ${text.slice(0, 500)}`);
     }
     const data = (await resp.json()) as {
       candidates?: Array<{ finishReason?: string | null }>;
       usageMetadata?: unknown;
+      promptFeedback?: { blockReason?: string };
     };
     let { text, toolUses } = geminiPartsToResult(data);
-    const finish = normalizeGeminiStopReason(data?.candidates?.[0]?.finishReason);
-    text = visibleText(text, { stopReason: finish, maxTokens: p.maxTokens, room });
     if (p.toolChoice && toolUses.length === 0 && text) {
       const input = parseToolJsonFallback(text);
       if (input) {
@@ -132,17 +103,21 @@ export function createGeminiProvider(opts: {
         text = '';
       }
     }
+    let stop = data?.candidates?.[0]?.finishReason ?? data?.promptFeedback?.blockReason;
+    if (room && text.length > charCapFor(p.maxTokens)) {
+      text = text.slice(0, charCapFor(p.maxTokens));
+      stop = 'MAX_TOKENS';
+    }
     const trimmed = text.trim();
-    const res: LlmResult = {
+    if (p.onTextDelta && trimmed) await p.onTextDelta(trimmed);
+    return {
       content: synthesizeContent(trimmed, toolUses),
       toolUses,
       text: trimmed,
       usage: normalizeGeminiUsage(data?.usageMetadata),
-      stopReason: toolUses.length > 0 ? 'tool_use' : finish,
+      // Its tool calls must not hide that the answer was refused (261230, T857).
+      stopReason: toolUses.length > 0 && !isRefusedStop(stop) ? 'tool_use' : normalizeGeminiStopReason(stop),
     };
-    const spent = thinkingUsage(data?.usageMetadata);
-    noteAnswer(key, { res, thought: spent.reasoning > 0, total: spent.total, limit: p.maxTokens + room });
-    return { res, room };
   }
 
   return {

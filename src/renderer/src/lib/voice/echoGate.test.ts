@@ -261,6 +261,12 @@ describe('shareVoiceDuring (260925 act)', () => {
     expect(shareVoiceDuring({ envelope: env(1_000, 2_000, -30), transcript: '', judgedThrough: 1_500 }, 1_200, 1_600)).toBe(true);
     // Quiet share audio needs no transcript to be ruled out.
     expect(shareVoiceDuring({ envelope: env(1_000, 2_000, -80), transcript: '', judgedThrough: 0 }, 1_200, 1_600)).toBe(false);
+    // 261228 (T843): judged through the end of their voice is enough; the
+    // silence that closed the utterance needs no transcript.
+    const e = env(1_000, 2_200, -30);
+    expect(shareVoiceDuring({ envelope: e, transcript: '', judgedThrough: 1_500 }, 1_200, 2_100, 1_500)).toBe(false);
+    expect(shareVoiceDuring({ envelope: e, transcript: 'yes', judgedThrough: 1_500 }, 1_200, 2_100, 1_500)).toBe(true);
+    expect(shareVoiceDuring({ envelope: e, transcript: '', judgedThrough: 1_499 }, 1_200, 2_100, 1_500)).toBe(true);
     // Judged through the end and silent of words: music only.
     expect(shareVoiceDuring({ envelope: env(1_000, 2_000, -30), transcript: '', judgedThrough: 1_600 }, 1_200, 1_600)).toBe(false);
   });

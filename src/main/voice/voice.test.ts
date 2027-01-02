@@ -11,7 +11,7 @@
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { VOICES } from 'soulcaster';
-import { VOICE_CALL_PRIMER } from '../../bot/brain/promptLibrary.js';
+import { NO_MIC_NOTE, VOICE_CALL_PRIMER_BASE } from '../../bot/brain/promptLibrary.js';
 import { buildSystemBlocks } from '../chat/chatPrompts';
 import { setCallActive, isCallActive } from './callState';
 import type { Character } from '../../shared/characterSchema';
@@ -89,13 +89,20 @@ const baseBlockArgs = {
 describe('voice-call prompt primer (idle chat)', () => {
   it('leads block 0 with the primer while a call is open', () => {
     const blocks = buildSystemBlocks({ ...baseBlockArgs, voiceCall: true });
-    expect(blocks[0].text.startsWith(`[voice call] ${VOICE_CALL_PRIMER}`)).toBe(true);
+    expect(blocks[0].text.startsWith(`[voice call] ${VOICE_CALL_PRIMER_BASE}`)).toBe(true);
     expect(blocks[0].text).toContain('lmao');
+  });
+
+  it('says that they type when the call has no microphone, and only then (T912)', () => {
+    const [on, off] = [true, false].map((noMic) => buildSystemBlocks({ ...baseBlockArgs, voiceCall: true, noMic })[0].text);
+    expect(on.split(NO_MIC_NOTE)).toHaveLength(2);
+    expect(on.replace(`${NO_MIC_NOTE} `, '')).toBe(off);
+    expect(buildSystemBlocks({ ...baseBlockArgs, voiceCall: false, noMic: true })[0].text).not.toContain(NO_MIC_NOTE);
   });
 
   it('is absent with no call open', () => {
     const blocks = buildSystemBlocks({ ...baseBlockArgs, voiceCall: false });
-    expect(blocks[0].text).not.toContain(VOICE_CALL_PRIMER);
+    expect(blocks[0].text).not.toContain(VOICE_CALL_PRIMER_BASE);
   });
 });
 

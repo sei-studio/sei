@@ -16,6 +16,7 @@
 
 import { afterEach, describe, it, expect, vi } from 'vitest';
 import {
+  CLOUD_CREDITS_DEPLETED_DAILY,
   ERROR_COPY,
   FRIENDLY_ERROR_COPY,
   classifyRendererError,
@@ -297,15 +298,42 @@ describe('ERROR_COPY', () => {
     expect(errorCopyText('PROVIDER_REGION_UNSUPPORTED', undefined, msg)).not.toMatch(/\u2014|VPN/i);
   });
 
-  // 260926 (PR #26): the bot joins 26.2 / 26.3, but the skin mod only works on
+  // 260926 (PR #26): the bot joins 26.2 and up, but the skin mod only works on
   // the wizard's version. The copy lists every joinable version and steers the
   // launcher steps to the wizard's version, never to the protocol table's newest.
-  it('UNSUPPORTED_MC_VERSION lists 26.2 / 26.3 but recommends the skin-mod version', () => {
+  it('UNSUPPORTED_MC_VERSION lists 26.2 and up but recommends the skin-mod version', () => {
     const copy = errorCopyText('UNSUPPORTED_MC_VERSION');
     const newest = supportedVersions[supportedVersions.length - 1];
-    expect(newest).toBe('26.3');
+    expect(newest).toBe('26.4.1');
     expect(copy, copy).toContain(`to ${newest}`);
     expect(copy).toContain(`it runs ${WIZARD_MAX_MC}, with companion skins`);
     expect(copy).not.toContain(`runs ${newest}`);
+  });
+});
+
+// 261224: free accounts on daily windows read "They reset every day".
+describe('errorCopyText: CLOUD_CREDITS_DEPLETED cadence', () => {
+  afterEach(() => {
+    useLangStore.getState().setLang('en');
+  });
+
+  it('says every day for a 1-day window and every 3 days otherwise', () => {
+    expect(errorCopyText('CLOUD_CREDITS_DEPLETED', undefined, undefined, { periodDays: 1 })).toBe(
+      CLOUD_CREDITS_DEPLETED_DAILY,
+    );
+    expect(CLOUD_CREDITS_DEPLETED_DAILY).toContain('They reset every day.');
+    for (const periodDays of [3, null, undefined]) {
+      expect(errorCopyText('CLOUD_CREDITS_DEPLETED', undefined, undefined, { periodDays })).toBe(
+        ERROR_COPY.CLOUD_CREDITS_DEPLETED,
+      );
+    }
+    expect(errorCopyText('CLOUD_CREDITS_DEPLETED')).toBe(ERROR_COPY.CLOUD_CREDITS_DEPLETED);
+  });
+
+  it('translates the daily wording', () => {
+    useLangStore.getState().setLang('ja');
+    const ja = errorCopyText('CLOUD_CREDITS_DEPLETED', undefined, undefined, { periodDays: 1 });
+    expect(ja).toContain('毎日');
+    expect(ja).not.toBe(CLOUD_CREDITS_DEPLETED_DAILY);
   });
 });

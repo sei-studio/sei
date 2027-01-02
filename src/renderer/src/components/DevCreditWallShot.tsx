@@ -9,9 +9,11 @@
  *     banner   the "Your free play is back" strip (with &plan=quest|party,
  *              the subscriber "Your allowance is back" one)
  *     topup    the Credits screen with the extra-credit packages open
+ *     gameerror  the popup of a game launch the wall refused
  *
  * `&plan=quest|party` seeds a subscriber, `&under=1` an account with
- * allowance left (both answered by the creditsGet stub too).
+ * allowance left (both answered by the creditsGet stub too). `&period=1` is
+ * an account on daily windows (free since 261227), `&period=3` a 3-day one.
  * `&gpt=active` (261103) makes the ChatGPT plan the provider in use, which
  * hides the modal's "Use your ChatGPT plan" option. Clicks land on `window.__seiDevTrack`.
  * `&theme=light|dark` picks the theme (default: the dev page's own).
@@ -29,6 +31,7 @@ import { useLangStore } from '../lib/i18n';
 import { useUiStore } from '../lib/stores/useUiStore';
 import { applyTheme } from '../lib/theme';
 import { HardStopModal } from './HardStopModal';
+import { GameErrorModal } from './GameErrorModal';
 import { Banner } from './Banner';
 import { PlaytimeScreen } from '../screens/PlaytimeScreen';
 import { DrawScreen } from './draw/DrawScreen';
@@ -36,7 +39,8 @@ import { useT } from '../lib/i18n';
 import { isUiLanguage } from '@shared/uiLanguage';
 
 const CHAR = 'creditwall-char';
-const RESETS_AT = new Date(Date.now() + 3 * 86_400_000).toISOString();
+const PERIOD = Number(new URLSearchParams(window.location.search).get('period')) || null;
+const RESETS_AT = new Date(Date.now() + (PERIOD === 1 ? 20 * 3_600_000 : 3 * 86_400_000)).toISOString();
 
 function seed(): void {
   const params = new URLSearchParams(window.location.search);
@@ -52,6 +56,7 @@ function seed(): void {
     usage_pct: under ? 40 : 100,
     over_limit: !under,
     resets_at: RESETS_AT,
+    period_days: PERIOD,
     ai_backend_kind: 'cloud-proxy',
     initialized: true,
     snapshotFailed: false,
@@ -116,6 +121,9 @@ export function DevCreditWallShot(): React.ReactElement {
     <div style={{ position: 'fixed', inset: 0, display: 'flex', flexDirection: 'column', background: 'var(--window)', overflow: 'auto' }}>
       {part === 'banner' ? <BannerPart /> : null}
       {part === 'credits' || part === 'modal' || part === 'topup' ? <PlaytimeScreen /> : null}
+      {part === 'gameerror' ? (
+        <GameErrorModal game="dontstarve" characterId={CHAR} error="CLOUD_CREDITS_DEPLETED" message="CLOUD_CREDITS_DEPLETED" />
+      ) : null}
       {part === 'draw' ? <DrawScreen characterId={CHAR} /> : null}
       <HardStopModal />
     </div>

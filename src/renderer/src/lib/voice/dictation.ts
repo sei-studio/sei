@@ -31,6 +31,7 @@ import { tagCallSetupStage } from './callSetupFailure';
 import { isJunkTranscript } from './pfcSteer';
 import { openMicStream } from './micPrefs';
 import type { SpeechTiming, SttTrace } from './sttTiming';
+import type { MicFrame } from './micHealth';
 
 export type DictationStatus = 'loading-model' | 'ready' | 'error';
 
@@ -57,6 +58,15 @@ export interface Dictation {
   /** 261127: Settings > Microphone sensitivity changed mid-call
    *  (micGateScale): applies from the next frame. */
   setGateScale(scale: number): void;
+  /** 261228 (T853): listen to another input from here on. The new one opens
+   *  first, so a device that refuses leaves the old one running (rejects). */
+  switchMic(deviceId: string | undefined): Promise<{ fellBack: boolean }>;
+  /** The input this call listens to: its device id as the browser names it,
+   *  and whether it is gone (unplugged). */
+  micTrack(): { deviceId?: string; ended: boolean };
+  /** The last frame's level and the level that opens speech (the in-call
+   *  meter). Zero while muted. */
+  micLevel(): { rms: number; openLevel: number };
   /** Tear down mic, audio graph, and worker. */
   stop(): void;
 }
@@ -64,6 +74,7 @@ export interface Dictation {
 const SAMPLE_RATE = 16_000;
 const FRAME_SIZE = 2048; // ~128ms at 16kHz
 const START_RMS_FLOOR = 0.012; // absolute minimum to open speech
+const NOISE_FLOOR_START = 0.008; // before the room has been heard
 const NOISE_ADAPT = 0.02; // EMA rate for the noise floor
 const START_FACTOR = 3; // open at noiseFloor * factor (≥ START_RMS_FLOOR)
 // 600ms (was 700 → 550 → 450 → 600): every ms here is dead air on the player's
@@ -753,6 +764,12 @@ export async function createDictation(opts: {
    * drives the "you're talking" ring on the caller's own avatar (same lit ring
    * the companions get while speaking). Edge-emitted, so it only fires on change. */
   onSpeechActive?: (active: boolean) => void;
+  /** 261228 (T843): the player stopped talking at `speechEnd` (wall clock).
+   *  `closed` false = EAGER_SILENCE_MS into a pause they may talk on after,
+   *  once per silence run and never while a barge is unconfirmed; true = the
+   *  utterance ended and is worth transcribing. A share starts reading its own
+   *  sound here, beside their words (backseat sttStream.ts flushAhead). */
+  onSpeechPause?: (speechEnd: number, closed: boolean) => void;
   /** 260709: conversation language (UserConfig.chat_language). 'en'/absent
    * keeps the English-only whisper-tiny.en; any other code loads the
    * multilingual model with that decode language pinned (whisperWorker.ts). */
@@ -805,6 +822,11 @@ export async function createDictation(opts: {
    * absence both mean "not echo".
    */
   echoCheck?: (info: MicEchoInfo) => boolean | Promise<boolean>;
+  /** 261227 (T847): every level of the echo gate's contour as it arrives
+   *  (~32 ms each, none while muted), for speakerDelay.ts. */
+  onMicLevel?: (t: number, db: number) => void;
+  /** 261228 (T853): every unmuted frame's level, for micHealth.ts. */
+  onFrame?: (f: MicFrame) => void;
   /** 261202: the player went on after a pause that had closed their
    *  utterance. 'merged': its transcript was still out, so the two parts were
    *  rejoined into one clip and one turn. 'split': the first part had already
@@ -832,6 +854,15 @@ export async function createDictation(opts: {
    *  the threshold every earlier build used). */
   micDeviceId?: string;
   gateScale?: number;
+  /** 270101 (T912): a mic that is already open, for a call that started
+   *  without one. Used instead of opening `micDeviceId`; closed here when the
+   *  rest of the setup fails. */
+  mic?: { stream: MediaStream; fellBack: boolean };
+  /** 270101 (T912): the call this belongs to is over, or another opening took
+   *  its place. The mic is let go in that moment, not when the model has
+   *  loaded, and this rejects. A model that is loading may finish first, so
+   *  the next call finds it in the cache. */
+  signal?: AbortSignal;
   /** The saved device was missing, so the system default is in use. Fired
    *  once, right after the mic opens. */
   onMicFallback?: () => void;
@@ -917,6 +948,9 @@ export async function createDictation(opts: {
 
   let stream: MediaStream;
   let micFellBack = false;
+  const cut = opts.signal;
+  const isCut = (): boolean => cut?.aborted === true;
+  const cutError = (): unknown => tagCallSetupStage(new DOMException('the call is over', 'AbortError'), 'stt_boot');
   try {
     // Constraints live in micPrefs.micAudioConstraints (261127), shared with
     // the Settings level meter:
@@ -929,7 +963,7 @@ export async function createDictation(opts: {
     //     fixed thresholds can trust, which is the standard choice for
     //     energy-based VAD pipelines.
     // A saved device that is gone opens the system default instead.
-    const opened = await openMicStream(opts.micDeviceId);
+    const opened = opts.mic ?? (await openMicStream(opts.micDeviceId));
     stream = opened.stream;
     micFellBack = opened.fellBack;
   } catch (err) {
@@ -939,15 +973,36 @@ export async function createDictation(opts: {
     // app) share this tag; callSetupFailureProps splits out the refusals.
     throw tagCallSetupStage(err, 'mic_capture');
   }
+  const letGo = (): void => stream.getTracks().forEach((t) => t.stop());
+  const dropWorker = (): void => void ready.then(() => worker?.terminate(), () => worker?.terminate());
+  if (isCut()) {
+    letGo();
+    dropWorker();
+    throw cutError();
+  }
   // Output path is now settled (see onMicReady): anything the caller wants to
   // PLAY can be scheduled from here without the AEC switch swallowing it.
   opts.onMicReady?.();
   if (micFellBack) opts.onMicFallback?.();
 
+  let onCut = (): void => {};
+  const cutShort = new Promise<never>((_, reject) => {
+    onCut = () => {
+      letGo();
+      reject(cutError());
+    };
+  });
+  cutShort.catch(() => {}); // cut later than anybody waits for it
+  cut?.addEventListener('abort', onCut, { once: true });
   try {
-    await ready;
+    await Promise.race([ready, cutShort]);
   } catch (err) {
-    stream.getTracks().forEach((t) => t.stop());
+    cut?.removeEventListener('abort', onCut);
+    if (isCut()) {
+      dropWorker();
+      throw err;
+    }
+    letGo();
     worker?.terminate();
     opts.onStatus('error', (err as Error).message);
     throw tagCallSetupStage(err, 'stt_boot');
@@ -969,22 +1024,26 @@ export async function createDictation(opts: {
     graphSource = graphCtx.createMediaStreamSource(stream);
     workletUrl = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
     await graphCtx.audioWorklet.addModule(workletUrl);
+    if (isCut()) throw cutError();
     graphNode = new AudioWorkletNode(graphCtx, 'sei-vad-capture', {
       numberOfInputs: 1,
       numberOfOutputs: 1,
       channelCount: 1,
     });
   } catch (err) {
+    cut?.removeEventListener('abort', onCut);
     if (workletUrl) URL.revokeObjectURL(workletUrl);
     if (graphCtx) void graphCtx.close().catch(() => {});
-    stream.getTracks().forEach((t) => t.stop());
+    letGo();
     worker?.terminate();
     opts.onStatus('error', 'audio capture failed');
     throw tagCallSetupStage(err, 'audio_graph');
   }
+  // From here the caller's stop() is what lets go.
+  cut?.removeEventListener('abort', onCut);
   URL.revokeObjectURL(workletUrl);
   const ctx: AudioContext = graphCtx;
-  const source: MediaStreamAudioSourceNode = graphSource;
+  let source: MediaStreamAudioSourceNode = graphSource;
   const captureNode: AudioWorkletNode = graphNode;
 
   let muted = false;
@@ -1079,7 +1138,11 @@ export async function createDictation(opts: {
    * the basis of the adaptive barge bar (see BARGE_RESIDUE_FACTOR). Carries
    * across clips: the playback device and volume don't change mid-call. */
   let holdResidue = 0.008;
-  let noiseFloor = 0.008;
+  let noiseFloor = NOISE_FLOOR_START;
+  /** The last frame's level (micLevel), and which switchMic came last. */
+  let frameRms = 0;
+  let switchSeq = 0;
+  let stopped = false;
   /** Settings > Microphone sensitivity (261127), as a threshold multiplier. */
   let gateScale = clampGateScale(opts.gateScale);
   /** Frames of the open utterance that cleared the end-of-speech level, the
@@ -1371,7 +1434,18 @@ export async function createDictation(opts: {
     // A barge still open is judged as one (two-token minimum for her own
     // words, not three): its text decides whether her line is destroyed.
     const purpose = barge ? 'barge' : 'utterance';
-    void Promise.resolve(check({ text, t0, t1, envelope: env, purpose })).then(
+    const speechEnd = timing?.speechEnd;
+    void Promise.resolve(
+      check({
+        text,
+        t0,
+        t1,
+        ...(speechEnd !== undefined ? { speechEnd } : {}),
+        leakDb: dbOf(holdResidue) - dbOf(noiseFloor),
+        envelope: env,
+        purpose,
+      }),
+    ).then(
       finish,
       () => finish(false),
     );
@@ -1466,6 +1540,7 @@ export async function createDictation(opts: {
       }
       return;
     }
+    opts.onSpeechPause?.(timing.speechEnd, true);
     // A barge whose confirming pass is out and has seen everything but this
     // silence run: its answer is this utterance's transcript.
     const silenceRun = Math.ceil(END_SILENCE_MS / ((FRAME_SIZE / SAMPLE_RATE) * 1000)) + 1;
@@ -1788,6 +1863,7 @@ export async function createDictation(opts: {
       opts.onBargeAbort?.('no_word');
     }
     if (muted) {
+      frameRms = 0;
       if (inSpeech) resetUtterance();
       preRoll.length = 0;
       tail = null; // muted: nothing after this continues what came before
@@ -1798,6 +1874,15 @@ export async function createDictation(opts: {
     for (let i = 0; i < frame.length; i += 1) sum += frame[i] * frame[i];
     const rms = Math.sqrt(sum / frame.length);
     const frameMs = (frame.length / SAMPLE_RATE) * 1000;
+    frameRms = rms;
+    opts.onFrame?.({
+      rms,
+      ms: frameMs,
+      hold,
+      openLevel: openThresholdOf(noiseFloor, gateScale),
+      noiseFloor,
+      voicedMs: (bar) => voicedMsOf(frame, bar),
+    });
 
     // Echo-gate contour: 4 sub-windows per frame ≈ the gate's 32ms grid. The
     // frame's audio ENDS now; its sub-windows are stamped back across it.
@@ -1809,7 +1894,9 @@ export async function createDictation(opts: {
         let s2 = 0;
         for (let j = i; j < end; j += 1) s2 += frame[j] * frame[j];
         const t = now - frameMs + (end / frame.length) * frameMs;
-        pushEnv(recentEnv, t, dbOf(Math.sqrt(s2 / (end - i))), ENV_KEEP_MS);
+        const db = dbOf(Math.sqrt(s2 / (end - i)));
+        pushEnv(recentEnv, t, db, ENV_KEEP_MS);
+        opts.onMicLevel?.(t, db);
       }
     }
 
@@ -1984,6 +2071,7 @@ export async function createDictation(opts: {
           }
         });
         eager = e;
+        opts.onSpeechPause?.(Math.round(Date.now() - silenceMs), false);
       }
     } else {
       silenceMs = 0;
@@ -2071,7 +2159,41 @@ export async function createDictation(opts: {
     setGateScale(scale) {
       gateScale = clampGateScale(scale);
     },
+    async switchMic(deviceId) {
+      const seq = ++switchSeq;
+      const next = await openMicStream(deviceId);
+      const drop = (): void => next.stream.getTracks().forEach((t) => t.stop());
+      // The call ended, or another device was picked, while this one opened.
+      if (stopped || seq !== switchSeq) {
+        drop();
+        return { fellBack: false };
+      }
+      try {
+        const node = ctx.createMediaStreamSource(next.stream);
+        node.connect(captureNode);
+        source.disconnect();
+        source = node;
+      } catch (err) {
+        drop();
+        throw err;
+      }
+      stream.getTracks().forEach((t) => t.stop());
+      stream = next.stream;
+      // Another mic in another place: nothing learned about the room holds.
+      if (inSpeech) resetUtterance();
+      preRoll.length = 0;
+      tail = null;
+      lastEnd = null;
+      noiseFloor = NOISE_FLOOR_START;
+      return { fellBack: next.fellBack };
+    },
+    micTrack() {
+      const t = stream.getAudioTracks?.()[0];
+      return { deviceId: t?.getSettings?.().deviceId, ended: t?.readyState === 'ended' };
+    },
+    micLevel: () => ({ rms: frameRms, openLevel: openThresholdOf(noiseFloor, gateScale) }),
     stop() {
+      stopped = true;
       emitSpeech(false);
       try { captureNode.port.onmessage = null; } catch { /* torn down */ }
       try { captureNode.disconnect(); source.disconnect(); sink.disconnect(); } catch { /* torn down */ }

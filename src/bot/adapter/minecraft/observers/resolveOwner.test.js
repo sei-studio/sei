@@ -9,7 +9,7 @@
 // case-insensitive match, then to the lone human in the tab list.
 
 import { describe, it, expect } from 'vitest'
-import { resolveOwner } from './snapshot.js'
+import { noteOwner, resolveOwner } from './snapshot.js'
 
 function bot(self, players) {
   return { username: self, players }
@@ -32,6 +32,14 @@ describe('resolveOwner (260625)', () => {
     const b = bot('YancyBot', { YancyBot: { username: 'YancyBot' }, SSk1tz: { username: 'SSk1tz' } })
     const r = resolveOwner(b, 'Ouen', [])
     expect(r?.username).toBe('SSk1tz')
+  })
+
+  it('keeps the login it knew once a friend joins', () => {
+    const b = bot('YancyBot', { YancyBot: {}, SSk1tz: { username: 'SSk1tz' } })
+    noteOwner(b, resolveOwner(b, 'Ouen', []))
+    b.players.Jonas = { username: 'Jonas' }
+    noteOwner(b, { username: 'Jonas', player: b.players.Jonas })
+    expect(resolveOwner(b, 'Ouen', [])?.username).toBe('SSk1tz')
   })
 
   it('excludes the bot itself and companions from the single-human fallback', () => {

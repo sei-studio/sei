@@ -72,12 +72,13 @@ function providerConfigEntry(cfg: UserConfig, kind: ProviderKind): ProviderConfi
  * old default onboarding saved) resolves to the current default.
  */
 export function resolveLocalModel(cfg: UserConfig, kind: ProviderKind): string {
-  return liveModel(kind, providerConfigEntry(cfg, kind).model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL);
+  const entry = providerConfigEntry(cfg, kind);
+  return liveModel(kind, entry.model ?? DEFAULT_MODELS[kind] ?? COMPANION_MODEL, entry.base_url);
 }
 
-/** `model`, or the current default when the provider retired it (logged once per id). */
-export function liveModel(kind: ProviderKind, model: string): string {
-  return mapRetiredModel(kind, model, (line: string) => console.warn(`[sei] ${line}`));
+/** `model`, or its replacement when the provider retired it (logged once per id). A custom base URL keeps it. */
+function liveModel(kind: ProviderKind, model: string, baseURL?: string): string {
+  return mapRetiredModel(kind, model, (line: string) => console.warn(`[sei] ${line}`), { baseURL });
 }
 
 /**
@@ -193,12 +194,12 @@ async function buildLocalProviderRaw(kind: ProviderKind, modelOverride?: string,
   if (kind === 'anthropic') {
     // The exact current BYOK path (or cloud, if that is what the backend says
     // — buildChatSdk reads it fresh; callers on this branch are local).
-    return createAnthropicProvider('local');
+    return createAnthropicProvider('local', modelOverride ?? resolveLocalModel(await loadConfig(), kind));
   }
   const cfg = await loadConfig();
   const entry = providerConfigEntry(cfg, kind);
-  // 261221 (T759): a retired stored id runs the current default instead.
-  const model = liveModel(kind, modelOverride ?? entry.model ?? DEFAULT_MODELS[kind]);
+  // 261221 (T759): a retired stored id runs its replacement instead.
+  const model = liveModel(kind, modelOverride ?? entry.model ?? DEFAULT_MODELS[kind], entry.base_url);
   if (kind === 'ollama') {
     return createOllamaProvider({ model, baseUrl: entry.base_url ?? OLLAMA_DEFAULT_BASE_URL });
   }

@@ -50,6 +50,13 @@ describe('bot entry port dispatch — every _running method has a _brain forward
   })
 })
 
+describe('bot entry port dispatch, before start() has returned', () => {
+  it('a backend switch is kept and given to the session once there is one (T891)', () => {
+    expect(SRC).toContain('else _backendBeforeRunning = backend')
+    expect(SRC).toContain('if (_backendBeforeRunning) _running.setBackend(_backendBeforeRunning)')
+  })
+})
+
 describe('bot entry port dispatch — runtime-owned messages reach the runtime', () => {
   it('runtimeMessage forwards to the game runtime', () => {
     expect(SRC).toContain('_runtime?.handlePortMessage?.(data)')

@@ -2,7 +2,7 @@
 // scripts/postinstall.mjs
 //
 // Unified postinstall for Sei. Order matters for the Phase 15 vision render path:
-//   0. patch-package: apply patches/*.patch to JS deps (Minecraft 26.2/26.3 support,
+//   0. patch-package: apply patches/*.patch to JS deps (Minecraft 26.2 to 26.4.1 support,
 //      see patches/README.md). Pure JS edits, no native code, so order vs. 1-3 is free.
 //   1. Apply gl/nan source patches (must precede any gl compile — see patch-vision-native.mjs).
 //   2. `electron-builder install-app-deps` — rebuilds ALL native deps against Electron's ABI.

@@ -18,9 +18,12 @@ import { playerLabel } from './convoMemory.js'
 import { createSessionState } from './sessionState.js'
 import { loadPlayer, savePlayer, formatPlayerSeedBlock } from './memory/player.js'
 import { Priority, createPriorityQueue, attackedPriority } from './fsm.js'
+import { dateEvent } from './causedAt.js'
 import { idleCadenceMs } from './prompts.js'
 import { sessionActionStats } from './actionStats.js'
 import { lineShape } from './lineShape.js'
+import { tag } from './lineTags.js'
+import { mentionsName } from '../names.js'
 
 const REQUIRED_ADAPTER_MEMBERS = [
   'listActions', 'getActionSchema', 'getActionDescription', 'executeAction',
@@ -49,13 +52,14 @@ export function createObserveWakeCoalescer(fire, debounceMs = 700) {
     pending = null
     if (!p) return
     clearTimeout(p.timer)
-    try { fire(p.from, p.lines.join(' ')) } catch {}
+    try { fire(p.from, p.lines.join(' '), p.at) } catch {}
   }
   return {
     push(from, line) {
       if (pending && pending.from !== from) flush()
       if (!pending) pending = { from, lines: [], timer: null }
       pending.lines.push(line)
+      pending.at = Date.now()
       clearTimeout(pending.timer)
       pending.timer = setTimeout(flush, debounceMs)
     },
@@ -130,7 +134,7 @@ export function deathEventFacts(evt, deathText = null) {
   }
 }
 
-export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onCallEndRequested = null, onAction = null, onFace = null }) {
+export async function start({ config, adapter, logger = console, onTerminalError = null, onAuthExpired = null, onSeiChatReply = null, onQuitRequested = null, onGoodbyeStarted = null, onGoodbyeHeld = null, onCallEndRequested = null, onAction = null, onFace = null, onPlayerHere = null }) {
   assertAdapter(adapter)
 
   // ── Memory layer ────────────────────────────────────────────────────
@@ -179,9 +183,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
   // 260708: coalesced wake for observed call lines (see observeSeiChat below).
   // playerSpoke:false → never preempts an in-flight LLM call; voice:true →
   // the turn takes the teammate-voice framing (reply or end silently).
-  const _observeWake = createObserveWakeCoalescer((from, joined) => {
+  const _observeWake = createObserveWakeCoalescer((from, joined, at) => {
     try {
-      queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', {
+      const data = {
         username: from,
         message: joined,
         text: joined,
@@ -189,7 +193,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
         playerSpoke: false,
         seiChat: true,
         voice: true,
-      })
+      }
+      dateEvent(data, at) // when the line was said, not when the wait for more of it ended
+      queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', data)
     } catch (err) {
       logger.warn?.(`[sei/brain] observe wake enqueue failed: ${err.message}`)
     }
@@ -251,6 +257,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
     // message (route to chat surface), and how to honor a quit() tool call.
     onSeiChatReply,
     onQuitRequested,
+    onGoodbyeStarted,
+    onGoodbyeHeld,
     // Voice calls (260705) — how to honor an end_call() tool call (hang up the
     // player's call without leaving the game).
     onCallEndRequested,
@@ -301,6 +309,15 @@ export async function start({ config, adapter, logger = console, onTerminalError
     return 'turn'
   }
 
+  // Everyone on a call gets every line of it. One that names another companion
+  // and not her is theirs. `callNames`: companions heard on the call, who may
+  // not be in this world.
+  const callNames = new Set()
+  function namesOnlyAnother(text) {
+    if ([config.persona?.name, adapter.botUsername].some((n) => mentionsName(text, n))) return false
+    return [...(orchestrator.getCompanions?.() ?? []), ...callNames].some((n) => mentionsName(text, n))
+  }
+
   // ── Attach adapter handlers ────────────────────────────────────────
   adapter.attach({
     onPlayerJoined: (player) => {
@@ -326,12 +343,18 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // 260921: EXCEPT a game event (evt.gameEvent: a new day, 10 PM). Nobody
       // said it, so it has no place in the conversation transcript, where it
       // read as a speaker and reset "has the player spoken since my last line".
+      let line = null
       if (!evt.gameEvent) {
-        try { orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true }) } catch {}
+        try { line = orchestrator.recordIncomingChat?.(evt.username, evt.text, { companion: evt.fromCompanion === true, speaker: evt.speaker }) } catch {}
       } else {
         // 261014: it still happened, so it is a "game:" line in the transcript.
         // The notice is written as an instruction; only its fact is recorded.
         try { orchestrator.recordGameEvent?.('game', { text: evt.text, fact: evt.eventFact }) } catch {}
+      }
+      // 270101 (T912): the player wrote, to her or to another companion.
+      // Someone else in the world did not (`fromOwner` false).
+      if (evt.playerSpoke === true && !evt.gameEvent && evt.fromOwner !== false) {
+        try { onPlayerHere?.() } catch {}
       }
       // 260618 (M1): a message aimed only at another companion, or a sibling
       // bot's own chatter, is recorded above but must NOT interrupt this bot.
@@ -340,6 +363,9 @@ export async function start({ config, adapter, logger = console, onTerminalError
       if (evt.suppressInterrupt) return
       // 261011: a real player line this bot should answer starts the
       // unanswered-chat clock (brain/actionStats.js). Counts only.
+      const theirLine = evt.playerSpoke === true && !evt.gameEvent
+      const forHer = theirLine && (evt.fromOwner !== false || orchestrator.saidGoodbyeTo?.(line?.id) === true)
+      if (forHer) orchestrator.noteLineForHer?.()
       if (evt.playerSpoke === true && !evt.gameEvent) {
         // 261216 (T701): who it was for (chat.js) and its shape (lineShape.js,
         // a closed enum computed here; the text never reaches the stats).
@@ -362,6 +388,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
         text: evt.text,
         addressed: evt.addressed,
         playerSpoke: evt.playerSpoke,
+        ...(theirLine ? { forHer } : {}),
+        ...(line ? { lineId: line.id } : {}),
         ...(evt.gameEvent ? { gameEvent: true } : {}),
         ...(typeof evt.noticeShownAt === 'function' ? { noticeShownAt: evt.noticeShownAt } : {}),
       })
@@ -442,6 +470,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       })
     },
     onSpawn: () => {
+      try { orchestrator.startLocalModel?.() } catch {}
       // D-57: deferred player-presence check after spawn settles.
       sessionState.onSpawn().catch(err =>
         logger.warn?.(`[sei/brain] sessionState.onSpawn failed: ${err.message}`))
@@ -522,7 +551,11 @@ export async function start({ config, adapter, logger = console, onTerminalError
       const raw = String(text ?? '').trim()
       if (!raw) return
       const who = String(from || 'The player')
-      try { orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
+      let line = null
+      try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: false }) } catch {}
+      const lineId = line ? { lineId: line.id } : {}
+      const forHer = voice !== true || !namesOnlyAnother(raw)
+      if (forHer) orchestrator.noteLineForHer?.()
       // 261112: a voice line that cut her off mid-line (the renderer's barge-in).
       const cutIn = voice === true && interrupted === true
       try { sessionActionStats.notePlayerChat({ voice: voice === true, origin: 'app', interrupted: cutIn, busy: busyAtLine(), shape: voice === true ? null : lineShape(raw) }) } catch {}
@@ -536,7 +569,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // guidance instead of a wrapper baked into the message text.
       if (voice === true) {
         try {
-          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }))
+          queue.enqueue(Priority.P1_CHAT, 'sei:chat_received', { ...voiceLineEvent({ who, raw, interrupted: cutIn, cutLine }), ...(forHer ? { forHer } : {}), ...lineId })
         } catch (err) {
           logger.warn?.(`[sei/brain] deliverSeiChat enqueue failed: ${err.message}`)
         }
@@ -565,6 +598,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
           addressed: true,
           playerSpoke: true,
           seiChat: true,
+          forHer,
+          ...lineId,
         })
       } catch (err) {
         logger.warn?.(`[sei/brain] deliverSeiChat enqueue failed: ${err.message}`)
@@ -590,9 +625,11 @@ export async function start({ config, adapter, logger = console, onTerminalError
       const who = isPlayer
         ? String(config.player_display_name || 'The player')
         : String(from)
-      try { orchestrator.recordIncomingChat?.(who, raw, { companion: !isPlayer }) } catch {}
+      let line = null
+      try { line = orchestrator.recordIncomingChat?.(who, raw, { companion: !isPlayer }) } catch {}
       if (isPlayer) return
-      _observeWake.push(who, raw)
+      callNames.add(who)
+      _observeWake.push(who, tag(line?.id, raw))
     },
     /**
      * Voice calls (260705): the player just opened a voice call and the audio
@@ -621,6 +658,10 @@ export async function start({ config, adapter, logger = console, onTerminalError
       }
     },
     async stop() {
+      // Before anything is torn down: the host must know this end was her
+      // goodbye before the runtime reports a closed world.
+      let left = null
+      try { left = orchestrator.finishLeaving?.() } catch {}
       // Drop any pending observed-line wake so its timer can't fire into a
       // disposed queue.
       try { _observeWake.dispose() } catch {}
@@ -636,6 +677,8 @@ export async function start({ config, adapter, logger = console, onTerminalError
       // completion and the stop only took effect once bot.quit() dropped the
       // connection (the stop-button lag).
       try { orchestrator.abortActive?.() } catch {}
+      try { orchestrator.leaveLocalModel?.() } catch {}
+      try { await left } catch {}
       try { await adapter.closeAnySessions() } catch {}
     },
     /**
@@ -656,7 +699,7 @@ export async function start({ config, adapter, logger = console, onTerminalError
      * TTS) instead of in-game chat, and each turn is prefixed with the
      * voice-call primer.
      */
-    setVoiceCall: (active) => { try { orchestrator.setVoiceCall?.(active) } catch {} },
+    setVoiceCall: (active, noMic) => { try { orchestrator.setVoiceCall?.(active, noMic) } catch {} },
     /**
      * 260725 play/pause: the player pressed the in-app pause (or released it).
      * Three coordinated moves: the orchestrator freezes/unfreezes (abort live

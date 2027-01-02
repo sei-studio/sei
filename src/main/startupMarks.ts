@@ -22,7 +22,9 @@ export type StartupPhase =
   | 'entry_graph_loaded'
   /**
    * 261204 (T623), packaged Windows only: velopackBoot.ts loaded the velopack
-   * native addon. From entry_graph_loaded is that load.
+   * native addon. From entry_graph_loaded is that load. T870: absent on a
+   * launch that left it for after the window (`velopack_load` below says so),
+   * and never stamped by that later load; the same goes for velopack_run.
    */
   | 'velopack_loaded'
   /**
@@ -75,8 +77,41 @@ export type StartupPhase =
   | 'velopack_pending_scan'
   /** bootstrap() started (after the Windows pending-update check). */
   | 'bootstrap_start'
+  /**
+   * 261231: `window_created` to `scope`, split. scope_yield_done: the window's
+   * event wiring is done and main's loop has had its one turn after the window
+   * (bootYield.ts), so up to here is that wiring plus whatever Chromium had
+   * queued on the main thread.
+   */
+  | 'scope_yield_done'
+  /** 261231: the boot-scope step's own chunk (auth/bootScope.ts) is loaded. */
+  | 'scope_module_loaded'
+  /** 261231: the first read of session.bin came back (or there is no such file). */
+  | 'session_file_read'
+  /**
+   * 261231: safeStorage decrypted it. Absent from the launch's first view when
+   * there is no file or it cannot be decrypted; a sign-in later in the same
+   * run stamps it then.
+   */
+  | 'session_decrypted'
   /** The data scope is known (stored session read). */
   | 'scope'
+  /**
+   * 261231: the supabase-js package (about 40 files) started loading, on the
+   * first Supabase client (auth/supabaseSdk.ts). Up to supabase_loaded is that
+   * synchronous load, up to supabase_client the client's own creation.
+   */
+  | 'supabase_load_start'
+  /**
+   * 261231: the one-file supabase-js a build ships did not load and the
+   * installed package is loaded instead (auth/supabaseSdk.ts). Absent on a
+   * healthy launch.
+   */
+  | 'supabase_package_fallback'
+  /** 261231: the supabase-js package is loaded. */
+  | 'supabase_loaded'
+  /** 261231: main's Supabase client exists. */
+  | 'supabase_client'
   /** 261201: createMainWindow was called; up to window_created is the BrowserWindow itself. */
   | 'window_create_start'
   /** The main window was created and its renderer load started. */
@@ -133,9 +168,35 @@ export function startupMark(phase: StartupPhase): number | undefined {
   return marks.get(phase);
 }
 
-/** Every stamp so far as flat analytics props: `{ <phase>_ms: number }`. Shape only. */
-export function startupMarkProps(): Record<string, number> {
-  const out: Record<string, number> = {};
+let velopackLoad: Record<string, string | number> = {};
+
+/**
+ * T870, packaged Windows only: when this launch loads Velopack's native addon.
+ *   velopack_load          early (before the window), deferred (with the
+ *                          updater backend) or not_velopack (never needed)
+ *   velopack_load_why      early only: the closed reason (velopackLoadPlan.ts)
+ *   velopack_late_load_ms  how long the deferred load held the main thread;
+ *                          only in events sent after it (update_check)
+ *   velopack_preread_ms    how long reading the addon's file off the main
+ *                          thread took just before that; its limit when it did
+ *                          not finish in time, absent when it failed or a
+ *                          manual check loaded the addon first
+ */
+export function noteVelopackLoad(v: { load?: string; why?: string; lateMs?: number; prereadMs?: number }): void {
+  if (v.load) velopackLoad.velopack_load = v.load;
+  if (v.why) velopackLoad.velopack_load_why = v.why;
+  if (v.lateMs !== undefined) velopackLoad.velopack_late_load_ms = v.lateMs;
+  if (v.prereadMs !== undefined) velopackLoad.velopack_preread_ms = v.prereadMs;
+}
+
+/** The props above that are known so far. Shape only. */
+export function velopackLoadProps(): Record<string, string | number> {
+  return { ...velopackLoad };
+}
+
+/** Every stamp so far as flat analytics props (`<phase>_ms`), plus velopackLoadProps(). Shape only. */
+export function startupMarkProps(): Record<string, string | number> {
+  const out: Record<string, string | number> = velopackLoadProps();
   for (const [phase, ms] of marks) out[`${phase}_ms`] = ms;
   return out;
 }
@@ -226,5 +287,6 @@ export function firstViewProps(raw: unknown, nowMs: number = performance.now()):
 /** Tests only. */
 export function resetStartupMarksForTest(): void {
   marks.clear();
+  velopackLoad = {};
   firstViewSeen = false;
 }

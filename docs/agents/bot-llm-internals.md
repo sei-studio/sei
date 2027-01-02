@@ -10,53 +10,28 @@ budgets and prefill, so every request builder runs
 which sends `thinking: {type: 'disabled'}` and strips those fields (261008).
 
 **Hidden thinking on every other provider (261226, T815).** Most APIs charge
-hidden thinking to the token limit, so a thinking model can use up a 200-token
-turn before its first word: HTTP 200, no text, finish reason `length`, and she
-is silent (gpt-6-luna over OpenRouter; qwen3 on Ollama before). `brain/llm/
-thinkingBudget.js` owns this for the bot adapters and main's (`src/main/llm`):
-- What a model allows comes from the provider's own model info, asked once per
-  app run and never waited on for more than 1.2 s (OpenRouter `/model/<id>`,
-  xAI `/models/<id>` `capabilities.reasoning_effort`, Gemini `thinking`), not
-  from its name. A model that thinks by default gets 4096 tokens of room, and
-  `low` effort where it lists that level; else it keeps its own default (Gemini
-  direct always: its info lists no levels, and `LOW` would raise flash-lite,
-  which is minimal by itself). This code never turns thinking off and never
-  asks for `minimal`. Where it was off or minimal before T815 (Ollama and DeepSeek off, OpenAI's older models
-  minimal) that stays. `thinkingRequests.test.ts` lists every provider's
-  request; a provider that says nothing (Qwen, Groq and the rest) gets the
-  plain one and learns from the first answer.
-- Turning thinking OFF makes tool use worse (measured 261227, gpt-6-luna over
-  OpenRouter, 40 voice turns where nobody ends the call): `none` hung up unasked
-  in 6, the model's default and `low` in 0. With `none` 10 of 40 replies were a
-  tool call without a word, with the default 0, with `low` 4. When you change a
-  thinking level, count tool calls too, not only empty replies.
-- Everything else gets room only after an answer that thought and ended AT the
-  limit. Never give room for thinking alone: Groq counts the requested limit
-  against tokens per minute, so 4096 extra locks an 8k key out for good. A 413,
-  a 429 about tokens, or a 402 about balance resends once without the room; the
-  first two are remembered for 15 minutes even if the resend fails. All of this
-  is per API key (a short hash of it, `thinkingKey`).
-- An answer still empty at the limit is asked for ONCE more with more room
-  (`callWithEmptyRetry`); not after an abort, for a tool call, a cut-off line,
-  an empty `stop`, or when no larger limit is left. If that try is refused or
-  times out, the first answer stands; a cancel or a refused key (401, 403) is
-  thrown. `retryEmpty: false` opts out (Settings test).
-- Known leftover: while a refused size is remembered, a model that thinks
-  gets no room, so after one token 429 it can be silent for up to 15 minutes.
-- An added field must never break a call: `sendVariants` steps down to the
-  plain request on a 400/422 and remembers it for 15 minutes. It does not look
-  for the setting's name: Gemini may only say "Request contains an invalid
-  argument." Add new provider settings there.
-- A limit above the caller's budget is for thinking only: an answer that ran
-  into it is cut back to the budget (`visibleText`, 4 ASCII characters, 2 of another
-  alphabet or 1 Chinese, Japanese or Korean character per token); one that finished on its own is kept whole. A stream
-  holds text past the budget back and reads on up to 8 s, because tool calls and
-  usage come after the text; a tool call still incomplete then is dropped.
-- On a stream every chunk extends the timeout, a queued request's keep-alives
-  too (DeepSeek, OpenRouter), except chunks of thinking alone. `longThinking`
-  (card writer) lifts that and the 8 s limit.
-Main reports each case as `llm_empty_at_limit`; the bot only logs it. ChatGPT
-plan sends no limit and Anthropic turns thinking off, so neither is involved.
+hidden thinking to the token limit, so a thinking model can use up a short turn
+before its first word: HTTP 200, no text, finish reason `length`, and she is
+silent. `brain/llm/thinkingRoom.js` owns this for main's adapters
+(`src/main/llm`) and the bot's; its comments say which models and why.
+- Only on a limit of 512 tokens or less, and only for models known to think a
+  lot first, the request changes: 4096 tokens of room, and over OpenRouter `low`
+  effort where its model info lists it. Every other request stays byte for byte
+  what it was (`src/main/llm/thinkingRoom.test.ts`). A game turn asks for 1024,
+  so the bot's first request never changes.
+- Do not give gpt-6-luna room: measured 261228, tool calls without a word went
+  from 1 to 12 of 80 turns. And never turn thinking off to save room: with
+  `none` it hung up unasked in 6 of 40 (261227). When you change a thinking
+  level, count tool calls too, not only empty replies.
+- Any answer that is still empty at the limit is asked for ONCE more with more
+  room, inside what is left of the time limit. Not after words or a tool call,
+  an abort, or `maxRetries: 0`. Usage is the sum of both.
+- A refused size (400, 402, 413, 422, a 429 about tokens) sends the old request
+  at once; no room and no second try for 15 minutes.
+- Ollama, the ChatGPT plan, Anthropic and the Sei cloud do not go through it.
+- Empty both times: chat throws `EMPTY_AT_LIMIT` (the "couldn't reply" line; on
+  a call the status line, without the call's own retries), a Backseat question
+  shows the "empty answers" notice. Minecraft, chess and Draw! stay quiet.
 
 **Closed, Zod-typed action registry.** The LLM never writes code or raw
 coordinates — it calls registered tools only.
@@ -68,6 +43,42 @@ coordinates — it calls registered tools only.
 - Plus the brain tools wired by the orchestrator: `remember`, `forget`,
   `setGoal` / `clearGoal`, `end_loop`, `say`, `quit_game`, `end_call`, and
   (260909) the web pair `search` / `visit` (below).
+
+**Leaving the game (`quit_game`, `src/bot/brain/leaving.js`).** The goodbye is
+sent at once; she is gone once it is sent and the player has had
+`LEAVE_GRACE_MS` (20 s) to answer. Silence lets her go, so she never stands
+around in a world that is closing (the reason the tool exists). The goodbye
+stops the action she is running (`stopForGoodbye`). What makes it wait: a line
+from the player that is hers to answer (not one that names only another
+companion, in chat or on a call, and not another person's when the adapter's
+`fromOwner` says so), also one that arrived just before the goodbye went out, and
+a call the player opens in that time. Whoever she said goodbye to counts as her
+player for this, also when `fromOwner` names someone else. `last_action_result`
+then says that she said goodbye, is still here, and what was stopped, and the
+turn on the line carries `NUDGES.goodbyeHeld`. That turn decides: `quit_game`
+leaves right away with no second goodbye (`farewell` is sent only when she has
+talked since the first one, `NUDGES.goodbyeHeldTalked`; an answer goes in `say`), starting an
+action or a goal is staying. If it does neither, or its calls failed for good,
+the goodbye stands with a new wait, and one small call (`goodbyeQuestion`, tools
+`leave_game` / `stay_in_game`, the last lines as its only input) decides while the
+wait runs; a call that fails or picks nothing is tried once more after
+`ASK_AGAIN_MS`, then she leaves. What she said does not
+count, since "ok, staying" and "sleep well" look the same to the code. One such
+call per line, and after `MAX_FULL_WAITS` full waits the next ones are short. A
+call holds her only while it is open until the player has said something on it.
+While she is leaving, another person's line and an older line that is asked again
+get no turn. A call line of the player's that names only another companion gets
+one that says she is leaving (`NUDGES.goodbyeRunning`) and needs no reply: silence
+or `quit_game` changes nothing, starting something keeps her, and if she spoke the
+same small call decides. She is not taken out while a turn or that call is open.
+While she is leaving nothing of her own starts: idle, teammate and game-event turns are
+skipped, a hit or a death still gets its turn. When the brain stops first (world
+closed, connection lost, Stop, Sei quits) the goodbye goes through at once, and
+the `next_time` plan is saved then, not at the call. The interrupt button on a
+call is known to the renderer only: a goodbye it mutes does not hold her.
+What counts as leaving is prompt text shared by the games
+(`promptLibrary.buildSessionEndClause`): the player going away from the game, not a
+day, job or trip in it ending.
 
 **Speech (say() tool).** The LLM's **text output is a private scratchpad** — it
 is NOT sent to chat. The bot speaks only by calling the **`say` tool** (a
@@ -107,7 +118,8 @@ turn's other tools while the line keeps its result. The face cue rides
 with the early line. Not changed: a preempt that aborts the call after the
 line went out drops the response (the line is in recent chat, which the
 interrupt turn carries); `chat_mode: 'full'` prints `[think]` after the
-line; realistic typing still delays the in-world send.
+line; in a calm moment realistic typing still delays the in-world send
+(see "Realistic typing: calm or busy").
 `orchestrator.earlySay.test.js` drives the real client with a timed fake
 stream. What it saves is only the generation AFTER the say block: a real
 Haiku 5.5 probe (small prompt, 4 player lines, own key) measured first
@@ -686,8 +698,8 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   78 had tried prompt notes for the same lines and made them worse on
   held-out characters (more lines, more repeats and wrong state).
 - **Her lines are recorded when DECIDED, not when the paced send fires**
-  (`emitChatMessages`). With realistic typing a line reaches chat 1-6 s after
-  the turn that wrote it, and a turn composed inside that gap did not know the
+  (`emitChatMessages`). With realistic typing a calm line reaches chat 1-7 s
+  after the turn that wrote it (at once when busy, 261227), and a turn composed inside that gap did not know the
   line existed. That is how "we can sell the stone and fiber at the shipping
   bin" was followed 8 s later by "the rocks don't do much".
 - **One chronological transcript replaces the two one-sided lists**
@@ -701,6 +713,35 @@ that ran at the wrong time. The pieces, all in `src/bot/brain/` and pinned in
   (`loop.supersedeSeedConversation`, pass 58): with both copies a mid-loop
   reply showed her recent lines twice over and reused a bit she had just made
   far more often than a fresh loop did. The canonical messages keep them.
+- **A turn's one-off text leaves the history once a newer one is in**
+  (`loop.noteTurnText`, 261227). Every mid-loop player line used to leave its
+  whole transcript and its answering instructions in the loop for good. Now an
+  older one is sent as `player (Alex) said: "..."` and an older check-in as
+  `Check-in, 30s into gather ...`. Always whole: the turn being answered, the
+  newest line's text (also on the action turns after it), and a line she has
+  not said anything after. A turn that says a line still waits
+  (`unansweredLead`, `owedText`) loses that when it goes short, because by
+  then it is answered.
+  **When** they go short is decided in `shortenTexts`: a change makes the
+  provider store everything after it again, so it happens in batches, on a
+  player line, when little follows compared to what goes, or for free where
+  the history changes anyway or after a pause longer than the cache lives.
+  Shortening on every line made the call the player waits for the dearest one.
+  Because the newest transcript stands for the older ones, it reaches back to
+  where the loop's first one began, lines and `game:` events both
+  (`conversationStart`, `formatConversationBlock({ since })`). A new text of
+  this kind has to be registered where it is composed, with a `past` that
+  keeps every fact in it.
+- **Cache markers (261227).** The loop marks the block right before the last
+  turn's snapshot and, on a call whose history changed further up, the last
+  answer before the change (`markBeforeChange`; a marker finds what is stored
+  only about 20 blocks back). The client marks the last assistant turn, and
+  the seed has two. At most four fit a request, so the seed's give way
+  (`fitCacheMarkers`). **The system tail's marker has to stay on every call**:
+  the cloud proxy leaves the system prompt and the tools out of the per-minute
+  limit only while one of them carries a marker. Nothing before the last
+  assistant turn may change between two calls except in `shortenTexts`, or the
+  stored part is lost. `loopRequests.test.js` pins both for all three games.
 - **"MID-ACTION, KEEP GOING" only when something is running.**
   `extractPriorTask` returns the last tool call whether or not it finished, so a
   line that landed between actions was told an action was still running. The
@@ -780,6 +821,22 @@ stood still and said nothing on her own for two minutes. Now:
   `voice_interrupt_stops`; `voice_call_ended` `interrupt_cut_lines` (cuts
   whose words reached the cut companion; `interrupt_cuts` minus it is cuts
   whose words never became a turn). Pinned by `bargeInCut.test.js`.
+
+**The interrupt button (T888).** The button is a wish for quiet, not a stop
+order, so the session is not told of it and her work goes on. Every line she
+sends to a call carries `causedAt`, the time of the event it answers
+(`brain/causedAt.js`: the queue dates an event when it first comes in, and it
+keeps that date when it is sent again; `loop._causedAt` is the date of what the
+current turn answers). The renderer leaves out a line whose event is not newer
+than the press (`isHushed`), so nobody hears it or reacts to it. Any new place
+that sets `loop._currentIterationTrigger` for something NEW has to set
+`loop._causedAt`, too, or her line about it stays unheard after a press. A
+lookup (`lookupActions`) and an unanswered line brought back keep the old date.
+In her own history the line stands as said, as in the app. Known limit: a
+warning that was left out counts as heard there, so she does not say it again
+in the same words, and the prompt tells her not to repeat it. Chess and Draw!
+date their call lines the same way (chess.md, draw.md). Pinned by
+`orchestrator.interruptButton.test.js` and `useVoiceStore.leaving.test.ts`.
 
 **Memory.** Per-character memory directory.
 - **Writes are LLM-driven:** the model calls `remember()` / `forget()` to
@@ -888,9 +945,11 @@ every version. Only the version on display reaches the cloud.
   button beside the Appearance tab's picker. `bumpPortraitRef()` in
   `portraitSrc.ts` cache-busts the canonical image after a swap.
 
-**Lazy Minecraft skins (261027).** The Gemini skin (proxy `POST
-/generate/skin`, billed $0.134 to the player's allowance or credits) is no
-longer made at creation. `src/main/skinGeneration.ts` is the ONLY caller of
+**Lazy Minecraft skins (261027, launch-only since 261227).** The Gemini skin
+(proxy `POST /generate/skin`, a paid image call for Sei) is not made at
+creation, and not by looking at the launch panel either. Players are not
+charged for skins at the moment: the proxy can bill them (below), but that
+switch (`SKIN_BILLING`) is off. `src/main/skinGeneration.ts` is the ONLY caller of
 the route (pinned by `lazySkin.contract.test.ts`).
 - **Creation** paints the free local skin (img2skin's no-LLM painter,
   `paintFallbackSkin`) and saves the character with
@@ -898,18 +957,42 @@ the route (pinned by `lazySkin.contract.test.ts`).
   characterSchema; metadata rides the cloud row). `applyPng({skinPending:
   true})` keeps the marker; any other applyPng (upload, search, a generated
   skin) and `removePng` clear it.
-- **First trip to Minecraft** (`ensureMinecraftSkin`): opening the launch
-  panel (`skin:ensure`, `useMinecraftSkinPrep` shows "Making {name}'s
-  Minecraft skin...") or any Minecraft launch (the module's `prepareJoin`,
-  which also covers the chat/voice `launch()` tool, bounded by
-  `SKIN_PREPARE_WAIT_MS` 75 s and outside the summon deadline). Owner only
-  (`!is_default && (!owner || owner === userId)`), pending only, once per
-  character per app run, single-flight. Shared characters never generate:
-  the owner's skin syncs and others download it.
+- **A Minecraft launch** (`ensureMinecraftSkin`) starts it, at the first sign
+  that the player really launches: the Launch press that finds no open world
+  (`skin:ensure` from `summonFlow.ts`, the attempt is parked behind the setup
+  window) or the summon itself (the module's fire-and-forget `onLaunch`, which
+  the supervisor calls when a world wait starts and again once a world is
+  there, before the pack and the fork; this covers the chat/voice `launch()`
+  tool). The parked press has not been through the supervisor yet, so
+  `skin:ensure` asks `supervisor.canLaunch` first: `launchGate`, the same
+  allowance / persona / key / name / provider checks `_summon` runs, without
+  popups. Owner only (`!is_default && (!owner || owner === userId)`), pending
+  only, one image request per character per app run (a launch while signed out
+  or without a portrait sends none and does not count), single-flight. A skin
+  the player uploads or removes while it runs stays: a launch's result is
+  applied only while `skin_pending` is set (`applyPng({onlyWhilePending})`). Shared characters never
+  generate: the owner's skin syncs and others download it.
+- **The launch panel only reports** (`useMinecraftSkinPrep` ->
+  `skin:progress`, which never starts a run): nothing before the first launch,
+  "Making {name}'s Minecraft skin..." while one runs, then a failure line.
+- **The launch never waits for the skin; the game's skin request does.**
+  CustomSkinLoader asks for `/skins/<name>.png` once per join, and the game
+  keeps a texture by its URL until Minecraft closes, so once the painted skin
+  was served the real one cannot show before a Minecraft restart (a rejoin is
+  not enough). So `skinServer.ts` holds a game request while that character's
+  run is going (`sendSkinWhenMade`, at most `SKIN_HOLD_MS`) and answers with
+  the finished skin. The companion wears Minecraft's default skin until then.
+  CustomSkinLoader times out after 10 s without a byte, so the hold sends the
+  start of the PNG one byte every 5 s: the first 16 bytes (signature, header
+  chunk length and name) are the same in every PNG. That covers 75 s, as long
+  as a launch used to wait. Stopping the server ends held requests at once. A run that fails or outlasts the hold
+  leaves the painted skin on until Minecraft restarts. Skins are sent with
+  `max-age=0`: without it CustomSkinLoader reuses its copy for ten minutes.
+  Requests with a browser user agent (Sei's previews) are never held.
 - **The profile button** (`SkinGenerateButton` under the skin preview,
   `skin:generate`): "Make Minecraft skin (uses credits)" or "Regenerate skin
   (uses credits)", a new billed call each press.
-- **Billing:** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
+- **Billing (built, switched off):** the client sends `x-sei-charge-confirm: 1`; the proxy holds the
   charge and returns `x-sei-charge-id`; the client confirms `{charge_id,
   used}` at `/generate/skin/confirm`, `used: false` when img2skin could not map
   the image (no charge). 402 (`insufficient_credits`), 429 (daily cap) or a
@@ -943,6 +1026,33 @@ removed 260722.)
   tool prose skips schema-less server tools. On the blocking typed-chat path
   the text written BEFORE the search ("lemme check") is pushed immediately and
   only the post-search text is the reply (`splitTextAroundServerSearch`).
+  **"Pushed immediately" has to mean before the search (261231).** Nothing in
+  a response says "this sentence is over" when a search follows it: a call's
+  sentence splitter waits for the space after the full stop, the short-line
+  hold for the next sentence, and a blocking `create()` for the whole answer,
+  so "let me check" used to come out together with the result, 5 to 10
+  seconds late. The adapter therefore calls `onBeforeSearch(text, at)` when
+  the `server_tool_use` block STARTS (`src/main/llm/anthropic.ts`). A call
+  flushes what it holds, typed chat pushes the bubble, and the one-shot call
+  turns (greeting, companion reaction, idle nudge) hand the line to `onLead`,
+  before their own client lookups too. A caller that passes only
+  `onBeforeSearch` gets a request that streams on the wire and returns whole.
+  A line from `onLead` carries `SpokenLineContext.lead`: the room hears it,
+  nobody reacts to it. On a group call the reaction chain also waits for
+  one who has spoken in a send that is still running (`answerDue`), because a
+  reaction that hands the floor back to her aborts the search; 20 s after her
+  last line (`ANSWER_LIMIT_MS`) the turn counts as stalled and the others and
+  the idle nudges go on. Typed chat pushes only the FIRST pre-search text of a
+  response early (`splitTextAroundServerSearch` splits at the same place);
+  text before a later search stays in the reply. **The SDK retries and times a
+  stream only until the response headers**: `listenForSearch` takes over from
+  its `connect` event, not from the first event, or "overloaded" as the first
+  event is an error in the chat. A connection lost after the line was handed
+  over is asked again only for a caller with `onAskAgain` (typed chat, which
+  leaves the line out of the new answer). Measured with Haiku 5.5 on two short
+  lookups (261231): search block 2 ms or less after the line, result 0.8 to
+  0.9 s after that. Pinned by `anthropic.connection.test.ts` (real SDK, local
+  server), `chatService.leadLine.test.ts` and `useVoiceStore.leadLine.test.ts`.
 - **Every other provider (OpenAI-compatible, Gemini, Ollama): our
   `search()` / `visit()`**, below. Capability flag: bot
   `anthropicProvider.CAPABILITIES.serverWebSearch`; main `llm.kind ===
@@ -1084,6 +1194,12 @@ built for the loop itself.
   the pre-search line was pushed twice (the client-tool emit used the full
   text instead of the already-split remainder), and `textOf` joins text
   blocks with a space, not `''`.
+  261231 (T875): text blocks are joined by `src/bot/brain/llm/textJoin.js`,
+  never with a plain `+` or a fixed `' '`. Blocks right next to each other are
+  one cited text and stay as written; a gap goes in only where a non-text
+  block (the search) sat between them, no side has whitespace, and neither
+  side is Chinese/Japanese or punctuation. Streaming adapters call
+  `join.cut()` at the non-text block and `join.push()` on every delta.
 - **Lookups are marked in chat history (sei#62).** The chat hop loop
   records the queries of search() calls and the pages of visit() calls that
   returned results (`lookupLabel`, letter refs resolved to URLs) and puts
@@ -1107,6 +1223,79 @@ built for the loop itself.
   hop loop logs `tools= tool_uses=`, `web tools ok= failed=` and
   `continuation hop=N`: counts and names only, never prompt, reply, tool
   arguments or page text.
+- **Ollama in a game (261231, T891):** `src/bot/brain/llm/ollamaSession.js`
+  (rules) and `ollamaProvider.js` (calls). Three things, for the bot only; app
+  chat keeps `ollamaContext.ts`:
+  - One `num_ctx` per session: system prompt + tools + `TURN_ROOM_TOKENS`, up
+    to the model's own maximum. Any other size makes Ollama reload the model,
+    so it grows only when a request does not fit: once, to 32,768 (more only
+    when the fixed part, or the first turn with the newest step, needs it), and
+    is back at its own size the next time the model has to be loaded. A bigger
+    context somebody else loaded is used as it is, except at the warm-up when
+    it is partly outside graphics memory (sei#64): then the session loads its
+    own size. `truncate: false` makes
+    Ollama refuse a prompt that is too long instead of cutting its front; a
+    refusal corrects our estimate and is asked again. Our estimate is double
+    for Russian or Japanese, so Ollama's own count corrects it downwards too
+    (only when it is sure to be of the whole prompt: `learnScale`), and before
+    a model is called too small Ollama is asked for that count, at a normal
+    game's size (a refusal has the count too) and within the call's time.
+  - A long job (`ollamaTrim.js`): when the history no longer fits, whole steps
+    (a call with its results) are left out, oldest first, never the first turn,
+    the player's newest line or the newest step. What was said in those steps
+    stays in the first turn as one short talk: older lines of theirs while they
+    fit (`noteLineTurn`), her answers to them and her newest lines, and that she
+    has greeted and answered. Without her own words she followed the first turn
+    again after every cut ("greet them, answer their line"). A line she still
+    owes an answer keeps its whole text. About half of the room is freed at once,
+    so the start of the prompt stays the same for many turns. Only when the
+    first turn and the newest step alone do not fit is it
+    `OLLAMA_PROMPT_TOO_LONG`: the player is told (`too_small`, at most every ten
+    minutes) and the line is not tried again (`owedLine.js canRecover`). Only
+    turns are treated like this (`localTurn` in the call); a memory summary that
+    is too long fails, and the notes stay as they are.
+  - Warm-up: `warmUp()` once she is in the world (`startLocalModel`, from
+    brain/index.js `onSpawn`; loading takes the whole processor on a computer
+    without a graphics card, and the join has 30 s) and on a switch to Ollama
+    sends the fixed prompt, so the first line finds the model loaded and only
+    the new part unread. A model call waits for it until it is
+    `WARMUP_WAIT_MS` old. Leaving or switching cancels it, and a call that was
+    waiting ends as cut. Not for a model on Ollama's own servers (`...-cloud`):
+    each call there uses up the player's allowance.
+  - Another Ollama model picked in Playtime goes to the running game
+    (`main/ollamaLiveModel.ts`, the same message as a switch to the own key),
+    after the check a launch makes (`checkOllamaForGame`). One that cannot play
+    is not handed over and Playtime says why. A backend switch that comes while
+    she joins is kept (`_backendBeforeRunning`), and between two bodies it is
+    given to the next brain (`bot/index.js setBackend`).
+    Any other change of the player's own AI waits for the next game.
+  - Too slow (`turnEstimateMs`): the warm-up gives the reading speed, counted
+    for `TURN_NEW_TOKENS`; a real turn counts with the time its reading took;
+    both plus `TURN_ANSWER_TOKENS` at the writing speed, load time not counted.
+    The same rule for every version of Ollama, with or without the cached
+    count. Only turns are judged, not memory summaries or the closing line of a
+    loop. Two fast turns end the measuring. The share in graphics
+    memory is recorded, not judged: a model can be all in it and still read too
+    slowly. At `SLOW_TURN_MS` or more, twice in a row, the player is told (`ollama-notice`
+    port message, `main/ollamaGameNotice.ts`, the standing own-key row in chat
+    with "Switch to Sei"). `unfinishedLine.js` tells them about a line the
+    model is still working on after 45 s. While the warm-up runs (up to
+    `WARMUP_LOADING_MS`) it says once that the model is still loading, and the
+    45 s start after it. Her next line
+    sends `answered`, which takes that row away. A late answer is still said: nothing
+    in the say() path looks at the age of the line.
+  - What Ollama can reuse: system prompt and tools never change in a session,
+    and from one line to the next about 14,100 of 16,500 tokens are the same.
+    The first change is the ages in the recent conversation ("[5s ago]"); after
+    an action it is the old snapshot that is dropped, after `remember` the
+    memory. Qwen3.5 only goes back to saved points, 512 tokens before the end
+    of an earlier prompt. The warm-up leaves one near the end of the fixed
+    part, and it is still used after several lines and after a request of
+    another kind (tested with 0.8b). Llama 3.1's template moves the tool list
+    to the newest user message, so after an action only the system prompt is
+    reused. Keep anything that changes behind what does not.
+  - The token estimate (`ollamaContext.js` and `.ts`, mirrored) is pinned
+    against four real tokenizers in `src/main/llm/__fixtures__`.
 - **"Let me check" then nothing (sei#62, ChatGPT plan, 0.7.1):** the typed
   chat path pushes the lead line over `chat:message` and keeps running the
   lookup and the answer's model call. The renderer used to drop the typing
@@ -1154,7 +1343,7 @@ built for the loop itself.
 
 ## Late, out of date or missing answers: the test (T820, 261227)
 
-`src/bot/brain/lateAnswer.test.js` plays 696 short scenes (what she is doing,
+`src/bot/brain/lateAnswer.test.js` plays 733 short scenes (what she is doing,
 when the player speaks, what they say, how slow or broken the model is) on the
 real queue, orchestrator and Anthropic client with a stubbed model, game and
 clock, each with realistic typing on and off. It measures from the player's
@@ -1172,7 +1361,59 @@ of trouble, on the first call for a line and on the one after it: `follows`
 `acts` (carries orders out without a word) and `talks+acts`. Only silence,
 `double` (answered twice) and `repeated` (an order carried out twice) count
 there. Add a new kind of failure to `TROUBLE` in cases.mjs, not as a single scene.
+Sections 17 and 18: what her line is about changes 1 to 3 s after she decided
+on it, and calm chat (it must still be typed, codes `notTyped`, `held`,
+`swapped`). `LATE_ANSWER_POLICY=shorter` or `=never` prints the table for the
+other two typing policies.
 Not covered: real model wording, the other games, the voice renderer.
+
+### Realistic typing: calm or busy (261227)
+
+In-world lines only; a voice call and the Sei app's chat never come here. The
+"Realistic typing" switch off means no wait anywhere.
+
+- **The policy** is `TYPING_POLICY` in `brain/typingPolicy.js`: `when_calm`
+  (at once while she is busy or either of them is in trouble, the full
+  reading and typing wait, 0.5 to 7.5 s, when they hang out), `shorter` (a
+  third, 1.5 s at most, always) or `never`. In the December evals 97% of her
+  lines were busy ones, so in play `when_calm` is close to `never`.
+- **Busy** is `busyNow()` in orchestrator.js, from facts and never from the
+  wording: an action runs; this loop used any tool that is more than talk; a
+  hit, threat or alert on her or the player; 10 s after either; she just died;
+  or the game's own `pressing()` (Minecraft: her health under 10 or the
+  player's at 8 or less, a hostile mob within 16 blocks and 6 up or down of
+  either, a follow target still set). An error counts as busy. Stardew Valley
+  and Don't Starve Together share the path and have no `pressing()`.
+  - A follow is busy from start to end because the follow ACTION runs until it
+    is ended, standing still included. The `following` line in pressing.js only
+    covers a follow that was interrupted while she still trails them; taking
+    it out does not make following calm.
+  - Not seen: the player mining, building or falling with their own hands, and
+    walls (a mob behind one on the same level counts).
+- **One queue** (`brain/chatOutbox.js`): lines and their parts leave in the
+  order she said them, parts 550 ms apart. A line from a hit or death turn
+  (`URGENT_TRIGGERS`, by trigger) goes ahead of unsent parts, which follow it.
+  With the switch off every message keeps its own time as before the queue.
+  Waits run on a monotonic clock, so a wall clock jump cannot mute her. A waiting line goes out at once
+  when a turn turns out to start something (early say streams the line before
+  the action's block arrives), on a hit, when the player types, or when the
+  250 ms check finds her busy. Nothing is dropped or rewritten.
+- `sentAt` and `chatOutbox.deadline()` (quit_game's wait, the reply window)
+  follow when a line moves. The say() gates key on the decision time, as
+  before.
+- **Seen after release:** `typing_sent`, `typing_reason`, `typing_wait_ms` on
+  `reply_latency` (instrumenting-surfaces.md). Answers to the player only.
+- **Their first line after her hello** (`greetState`, T857) goes by when the
+  hello SHOWED (`sentAt`). Sent before that, or within `GREET_CROSS_MS` (2 s:
+  they were typing already), the lines crossed: `NUDGES.greetCrossed`, silence
+  after a plain hello, no reply owed. Later, up to `GREET_WINDOW_MS` (20 s), it
+  answers her hello: `NUDGES.greetAnswered`, reply owed (nudge and owed-line
+  retry on, no "only acknowledges you" let-off), told not to greet again. It
+  used to go by when she DECIDED on the hello, so every "hey" back and three
+  "how's it going" got silence (21 of 21 in the 261230 replay). The wording of
+  `greetAnswered` has not been tried on a real model yet.
+- **Left over:** a calm line whose fact changes with nothing to tell her is
+  still shown late (three cells under `calmFact` in known.mjs).
 
 ### Owed lines: a failed call does not drop the player's line (261227)
 
@@ -1193,11 +1434,8 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
   (`maxRetries: 0`; the Anthropic and ChatGPT clients otherwise try a 5xx
   three times by themselves, the other providers never do).
   The same flag turns off the second request for an empty answer (T815,
-  "Hidden thinking on every other provider"): an answer that stays empty is a
-  whole turn, not a failed call, so the owed line does not try it again; the
-  unanswered-line nudge does, once, with the larger limit already learned.
-  Counted with the real adapter in orchestrator.owedRetry.test.js: always
-  empty = 4 requests, failed once and then empty = 3, down = 3.
+  above). Counted with the real adapter in orchestrator.owedRetry.test.js:
+  always empty = 4 requests, failed once and then empty = 3, down = 3.
   So a service that is down gets 5 requests per line, before the owed line it
   was 3. After a hit cut it: 1, 4 and 8 s. A 429 waits as long as the server
   says (30 s at most, up to a quarter longer) and gets three extra tries within
@@ -1241,6 +1479,75 @@ answer; the glue is around `noteOwedTurn` in orchestrator.js.
   45 s, and it is dropped (as before the owed line).
 - Not owed: lines on a group call, teammates' lines, and text Sei queues as a
   player line (`ownPrompt: true` on the event: the voice call greeting).
+
+**A refused answer is a failed call (261230).** A provider refusal is an
+ordinary 200 (`stop_reason: 'refusal'`, empty or half an answer). It used to go
+into the history like an answer, its tool calls ran, and the calls after it were
+refused for it. `llm/refusedAnswer.js` knows the stop reasons (Anthropic,
+OpenAI, Gemini; main uses it too). Now `callPersonality` throws `RefusedAnswer`,
+so nothing of it is said, run or kept.
+
+One rule for what comes after: whether a line's words are read is decided by the
+line, not by whoever holds a copy.
+- In game every player line gets an id when it is recorded (`p<n>`, hers `y<n>`,
+  a row of the app's chat `a<n>`). Each copy of its words is wrapped in marks
+  that carry the id (`lineTags.js`: turn texts, waiting ask, owed line, notes
+  that quote it). Every request is built by `requestMessages`, which takes the
+  marks off and the words of left-out ids with them. Words are never compared:
+  said again, or by a teammate, or quoted in our own prompt, they stay. New code
+  that stores or quotes a player line must keep the tagged text (`onWords` to
+  shorten it) and use `plain()` where it reads the words.
+- In the app: `chat.jsonl` is append-only, so a refused turn is a system row at
+  its end that names row ids (`chatStore.appendRefusal`); every read puts it on
+  the rows as `ChatMessage.refused`, and `modelRows` (chat/transcript.ts)
+  decides what is read. Anything new that puts chat rows into a prompt must go
+  through it (`toMessages` does).
+
+What happens to a refused line, in game and in the app:
+- ONE more request (`OWED_REFUSED_TRIES`; `llm/refusedTurn.ts`), for a line of
+  the player's only. Its note says a no is as good a reply as any other. Never
+  write one that presses for an answer.
+- The second request goes without all the talk before the line. Never left out:
+  the system blocks (persona, safety text, memory, summary).
+- Whenever talk is left out, `HIDDEN_NOTE` is in the request: some messages are
+  not shown, they may hold the player's age or another reason to say no, and
+  then she should. No number or word is looked for.
+- What stays out after that is decided in `llm/refusedTalk.js` (one per game
+  session; in the app one per character until it closes). In memory only.
+- Older talk: the next request has everything again. Refused once more with the
+  same way out, the talk up to there stays out, all of it, until it is folded
+  into the summary or the session or app ends. Two extra calls. Never search it
+  for the line that is the cause (tried and taken out): a refusal can come from
+  two lines together, their age and a request, and clearing one alone takes away
+  the reason for a no. The summary fold does read that talk.
+- A line refused with and without older talk gets no answer and is left out. It
+  is not hidden yet: every request may be refused just now (an outage, the
+  persona), or it was chance. After a request without it went through, it is
+  read again in the app, and in game asked once more on its own
+  (`owedLine.askAgain`, within 45 s, three lines at most), so a "stop" or "help"
+  is not lost. Only when it is refused then is it hidden for good (`withheld`, a
+  refusal row in `chat.jsonl`). One line and several go the same way (261231).
+  In game it ends as `refused` in the owed line stats.
+- The summary never reads a hidden line. That it exists stays known: the refusal
+  row stays in `chat.jsonl`, `rowsFrom` (chat/transcript.ts) puts a row without
+  words before every window that starts after it, and `launchContinuityFrom`
+  hands `hidden` to a game, so `HIDDEN_NOTE` keeps showing.
+- In game several lines can share a refused turn. The newest is asked again on
+  its own; the others are held back from every request and then asked once each on
+  their own (`owedLine.js` `held`, three at most, within 45 s). None is withheld
+  for standing next to it. Such a line can come after a newer order, so its note
+  quotes what the player said since (`NUDGES.saidSince`).
+- A second request that broke off or failed marks nothing.
+- Refused after part of the turn was spoken: in game one more call with that
+  part in it (the action behind it would be lost), in the app none; then hers
+  and theirs are withheld.
+- `loop.dropRefused` empties the turns the refused call was on, except results
+  of her own tool calls and the snapshot.
+- A refused memory compaction keeps the entries as they are.
+Untested with a real model: the wording of both notes, and how often the second
+try goes through. Not left out: her own lines in the turns of the running loop,
+and rows the Backseat session notes took before they were refused.
+Chess and draw still keep a refused answer in their own thread.
 
 **Slow is not stuck.** `anthropicClient.js`: at the time limit (12 s) a
 streamed answer that is still coming in goes on while its events are at most

@@ -20,6 +20,7 @@ import {
   GAME_SURFACE_BASELINE,
   VOICE_CALL_PRIMER,
   VOICE_CALL_PRIMER_BASE,
+  NO_MIC_NOTE,
   renderPersona,
   renderChatProactivenessDirective,
   renderPunctuationDirective,
@@ -38,6 +39,7 @@ import { FACE_PROMPT } from '../../bot/brain/faceExpressions.js';
 import { renderGamesDirective, GAME_CATALOG, type GameCatalogEntry } from '../../shared/games';
 import { LOOK_TOOL } from '../seilink/roomContext';
 import { renderCharacterLife, type CharacterLife } from '../../shared/characterLife';
+import type { CallLineOrder, OpenCallLine } from '../../shared/ipc';
 
 export interface BuildSystemArgs {
   persona: Persona;
@@ -118,6 +120,9 @@ export interface BuildSystemArgs {
    * cached block once per call open/close, which is the honest cache price.
    */
   voiceCall?: boolean;
+  /** 270101 (T912): the player's call has no microphone (voice/callState). Adds
+   *  one sentence after the primer; costs one cache miss when it changes. */
+  noMic?: boolean;
   /**
    * 261028 facepack pilot: add the # FACE block (leading [expression] tags)
    * to the persona block. Only ever true while the dev flag is on
@@ -132,10 +137,14 @@ export interface BuildSystemArgs {
    */
   allowSilence?: boolean;
   /**
-   * 261010: how a voice-call line reaches the player. 'say' (default) keeps
+   * 261010: how a voice-call line reaches the player. 'say' keeps
    * VOICE_CALL_PRIMER as it is. 'text' is for a surface whose plain reply text
-   * IS the spoken line and that offers no say() tool (Backseat): the primer's
-   * say()-first sentence is swapped for VOICE_CALL_TEXT_LINE.
+   * IS the spoken line and that offers no say() tool: the primer's say()-first
+   * sentence is swapped for VOICE_CALL_TEXT_LINE.
+   *
+   * Default (T871): 'text' on the chat surface, 'say' on a game one. A call
+   * outside a game used to get the say()-first sentence, which calls the text
+   * private, so she wrote down who a line was for and it was spoken.
    */
   voiceSpeech?: 'say' | 'text';
   /**
@@ -314,13 +323,58 @@ export function groupCallNote(peers: string[]): string {
     'not the player. You can talk straight back to them: banter, agree, pile on, undercut, argue. ' +
     'Speak only as yourself: never write a line for another companion or for the player, and never copy the ' +
     'name-in-parentheses format into your own reply. ' +
-    'Everyone on the call hears everything, so when the player asks something of the whole group, answer for ' +
-    'yourself; when a line is clearly meant for one of the others alone and you have nothing to add, reply with ' +
-    'exactly (silence). ' +
+    // T871: says who answers a line instead of asking her to judge whether she
+    // has something to add, which she did out loud.
+    'Everyone on the call hears everything. The others get their own turn on what the player says and answer for ' +
+    'themselves, so when the player asks something of the whole group, answer for yourself. A line said to ' +
+    'your name, to something that sounds like your name, or going on from what you just said is for you, so ' +
+    'answer it. What the player asked of you earlier in the call stays yours until you have answered it or done ' +
+    'it, so when that is still open, give the answer or do it on your next turn, even if the player is talking ' +
+    'with one of the others by then. With nothing open for you, a line the player says to one of the others is ' +
+    'answered by that one, and your reply is exactly (silence). ' +
     'Keep every turn to ONE short spoken line so the others get a word in. ' +
     'When a back-and-forth is genuinely going somewhere, keep it alive and build on it instead of closing it off; ' +
     'only bow out (say nothing) once a thread has actually run its course or you have nothing to add. ' +
     'Do not force a reply to every single line.'
+  );
+}
+
+/**
+ * T871: under a group-call line that has one companion's name in it. Who the
+ * line is for is a guess (pfcSteer namedFirst), so this says only what is
+ * certain: whose name is in it, who was asked first, and what came of that.
+ *
+ * A line with HER name in it that she has said nothing to yet is quoted, and
+ * then silence is not offered: "if that line asked something of you" let her
+ * take a goodbye, a thank you or a piece of news as settled. An open line
+ * without her name may have been for anybody, so it keeps that condition.
+ */
+export function callLineOrderNote(order: CallLineOrder | undefined): string {
+  if (order?.asked === 'first') return '[This line has your name in it, so you are asked first.]';
+  if (!order?.first) return '';
+  const { first, open = [] } = order;
+  const hers = open.some((l) => l.named && !l.begun);
+  return (
+    `[The player's last line has the name ${first} in it, so ${first} was asked first. ` +
+    (order.answered ? `What ${first} said is above. ` : order.answered === false ? `${first} has not said anything so far. ` : '') +
+    (hers ? waitingForHer(open, first) : open.length
+      ? 'You were still answering an earlier line of the player when it came. If that line asked something of you, it is still open: answer it or do it now. '
+      : '') +
+    (hers ? '' : 'It is your turn now: answer if there is something for you to say or do, or write only (silence) and listen.]')
+  );
+}
+
+function waitingForHer(open: OpenCallLine[], first: string): string {
+  const one = open.length === 1;
+  const said = open.map((l) => `"${l.text}"`).join(' and then ');
+  const yet = open.some((l) => l.begun) ? 'not finished answering' : 'not answered';
+  return (
+    `Before the last line the player said ${said}` +
+    (open.every((l) => l.named)
+      ? `, with your name in ${one ? 'it' : 'them'}. You have ${yet} ${one ? 'that yet, so it is' : 'those yet, so they are'} still waiting for you. `
+      : `. You have ${yet} those yet. What has your name in it is still waiting for you, and so is anything there that asks something of you. `) +
+    `It is your turn now: answer the player on ${one ? 'that, and if it asks' : 'those, and if they ask'} you to do something, do it. ` +
+    `Leave the last line to ${first} unless it asks something of you too.]`
   );
 }
 
@@ -367,11 +421,12 @@ export function buildSystemBlocks(args: BuildSystemArgs): SystemBlock[] {
   // note; a language auto-switch misses the cache once, the honest price.
   const languageDirective = renderLanguageDirective(args.language ?? 'en');
   const isGame = args.surface === 'game';
+  const voiceSpeech = args.voiceSpeech ?? (isGame ? 'say' : 'text');
   const blocks: SystemBlock[] = [{
     type: 'text',
     text:
       (args.voiceCall
-        ? `[voice call] ${args.voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ` +
+        ? `[voice call] ${voiceSpeech === 'text' ? VOICE_CALL_PRIMER_BASE + VOICE_CALL_TEXT_LINE : VOICE_CALL_PRIMER} ${args.noMic ? `${NO_MIC_NOTE} ` : ''}` +
           (args.allowSilence === false
             ? '\n\n'
             : // Chat-surface only (the game brain stays quiet by not calling say()).
@@ -768,6 +823,7 @@ export const QUIT_TOOL = {
     'Leave the Minecraft world and log off, ending your current play session. ' +
     'ONLY call this if you are currently in the player\'s world and they ask you to stop playing, leave, or log off. ' +
     'Do NOT call it if you are not in a world right now, and not just to pause; you have no world to leave then. ' +
+    'And not because a day, a job or a trip in the game is over. ' +
     'Say goodbye in the same turn before calling it. ' +
     NEXT_TIME_GOODBYE +
     ' ' +

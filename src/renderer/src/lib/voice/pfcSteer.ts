@@ -6,11 +6,12 @@
  * audio queue, barge-in, superseding); this module only answers decisions and
  * holds no mutable state of its own.
  *
- * Two jobs (a third, pickResponder — route each player utterance to ONE chosen
- * companion — was retired 260708: the player's line is now broadcast to every
- * participant, each deciding for itself whether to answer; the single-responder
- * pick starved the others of a turn and, on "both of you..." lines, had the
- * picked one fabricating the other's reply):
+ * Three jobs (a fourth, pickResponder, which routed EVERY player utterance to
+ * one chosen companion, was retired 260708: it starved the others of a turn
+ * and, on "both of you..." lines, had the picked one fabricating the other's
+ * reply):
+ *   0. namedFirst: which companion is asked first when the player's line has a
+ *      name in it. Only the order: everybody gets a turn on every line.
  *   1. decideReaction — after a companion speaks, which OTHER companion takes
  *      the next turn. With two+ companions the banter is meant to be ongoing —
  *      they keep the conversation (and play) going between themselves — so there
@@ -46,14 +47,47 @@ export const PFC_MAX_CHAIN = 16;
  * possible — natural conversation is not a strict round-robin. */
 const REPEAT_WEIGHT = 0.35;
 
-/** Word-boundary-ish name match: the player said a companion's name, so address
- * them. Case-insensitive; ignores 1-char names (too collision-prone). */
-function addressedBy(text: string, participants: Participant[]): Participant | undefined {
-  const hay = ` ${text.toLowerCase().replace(/[^a-z0-9\s]/g, ' ')} `;
-  return participants.find((p) => {
-    const n = p.name.toLowerCase().trim();
-    return n.length > 1 && hay.includes(` ${n} `);
+/** Names and lines compared without case or accents ("Zoë" = "zoe"). */
+function fold(s: string): string {
+  return s.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').replace(/’/g, "'").toLowerCase().trim();
+}
+
+/** A companion's name as a regex source; null for a 1-letter name (too collision-prone). */
+function nameSource(name: string): string | null {
+  const n = fold(name).replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
+  return n.length > 1 ? n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+') : null;
+}
+
+/** Written without spaces between words, so a name in it has no edges to look for. */
+const NO_SPACES = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+
+/** The companions whose name is a word of the line. */
+function namedIn(text: string, participants: Participant[]): Participant[] {
+  const line = fold(text);
+  return participants.filter((p) => {
+    const n = nameSource(p.name);
+    if (n === null) return false;
+    return new RegExp(NO_SPACES.test(n) ? n : `(?<![\\p{L}\\p{N}])${n}(?![\\p{L}\\p{N}])`, 'u').test(line);
   });
+}
+
+/**
+ * Who is asked first about a player's line (T871): the one companion named in
+ * it, when the name stands apart by punctuation anywhere in the line, alone or
+ * after one word ("Pip, look", "wait. Pip, look", "hey Pip!", "right, Pip?").
+ * Null = everybody at once, as without a name: nobody is named, more than one
+ * is, two share the name, or it is part of the sentence ("Pip is right").
+ *
+ * A guess, and it stays a simple one. "I like Pip." is about Pip and counts
+ * too, so the caller may only use this for the ORDER: everybody else gets
+ * their turn on the same line right after (useVoiceStore dispatchUserTurn).
+ */
+export function namedFirst(text: string, participants: Participant[]): Participant | null {
+  const named = namedIn(text, participants);
+  if (named.length !== 1) return null;
+  const n = nameSource(named[0].name);
+  const apart = `(?:^|[^\\p{L}\\p{N}\\s'-])\\s*(?:[\\p{L}']+\\s+)?${n}(?=\\s*(?:[^\\p{L}\\p{N}\\s'-]|\\s-\\s|$))`;
+  return new RegExp(apart, 'u').test(fold(text)) ? named[0] : null;
 }
 
 /** Weighted random choice, down-weighting `deprioritizeId` so the same speaker
@@ -102,7 +136,7 @@ export function decideReaction(args: {
   if (depth + 1 >= PFC_MAX_CHAIN) return null; // runaway guard (also bounds name-addressed chains)
   // A companion named a specific peer — hand them the floor deterministically.
   if (text) {
-    const named = addressedBy(text, others);
+    const [named] = namedIn(text, others);
     if (named) return { reactorId: named.id };
   }
   return { reactorId: weightedPick(others, lastReactorId, rnd).id };

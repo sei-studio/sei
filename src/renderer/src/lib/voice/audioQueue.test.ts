@@ -544,6 +544,40 @@ describe('audioQueue container sniff (261103 Fish Audio fallback)', () => {
     expect(FakeMediaSource.instances).toHaveLength(1);
   });
 
+  it('hands every clip to the speaker delay once: all of it, or what a cut left (261227, T847)', () => {
+    const followed: Array<{ el: unknown; bytes: number[][]; stopped: number }> = [];
+    const q = createAudioQueue(vi.fn(), undefined, undefined, (el) => {
+      const c = { el, bytes: [] as number[][], stopped: 0 };
+      followed.push(c);
+      return {
+        audio: (parts) => void c.bytes.push(parts.flatMap((p) => [...new Uint8Array(p)])),
+        stop: () => { c.stopped += 1; },
+      };
+    });
+    const whole = q.enqueueStream('sui', 'streamed', 1);
+    whole.push(mp3());
+    whole.push(mp3());
+    expect(followed[0]).toMatchObject({ el: FakeAudio.instances[0], bytes: [], stopped: 0 });
+    whole.end();
+    expect(followed[0].bytes).toEqual([[0xff, 0xf3, 1, 2, 0xff, 0xf3, 1, 2]]);
+    FakeAudio.instances[0].dispatch('ended');
+    expect(followed[0].stopped).toBe(1);
+    const cut = q.enqueueStream('sui', 'cut', 1);
+    cut.push(mp3());
+    q.stop();
+    cut.push(mp3());
+    expect(followed[1]).toMatchObject({ bytes: [[0xff, 0xf3, 1, 2]], stopped: 1 });
+    const p = createAudioQueue(vi.fn(), undefined, undefined, (el) => {
+      const c = { el, bytes: [] as number[][], stopped: 0 };
+      followed.push(c);
+      return { audio: (parts) => void c.bytes.push(parts.map((b) => b.byteLength)), stop: () => { c.stopped += 1; } };
+    });
+    p.enqueue(riff(), 'sui', 'one blob', 1);
+    expect(followed[2].bytes).toEqual([[8]]);
+    p.stop();
+    expect(followed[2].stopped).toBe(1);
+  });
+
   it('clear() while sniffing drops the slot; late bytes are ignored', () => {
     const onDone = vi.fn();
     const q = createAudioQueue(vi.fn());
@@ -935,5 +969,102 @@ describe('audioQueue answerLeftMs (261215, backseat QA8)', () => {
     clip(q, 'Another answer.');
     q.clear();
     expect(q.answerLeftMs('sui')).toBeNull();
+  });
+});
+
+describe('a ready answer behind her older one (261228, T843)', () => {
+  type Wait = { ms: number; behind?: string };
+  const now = () => FakeAudio.instances.at(-1)!;
+  /** A clip whose audio is here, as the cloud voices enqueue one. */
+  function clip(
+    q: ReturnType<typeof createAudioQueue>,
+    text: string,
+    o: { id?: string; turn?: string; unprompted?: boolean; stream?: boolean; bytes?: boolean } = {},
+  ) {
+    const waits: Wait[] = [];
+    const h = q.enqueueStream(o.id ?? 'sui', text, 1, {
+      ...(o.stream ? { sniff: true } : { blob: true }),
+      turn: o.turn ?? 'A',
+      ...(o.unprompted ? { unprompted: true } : {}),
+      onHeard: (w) => waits.push(w),
+    });
+    const land = (): void => {
+      h.push(new ArrayBuffer(8));
+      h.end();
+    };
+    if (o.bytes !== false) land();
+    return { waits, land };
+  }
+
+  for (const stream of [false, true]) {
+    it(`${stream ? 'streamed' : 'whole'} clips: starts when the sentence playing ends; the wait is counted from its audio`, async () => {
+      const q = createAudioQueue(vi.fn(), vi.fn());
+      const a1 = clip(q, 'One.', { stream });
+      now().dispatch('playing');
+      const playing = now();
+      const a2 = clip(q, 'Two.', { stream });
+      await vi.advanceTimersByTimeAsync(1_000);
+      const b = clip(q, 'The new answer.', { turn: 'B', stream, bytes: false });
+      await vi.advanceTimersByTimeAsync(400);
+      b.land();
+      await vi.advanceTimersByTimeAsync(900);
+      expect(playing.paused).toBe(false); // her sentence is not cut
+      playing.dispatch('ended');
+      expect(now()).not.toBe(playing);
+      expect(b.waits).toEqual([]); // told when it sounds
+      now().dispatch('playing');
+      expect(b.waits).toEqual([{ ms: 900, behind: 'answer' }]);
+      expect(a1.waits).toEqual([{ ms: 0 }]);
+      expect(a2.waits).toEqual([]); // the rest of the older answer is not said
+    });
+  }
+
+  it('says what was playing: a line of her own, or another companion', async () => {
+    for (const [first, behind] of [[{ unprompted: true }, 'comment'], [{ id: 'lyra' }, 'other']] as const) {
+      const q = createAudioQueue(vi.fn(), vi.fn());
+      clip(q, 'Nice shot.', first);
+      const playing = now();
+      const b = clip(q, 'The answer.', { turn: 'B' });
+      await vi.advanceTimersByTimeAsync(700);
+      playing.dispatch('ended');
+      now().dispatch('playing');
+      expect(b.waits).toEqual([{ ms: 700, behind }]);
+      q.stop();
+    }
+  });
+
+  it('no wait when its audio came after the older clip had ended', async () => {
+    const q = createAudioQueue(vi.fn(), vi.fn());
+    clip(q, 'One.');
+    const playing = now();
+    const b = clip(q, 'The answer.', { turn: 'B', bytes: false });
+    playing.dispatch('ended');
+    await vi.advanceTimersByTimeAsync(500);
+    b.land();
+    now().dispatch('playing');
+    expect(b.waits).toEqual([{ ms: 0 }]);
+  });
+
+  it('Kokoro: her older answer ends at its sentence too, and only the first sentence reports', async () => {
+    const said: string[] = [];
+    const q = createAudioQueue(vi.fn(), (_id, text) => said.push(text!));
+    const speak = createSentenceTts(q, async () => new TextEncoder().encode('RIFFtest').buffer as ArrayBuffer, () => true);
+    const settle = async () => {
+      for (let i = 0; i < 30; i++) await Promise.resolve();
+    };
+    const waits: Wait[] = [];
+    void speak({ characterId: 'sui', text: 'One here. Two here.' }, { rate: 1, turn: 'A', onError: vi.fn() });
+    await settle();
+    const playing = now();
+    playing.dispatch('playing');
+    void speak({ characterId: 'sui', text: 'New one. New two.' }, { rate: 1, turn: 'B', onError: vi.fn(), onHeard: (w) => waits.push(w) });
+    await settle();
+    await vi.advanceTimersByTimeAsync(600);
+    playing.dispatch('ended');
+    now().dispatch('playing');
+    now().dispatch('ended');
+    now().dispatch('playing');
+    expect(said).toEqual(['One here.', 'New one.', 'New two.']);
+    expect(waits).toEqual([{ ms: 600, behind: 'answer' }]);
   });
 });

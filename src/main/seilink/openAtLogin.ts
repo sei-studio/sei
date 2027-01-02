@@ -38,6 +38,11 @@
  *    Settings > Login Items (not-registered, or requires-approval after it
  *    had been enabled) = reflected as off, never re-added.
  *
+ * 261231 (T884): switched on by the WorldLink setup step, it goes off again
+ * when the last companion moves out (openAtLoginMovedOut) and on with the next
+ * one (openAtLoginMovedIn). Otherwise Sei starts with the computer and quits
+ * with nothing to show. What the player set in Settings or in the OS stays.
+ *
  * Nothing here throws; failures are a closed class (shared/openAtLogin.ts)
  * sent as seilink_login_item_failed.
  */
@@ -68,6 +73,13 @@ export interface OpenAtLoginFile {
   registered_path?: string;
   /** macOS: registered, but the OS asked for the user's approval and has not had it yet. */
   approval_pending?: boolean;
+  /**
+   * Who switched it on (261231, T884). Missing in a file from before that: it
+   * cannot be told any more, and counts as the player's own choice.
+   */
+  set_by?: 'setup' | 'settings';
+  /** Off because the last companion moved out (T884): the next move-in switches it on again. */
+  on_with_next_move_in?: boolean;
   /** The user answered once (setup step, Settings, or turned off in the OS). Sticky: only a factory reset clears it. */
   decided?: boolean;
 }
@@ -146,6 +158,8 @@ export function parseOpenAtLoginFile(raw: unknown): OpenAtLoginFile {
     registered: r.registered === true,
     ...(typeof r.registered_path === 'string' && r.registered_path ? { registered_path: r.registered_path } : {}),
     ...(r.approval_pending === true ? { approval_pending: true } : {}),
+    ...(r.set_by === 'setup' || r.set_by === 'settings' ? { set_by: r.set_by } : {}),
+    ...(r.on_with_next_move_in === true ? { on_with_next_move_in: true } : {}),
     ...(r.decided === true ? { decided: true } : {}),
   };
 }
@@ -384,7 +398,46 @@ export function openAtLoginOwnsLoginItem(filePath: string): boolean {
   return f.open_at_login || f.registered;
 }
 
-/** The user turned the setting on or off (the setup step, Settings). Either answer marks it decided. */
+/** What a launch sync keeps as it is (T884). */
+function whoOf(f: OpenAtLoginFile): Pick<OpenAtLoginFile, 'set_by' | 'on_with_next_move_in'> {
+  return { ...(f.set_by ? { set_by: f.set_by } : {}), ...(f.on_with_next_move_in ? { on_with_next_move_in: true } : {}) };
+}
+
+/** Who switched it on, null while it is off. `unknown`: before Sei kept that. */
+export function openAtLoginSetBy(d: OpenAtLoginDeps | null = injected): 'setup' | 'settings' | 'unknown' | null {
+  if (!d) return null;
+  const f = readOpenAtLoginFile(d.filePath);
+  return f.open_at_login ? (f.set_by ?? 'unknown') : null;
+}
+
+/**
+ * T884: nobody lives on this computer's desktop any more. Switches the setting
+ * off when the setup step had switched it on. Returns whether it did.
+ */
+export function openAtLoginMovedOut(d: OpenAtLoginDeps | null = injected): boolean {
+  if (!d || !openAtLoginSupported(d)) return false;
+  const file = readOpenAtLoginFile(d.filePath);
+  if (!file.open_at_login || file.set_by !== 'setup') return false;
+  // Turned off in the OS since the last launch: the player's word, as in a launch sync.
+  const os = readOsWithPrevious(d, file);
+  if (decideSync(d.platform, file, os) === 'reflect_off') {
+    reflectOff(d, file, os);
+    return false;
+  }
+  setOpenAtLogin(false, 'moved_out', d);
+  return true;
+}
+
+/** T884: someone moved in. On again when the last move-out had switched it off. Returns whether it tried. */
+export function openAtLoginMovedIn(d: OpenAtLoginDeps | null = injected): boolean {
+  if (!d || !openAtLoginSupported(d)) return false;
+  const file = readOpenAtLoginFile(d.filePath);
+  if (file.open_at_login || !file.on_with_next_move_in) return false;
+  setOpenAtLogin(true, 'moved_in', d);
+  return true;
+}
+
+/** The user turned the setting on or off (the setup step, Settings), or a move did (T884). Any answer marks it decided. */
 export function setOpenAtLogin(
   on: boolean,
   surface: OpenAtLoginSurface,
@@ -421,11 +474,20 @@ export function setOpenAtLogin(
     next = { open_at_login: false, registered: r.failure !== null && r.os !== 'off' };
     if (next.registered && d.platform === 'win32') next.registered_path = target;
   }
+  if (next.open_at_login) next.set_by = surface === 'settings' ? 'settings' : 'setup';
+  else if (surface === 'moved_out' || surface === 'moved_in') next.on_with_next_move_in = true;
   next.decided = true;
   writeFile(d, next);
   if (r.failure) fail(d, r.failure, 'set', on, r.facts);
   changed(d, on, surface, r.failure === null || r.failure === 'requires_approval');
   return stateOf(d, next);
+}
+
+function reflectOff(d: OpenAtLoginDeps, file: OpenAtLoginFile, os: OsLoginState): void {
+  d.log(`turned off in the OS (${os}); following it`);
+  // Turned off in the OS is an answer too: the setup step is not offered after it.
+  writeFile(d, { open_at_login: false, registered: os === 'disabled', ...(os === 'disabled' && file.registered_path ? { registered_path: file.registered_path } : {}), decided: true });
+  changed(d, false, 'os', true);
 }
 
 export type SyncOutcome = SyncAction | 'unsupported' | 'failed';
@@ -448,17 +510,14 @@ export function syncOpenAtLoginAtLaunch(d: OpenAtLoginDeps | null = injected): S
     if (action === 'nothing') {
       // Approved since (or the user turned it back on in the OS): forget the pending note.
       if (os === 'on' && (file.approval_pending || !file.registered)) {
-        writeFile(d, { open_at_login: file.open_at_login, registered: true, ...(file.registered_path ? { registered_path: file.registered_path } : {}) });
+        writeFile(d, { open_at_login: file.open_at_login, registered: true, ...(file.registered_path ? { registered_path: file.registered_path } : {}), ...whoOf(file) });
       } else if (os === 'off' && file.registered && !file.open_at_login) {
-        writeFile(d, { open_at_login: false, registered: false });
+        writeFile(d, { open_at_login: false, registered: false, ...whoOf(file) });
       }
       return action;
     }
     if (action === 'reflect_off') {
-      d.log(`turned off in the OS (${os}); following it`);
-      // Turned off in the OS is an answer too: the setup step is not offered after it.
-      writeFile(d, { open_at_login: false, registered: os === 'disabled', ...(os === 'disabled' && file.registered_path ? { registered_path: file.registered_path } : {}), decided: true });
-      changed(d, false, 'os', true);
+      reflectOff(d, file, os);
       return action;
     }
     const on = action === 'register';
@@ -475,9 +534,10 @@ export function syncOpenAtLoginAtLaunch(d: OpenAtLoginDeps | null = injected): S
         registered: true,
         ...(d.platform === 'win32' ? { registered_path: target } : {}),
         ...(r.failure === 'requires_approval' ? { approval_pending: true } : {}),
+        ...whoOf(file),
       });
     } else {
-      writeFile(d, { open_at_login: false, registered: false });
+      writeFile(d, { open_at_login: false, registered: false, ...whoOf(file) });
     }
     d.log(`launch sync: ${action}`);
     return action;

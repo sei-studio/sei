@@ -22,6 +22,12 @@
   text-align: center;
 }
 
+/* A short window with the typing box on it (VoiceCallScreen, compact). */
+.stageCompact {
+  gap: var(--space-md);
+  padding: var(--space-md);
+}
+
 .avatar {
   width: 232px;
   height: 232px;
@@ -286,13 +292,13 @@
 }
 
 /* Voice-pipeline notice (260908): a system status line (pack missing,
-   substitute voice, paused). Styled like the app's other quiet status text,
-   deliberately apart from .captionCompanion so it never reads as speech. */
+   substitute voice, paused) and why a call greeting failed (T864), so it must
+   be readable. Italic, apart from .captionCompanion, so it never reads as speech. */
 .captionNotice {
   margin: 0;
   font-size: 12px;
   font-style: italic;
-  color: var(--muted);
+  color: var(--text);
   max-width: 520px;
 }
 
@@ -433,6 +439,11 @@
   border-radius: var(--radius);
   background: color-mix(in srgb, var(--window) 78%, transparent);
   backdrop-filter: blur(6px);
+}
+
+/* A notice may be the only explanation of a silent call: a denser box. */
+.captionNotice.captionsOnArt {
+  background: color-mix(in srgb, var(--window) 92%, transparent);
 }
 
 /* The one bar: name, status, controls. Hidden until the pointer nears the

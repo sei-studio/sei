@@ -26,7 +26,7 @@ import { useDataStore } from '../../lib/stores/useDataStore';
 import { useStardewStore } from '../../lib/stores/useStardewStore';
 import { PercentBar } from '../PercentBar';
 import { SearchingLine, type SetupStep, type StepSkin } from '../games/SetupStepper';
-import { progressLine, installErrorCopy, achievementsNoteSeen, markAchievementsNoteSeen } from './stardewCopy';
+import { progressLine, installErrorCopy, smapiUpdateCopy, achievementsNoteSeen, markAchievementsNoteSeen } from './stardewCopy';
 import { ERROR_COPY, userFacingError } from '../../lib/errors';
 
 export interface StardewSetup {
@@ -200,10 +200,13 @@ export function useStardewSetupSteps(skin: StepSkin): StardewSetup {
   } else {
     const line = progressLine(progress);
     const err = installErrorCopy(installError);
+    const update = smapiUpdateCopy(install);
     helperBody = (
       <>
         <span>
-          {install?.smapiInstalled
+          {update
+            ? t(update.key, update.params)
+            : install?.smapiInstalled
             ? t("SMAPI is installed. Sei's helper mod still needs to be added to your game, a few seconds of setup.")
             : t("This installs SMAPI, the mod loader Stardew Valley uses (about 42 MB, from its official release), and adds Sei's helper mod to your game. One-time setup; the game must be closed.")}
         </span>
@@ -215,7 +218,7 @@ export function useStardewSetupSteps(skin: StepSkin): StardewSetup {
         ) : null}
         {err && !installing ? (
           <>
-            <span role="alert">{t(err.copy)}</span>
+            <span role="alert">{t(err.copy, err.params)}</span>
             {err.detail ? <span className={skin.mono}>{err.detail}</span> : null}
           </>
         ) : install?.smapiRemoved && !installing ? (
@@ -223,7 +226,7 @@ export function useStardewSetupSteps(skin: StepSkin): StardewSetup {
         ) : null}
         <div className={skin.actions}>
           <Button kind="primary" disabled={installing || !found} onClick={() => void runInstall()}>
-            {installing ? t('Setting up...') : install?.smapiInstalled ? t("Add Sei's helper") : t("Install SMAPI + Sei's helper")}
+            {installing ? t('Setting up...') : update ? t(update.button) : install?.smapiInstalled ? t("Add Sei's helper") : t("Install SMAPI + Sei's helper")}
           </Button>
           <Button kind="quiet" disabled={installing} onClick={() => void refresh()}>{t('Check again')}</Button>
         </div>

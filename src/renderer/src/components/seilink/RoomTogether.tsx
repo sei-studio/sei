@@ -9,7 +9,8 @@
  *    the editor opened (a live line, a talk-box reply, a spoken call line),
  *    with typing dots while one is on its way.
  *  - The talk box: her normal chat turn (useChatStore.send), so the messages
- *    land in her chat history. Hidden on a call (she hears you there). Over
+ *    land in her chat history. Hidden on a call (she hears you there), unless
+ *    the call has no microphone (270101): then it is how you talk. Over
  *    the plan limit it shows the usage limit and opens the usual wall.
  *  - Her edits (seilink:editor-event): applied with the editor's own ops as
  *    ONE undo step, crossfaded in, the changed parts ringed for a moment, and
@@ -30,12 +31,15 @@ import { SEILINK_HER_EDIT_EVENT, SEILINK_EDITOR_TALK_EVENT, isTogetherCount, typ
 import type { RoomState } from '@shared/seilinkRoom';
 import type { RoomTogetherCtx } from './RoomEditor';
 import { CallControls } from '../call/CallControls';
+import { CallFailedNotice } from '../call/CallFailedNotice';
+import { CallTyping } from '../call/CallTyping';
 import { PhoneIcon, SendIcon } from '../icons';
 import { CloseIcon, SparkleIcon, UndoIcon } from './roomEditorIcons';
 import { useT } from '../../lib/i18n';
 import { useChatStore } from '../../lib/stores/useChatStore';
 import { useCreditsStore } from '../../lib/stores/useCreditsStore';
 import { useVoiceStore } from '../../lib/stores/useVoiceStore';
+import { useCallMicStore } from '../../lib/voice/callMic';
 import { sei } from '../../lib/ipcClient';
 import { bubbleMs, freshCompanionLine } from '../../lib/seilink/togetherBubble';
 import { callGate } from '../../lib/voice/callGate';
@@ -79,6 +83,7 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
   const ctxRef = useRef(ctx);
   ctxRef.current = ctx;
   const onCall = useVoiceStore((s) => s.participants.includes(characterId) && s.status !== 'idle' && s.status !== 'error');
+  const typing = useCallMicStore((s) => s.typing) && onCall;
   const overLimit = useCreditsStore((s) => s.over_limit);
   const awaiting = useChatStore((s) => s.awaiting[characterId] === true);
   const messages = useChatStore((s) => s.messages[characterId]);
@@ -229,7 +234,7 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
     ctx.analytics.count('talk_messages');
     void useChatStore
       .getState()
-      .send(characterId, text)
+      .send(characterId, text, undefined, undefined, { typed: true })
       .then(
         (r) => track(SEILINK_EDITOR_TALK_EVENT, { character_id: characterId, outcome: r ? 'sent' : 'error' }),
         () => track(SEILINK_EDITOR_TALK_EVENT, { character_id: characterId, outcome: 'error' }),
@@ -381,6 +386,11 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
             )}
           </div>
         )}
+        {/* 261231: the call starts in place here too, so why it could not is said here. */}
+        <div className={styles.callFailed}>
+          <CallFailedNotice />
+          {onCall ? <CallTyping box={false} /> : null}
+        </div>
         {(hersNow || idea) && (
           <div className={styles.chips}>
             {idea && (
@@ -410,7 +420,8 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
             </span>
             <CallControls size="sm" onArt />
           </div>
-        ) : overLimit ? (
+        ) : null}
+        {onCall && !typing ? null : overLimit ? (
           <div className={styles.talk}>
             <span className={styles.limit}>{t('Usage limit reached')}</span>
             <button type="button" className={styles.limitBtn} onClick={openUsageWall}>
@@ -427,28 +438,34 @@ export function RoomTogether({ ctx, token, characterId, name }: RoomTogetherProp
           >
             <input
               className={styles.input}
+              autoFocus={typing}
               value={draft}
               maxLength={TALK_MAX}
               placeholder={t('Say something to {name}…', { name })}
               aria-label={t('Say something to {name}…', { name })}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                if (onCall) useVoiceStore.getState().noteTyping();
+              }}
               onKeyDown={(e) => {
                 // Typing here is not an editor shortcut; Escape leaves the box first.
                 e.stopPropagation();
                 if (e.key === 'Escape') e.currentTarget.blur();
               }}
             />
-            <button
-              type="button"
-              className={styles.callBtn}
-              aria-label={t('Call {name}', { name })}
-              title={t('Call {name}', { name })}
-              disabled={dialing || voiceCard?.kind === 'installing'}
-              onClick={call}
-              data-setup-call=""
-            >
-              <PhoneIcon size={17} />
-            </button>
+            {onCall ? null : (
+              <button
+                type="button"
+                className={styles.callBtn}
+                aria-label={t('Call {name}', { name })}
+                title={t('Call {name}', { name })}
+                disabled={dialing || voiceCard?.kind === 'installing'}
+                onClick={call}
+                data-setup-call=""
+              >
+                <PhoneIcon size={17} />
+              </button>
+            )}
             <button type="submit" className={styles.send} aria-label={t('Send')} title={t('Send')} disabled={!draft.trim() || awaiting}>
               <SendIcon size={17} />
             </button>

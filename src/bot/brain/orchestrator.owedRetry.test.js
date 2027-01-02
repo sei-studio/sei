@@ -13,7 +13,7 @@ import { createDefaultRegistry, LOOKUP_ACTIONS } from '../adapter/minecraft/regi
 import { NUDGES } from './promptLibrary.js'
 import { createOllamaProvider } from './llm/ollamaProvider.js'
 import { createOpenAICompatProvider } from './llm/openaiCompatProvider.js'
-import { resetThinkingState } from './llm/thinkingBudget.js'
+import { resetThinkingRoom } from './llm/thinkingRoom.js'
 import { createSnapshotComposer as minecraftSnapshot } from '../adapter/minecraft/observers/snapshot.js'
 import { createSnapshotComposer as stardewSnapshot } from '../adapter/stardew/observers/snapshot.js'
 import { createSnapshotComposer as dstSnapshot } from '../adapter/dontstarve/observers/snapshot.js'
@@ -486,7 +486,7 @@ describe('not the player, not the Sei cloud', () => {
 })
 
 // T815: an own-key model whose hidden thinking used up the limit is asked once
-// more inside ONE model call (callWithEmptyRetry). Together with the tries of
+// more inside ONE model call (callWithRoom). Together with the tries of
 // an owed line that must stay a handful of requests and one answer.
 describe('with the real adapter: an empty answer asked for again, and a failed line', () => {
   const http = (status, body) => ({ ok: status < 400, status, headers: new Headers(), json: async () => body, text: async () => JSON.stringify(body) })
@@ -499,7 +499,7 @@ describe('with the real adapter: an empty answer asked for again, and a failed l
 
   /** @param script one answer per chat request; the last one repeats */
   async function play(script, kind = 'groq') {
-    resetThinkingState()
+    resetThinkingRoom()
     vi.spyOn(console, 'warn').mockImplementation(() => {})
     const limits = []
     const fetchImpl = async (_url, init) => {
@@ -521,22 +521,22 @@ describe('with the real adapter: an empty answer asked for again, and a failed l
 
   it('always empty: the call and its one nudge, two requests each, and no more after that', async () => {
     const r = await play([empty])
-    expect(r).toEqual({ limits: [1024, 5120, 5120, 9216], said: [], terminal: [] })
+    expect(r).toEqual({ limits: [1024, 5120, 1024, 5120], said: [], terminal: [] })
   })
 
   it('the second request hangs: the nudge answers, once', async () => {
     const r = await play([empty, hangs, speaks])
-    expect(r).toEqual({ limits: [1024, 5120, 5120], said: ['right here'], terminal: [] })
+    expect(r).toEqual({ limits: [1024, 5120, 1024], said: ['right here'], terminal: [] })
   })
 
   it('after a failed call an empty answer is not asked for again inside the call', async () => {
     const r = await play([hangs, empty, speaks])
-    expect(r).toEqual({ limits: [1024, 1024, 5120], said: ['right here'], terminal: [] })
+    expect(r).toEqual({ limits: [1024, 1024, 1024], said: ['right here'], terminal: [] })
   })
 
   it('so failed and then always empty is three requests, not five', async () => {
     const r = await play([hangs, empty])
-    expect(r).toEqual({ limits: [1024, 1024, 5120], said: [], terminal: [] })
+    expect(r).toEqual({ limits: [1024, 1024, 1024], said: [], terminal: [] })
   })
 
   it('a service that is down: three requests', async () => {
@@ -544,13 +544,8 @@ describe('with the real adapter: an empty answer asked for again, and a failed l
     expect(r).toEqual({ limits: [1024, 1024, 1024], said: [], terminal: [] })
   })
 
-  it('a tokens-per-minute limit: one extra request for the room, then only the waits of the owed line', async () => {
+  it('a tokens-per-minute limit: only the waits of the owed line', async () => {
     const r = await play([tpm], 'openrouter')
-    expect(r).toEqual({ limits: [5120, 1024, 1024, 1024, 1024], said: [], terminal: [] })
-  })
-
-  it('and it is answered once when the minute is over', async () => {
-    const r = await play([tpm, tpm, speaks], 'openrouter')
-    expect(r).toEqual({ limits: [5120, 1024, 1024], said: ['right here'], terminal: [] })
+    expect(r).toEqual({ limits: [1024, 1024, 1024, 1024], said: [], terminal: [] })
   })
 })

@@ -8,8 +8,10 @@
  *
  * Privacy invariant: NEVER send PII. Only counts, enums, durations, versions,
  * and platform facts leave the machine — never chat/persona text, world names,
- * Minecraft usernames, or emails. `sanitize()` is a backstop that drops
- * free-form objects and truncates strings on every renderer-supplied payload.
+ * Minecraft usernames, or emails. Every event passes `sanitize()` last: objects
+ * are dropped, and a string that does not look like one of our codes leaves as
+ * 'text_removed' (analyticsText.ts). A name that is one plain word looks like a
+ * code, so callers must still send values from closed lists.
  *
  * Identity (261031, T278, reworked after review): `distinctId` is the
  * Supabase user id when signed in, else the anonymous id: the profile's
@@ -40,7 +42,7 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import type { PostHog } from 'posthog-node';
 import { loadConfig, updateConfig } from './configStore';
-import { redact } from './diagnostics';
+import { analyticsString } from './analyticsText';
 import { getAiBackendKind, onAiBackendKindChanged } from './apiKeyStore';
 import {
   analyticsDeviceId,
@@ -72,6 +74,7 @@ import {
   isAttributionSource,
 } from '../shared/attribution';
 import { quitReason } from './quitReason';
+import { currentCloudRoute } from './directRoute';
 
 const logger = {
   info: (m: string) => console.log(`[sei] ${m}`),
@@ -486,10 +489,11 @@ function commonProps(): Record<string, unknown> {
 const KEY_RE = /^[a-z0-9_]+$/;
 
 /**
- * Backstop against content leakage in renderer-supplied payloads: keep only
- * snake_case keys with scalar (string/number/boolean/null) values, truncating
- * strings. Objects, arrays, and functions are dropped so no free-form text
- * (chat, persona, world names) can ever ride along.
+ * Every caller's props pass here last: keep only snake_case keys with scalar
+ * (string/number/boolean/null) values. Objects, arrays, and functions are
+ * dropped, and a string leaves only when it looks like a code
+ * (analyticsText.ts), so no free-form text (chat, persona, world names) can
+ * ride along.
  */
 function sanitize(props?: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
@@ -501,7 +505,8 @@ function sanitize(props?: Record<string, unknown>): Record<string, unknown> {
     } else if (typeof v === 'number' || typeof v === 'boolean') {
       out[k] = v;
     } else if (typeof v === 'string') {
-      out[k] = v.slice(0, 200);
+      const s = analyticsString(k, v);
+      if (s !== undefined) out[k] = s;
     }
     // everything else (object/array/function/undefined) is intentionally dropped
   }
@@ -581,7 +586,8 @@ function send(event: string, props: Record<string, unknown> | undefined, at?: nu
 function surfaceErrorExtras(event: string): Record<string, unknown> {
   if (event !== 'surface_error') return {};
   try {
-    return { ...surfaceModelProps(backendKind, profileOnboarded, providerCfg, DEFAULT_MODELS) };
+    // 261231 (T906): which address of the Sei cloud was in use.
+    return { ...(backendKind === 'cloud-proxy' ? { cloud_route: currentCloudRoute() } : {}), ...surfaceModelProps(backendKind, profileOnboarded, providerCfg, DEFAULT_MODELS) };
   } catch {
     return {};
   }
@@ -680,39 +686,10 @@ export function captureAppQuit(now: number = Date.now()): void {
 }
 
 /**
- * Diagnostic long-text allowlist (260720): the ONLY keys allowed past
- * sanitize()'s 200-char truncation, and only via captureDiagnostic(). Callers
- * should pre-redact these fields with diagnostics.redact (it knows the bot's
- * name); 261031: this layer runs redact() again as a backstop, so no free text
- * reaches PostHog unscrubbed, then caps the length (2KB since 261031, was 8KB).
- */
-const DIAG_LONG_TEXT_KEYS: readonly string[] = ['stderr_tail', 'stdout_tail', 'error_message'];
-const DIAG_LONG_TEXT_CAP = 2048;
-
-/**
- * sanitize() plus the diagnostic long-text allowlist. Exported for tests.
- * `*_tail` keys keep the END of the string (the crash is at the bottom);
- * everything else keeps the head. All other keys get standard sanitize()
- * treatment (snake_case scalars only, 200-char strings, objects dropped).
- */
-export function sanitizeDiagnostic(props?: Record<string, unknown>): Record<string, unknown> {
-  const out = sanitize(props);
-  if (!props) return out;
-  for (const k of DIAG_LONG_TEXT_KEYS) {
-    const v = props[k];
-    if (typeof v === 'string') {
-      const clean = redact(v);
-      out[k] = k.endsWith('_tail') ? clean.slice(-DIAG_LONG_TEXT_CAP) : clean.slice(0, DIAG_LONG_TEXT_CAP);
-    }
-  }
-  return out;
-}
-
-/**
- * Capture a diagnostic event carrying pre-redacted long text (failed-summon
- * stderr/stdout tails + error message, 260720). Identical opt-out and
- * missing-key gating to capture(); the only difference is the allowlisted,
- * redacted, per-field 2KB long text above. Never throws.
+ * Capture a failure event (summon_failed, voice_tts_failed, ...). Same gating
+ * and the same check on every value as capture(); it is not queued before init
+ * and does not count as the last used surface. Until 0.7.6 it let redacted
+ * error text and log tails through; no event carries text now. Never throws.
  */
 export function captureDiagnostic(event: string, props?: Record<string, unknown>): void {
   if (!client || optedOut) return;
@@ -722,7 +699,7 @@ export function captureDiagnostic(event: string, props?: Record<string, unknown>
     client.capture({
       distinctId: id,
       event,
-      properties: { ...commonProps(), ...sanitizeDiagnostic(props) },
+      properties: { ...commonProps(), ...sanitize(props) },
     });
   } catch (err) {
     logger.warn(`analytics: captureDiagnostic(${event}) failed: ${(err as Error).message}`);
@@ -795,6 +772,9 @@ export type ErrorSurface = 'chat' | 'voice' | 'chess' | 'draw' | 'backseat';
 /** error_class must be a short stable snake token — never a raw message. */
 const ERROR_CLASS_RE = /^[a-z0-9_]{1,64}$/;
 
+/** How the second try at a refused turn ended: 'none' was not made, 'aborted' and 'failed' never got an answer. */
+export type RefusalRetry = 'answered' | 'refused' | 'none' | 'aborted' | 'failed';
+
 /**
  * Capture a `surface_error` event: which surface failed and a SHORT STABLE
  * error class token. Shape-never-content: a value that does not look like a
@@ -806,12 +786,22 @@ export function captureSurfaceError(
   surface: ErrorSurface,
   errorClass: string,
   characterId?: string,
+  /**
+   * `turn: 'greeting'` (T862) = her first greeting failed, not an answer to the player.
+   * `second_try` (T815), `empty_at_limit` only: it was asked for once more with more room, and that was empty too or failed.
+   * `refusal_*` (261230, T857), `model_refusal` only: the provider's category name, and what the second try did. Tokens, never text.
+   */
+  extra: { turn?: 'greeting'; refusal_category?: string; refusal_retry?: RefusalRetry; second_try?: 'empty' | 'failed' } = {},
 ): void {
   const cls = ERROR_CLASS_RE.test(errorClass) ? errorClass : 'invalid_class';
   capture('surface_error', {
     surface,
     error_class: cls,
     ...(characterId ? { character_id: characterId } : {}),
+    ...extra,
+    ...(extra.refusal_category
+      ? { refusal_category: ERROR_CLASS_RE.test(extra.refusal_category) ? extra.refusal_category : 'other' }
+      : {}),
   });
 }
 
@@ -893,29 +883,42 @@ export async function getAnalyticsOptOut(): Promise<boolean> {
   return optedOut;
 }
 
-/** Persist + apply the opt-out flag. When opting out, capture() stops at once. */
+/** The player used the Settings switch. Persist + apply it; when opting out, capture() stops at once. */
 export async function setAnalyticsOptOut(optOut: boolean): Promise<void> {
   optedOut = optOut;
   optInOnIdentityChange = false;
   try {
-    await updateConfig((cfg) => ({ ...cfg, analytics_opt_out: optOut }));
+    const at = new Date().toISOString();
+    await updateConfig((cfg) => ({
+      ...cfg,
+      analytics_opt_out: optOut,
+      analytics_choice_at: at,
+      analytics_opt_out_left_behind: undefined,
+    }));
   } catch (err) {
     logger.warn(`analytics: persist opt-out failed: ${(err as Error).message}`);
   }
 }
 
 /**
- * Privacy re-consent (260720): the user just ACCEPTED the current Terms +
- * Privacy versions (AcceptToSModal → tos:accept). The current privacy.html
- * discloses product analytics + crash diagnostics, so an explicit acceptance
- * re-baselines consent: clear any prior opt-out in the same profile-scoped
- * config.json that capture() reads. The Settings "Usage analytics" toggle
- * remains the ongoing opt-out after this point. Must be called ONLY from an
- * actual acceptance event (the tos:accept IPC handler after recordAcceptance
- * succeeds), never at launch. Never throws.
+ * The player agreed to the current terms and privacy page (`tos:accept`).
+ *
+ * Product call 270101: agreeing never switches analytics back on, whatever
+ * version is agreed to. (From 260720 until then it cleared an opt-out made in
+ * the account.) Only a profile with no value yet gets the default written down
+ * as `false`, without a date because it is not the player's choice:
+ * carrySettings.ts then does not switch this account off for an opt-out that
+ * another account left behind on this device. What applies right now never
+ * changes here, and an opt-out that applies but could not be saved is not
+ * written over with "on". Never throws.
  */
-export async function reenableAnalyticsOnConsent(): Promise<void> {
-  await setAnalyticsOptOut(false);
+export async function recordAnalyticsDefault(): Promise<void> {
+  if (optedOut) return;
+  try {
+    await updateConfig((cfg) => (cfg.analytics_opt_out === undefined ? { ...cfg, analytics_opt_out: false } : cfg));
+  } catch (err) {
+    logger.warn(`analytics: recording the default failed: ${(err as Error).message}`);
+  }
 }
 
 /** True while a live client exists (used to keep before-quit teardown alive to flush). */

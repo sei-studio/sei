@@ -18,7 +18,7 @@ const h = vi.hoisted(() => ({
   popups: 0,
   captures: [] as Array<[string, Record<string, unknown> | undefined]>,
   requests: [] as Array<{ tools?: Array<{ name: string }> }>,
-  replies: [] as Array<{ text?: string; control?: { goal: string; request?: string } }>,
+  replies: [] as Array<{ text?: string; secondTry?: 'empty'; control?: { goal: string; request?: string } }>,
   starts: [] as Array<Record<string, unknown>>,
   said: [] as string[],
   speech: [] as Array<{ text: string; confirmId?: string }>,
@@ -62,7 +62,7 @@ vi.mock('../llm', () => ({
       const content: unknown[] = [];
       if (r.text) content.push({ type: 'text', text: r.text });
       if (r.control) content.push({ type: 'tool_use', id: 't1', name: 'control', input: r.control });
-      return { content, usage: {} };
+      return { content, usage: {}, ...(r.secondTry ? { secondTry: r.secondTry, stopReason: 'max_tokens' } : {}) };
     },
   }),
 }));
@@ -321,6 +321,16 @@ describe('backseat turn failures the player can fix (261220, T730)', () => {
     await tick('start');
     expect(h.notices).toHaveLength(0);
     await tick('jolt');
+    expect(h.notices.map((n) => n.notice?.reason)).toEqual(['empty']);
+  });
+
+  it('a question that came back empty twice is told at once, also after she has spoken (T815)', async () => {
+    await startBackseat(CH, 'screen:1:0', 'Screen', 'text' as never);
+    h.replies.push({ text: 'oh nice' }, { text: '', secondTry: 'empty' }, { text: '', secondTry: 'empty' });
+    await tick('start');
+    await tick('jolt');
+    expect(h.notices).toHaveLength(0);
+    await tick('user', 'what now?');
     expect(h.notices.map((n) => n.notice?.reason)).toEqual(['empty']);
   });
 });

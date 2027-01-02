@@ -209,6 +209,13 @@ export const ZH: Record<string, string> = {
   "How easily sound counts as you talking on a call. Turn it down if breathing, typing or background noise gets picked up. Turn it up if your companion misses quiet speech.": "通话中声音多容易被当作你在说话。如果呼吸声、打字声或背景噪音被收进去，就调低；如果你的伙伴听不到小声说话，就调高。",
   "Sei is not allowed to use your microphone.": "Sei 没有使用麦克风的权限。",
   "Could not open the microphone. Another app may be using it.": "无法打开麦克风，可能有其他应用正在使用。",
+  "No sound is coming from your microphone.": "你的麦克风没有传来任何声音。",
+  "No microphone found. You can type instead, and talk as soon as you connect one.": "没有找到麦克风。你可以先打字，接上麦克风后就能直接说话。",
+  "Another app seems to be using your microphone. You can type instead, and press the mic button once it is free.": "好像有其他应用正在使用你的麦克风。你可以先打字，等它空出来后再按麦克风按钮。",
+  "No microphone, press to try again": "没有麦克风，点按重试",
+  "Say something…": "说点什么…",
+  "Check microphone": "检查麦克风",
+  "Just listening": "我只是听着",
   "The microphone you picked is not connected, so calls use the default one.": "你选择的麦克风未连接，通话将使用默认麦克风。",
   "[using the default microphone, the one picked in Settings is not connected]": "[正在使用默认麦克风，设置中选择的麦克风未连接]",
   // 261206: email + code login.

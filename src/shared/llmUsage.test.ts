@@ -12,7 +12,9 @@ import {
   formatUsd,
   normalizeUsage,
   parseLedger,
+  pickerPriceFor,
   priceFor,
+  priceUsd,
   shouldFireSpendAlert,
   summarizeUsage,
   type UsageLedger,
@@ -54,6 +56,42 @@ describe('normalizeUsage', () => {
   });
 });
 
+describe('the price next to a Claude model in the picker', () => {
+  it('knows every model Anthropic serves on the date of the table', () => {
+    for (const [id, inUsd, outUsd] of [
+      ['claude-haiku-5-5', '$0.10', '$0.50'],
+      ['claude-haiku-4-5-20251001', '$1', '$5'],
+      ['claude-sonnet-5-6', '$2', '$10'],
+      ['claude-sonnet-5-5', '$2', '$10'],
+      ['claude-sonnet-5', '$2', '$10'],
+      ['claude-sonnet-4-6', '$3', '$15'],
+      ['claude-opus-5-6', '$4', '$20'],
+      ['claude-opus-5-5', '$4', '$20'],
+      ['claude-opus-5', '$5', '$25'],
+      ['claude-opus-4-8', '$5', '$25'],
+      ['claude-opus-4-7', '$5', '$25'],
+      ['claude-opus-4-6', '$5', '$25'],
+      ['claude-opus-4-5-20251101', '$5', '$25'],
+      ['claude-fable-5-2', '$8', '$40'],
+      ['claude-fable-5-1', '$10', '$50'],
+      ['claude-fable-5', '$10', '$50'],
+      ['claude-mythos-5-2', '$8', '$40'],
+      ['claude-mythos-5-1', '$10', '$50'],
+      ['claude-mythos-5', '$10', '$50'],
+    ]) {
+      const p = pickerPriceFor('anthropic', id);
+      expect(p && [priceUsd(p.in), priceUsd(p.out)], id).toEqual([inUsd, outUsd]);
+    }
+  });
+
+  it('shows no price for a model it does not know, or another provider', () => {
+    // priceFor() guesses from the prefix, which is fine for an estimate only.
+    expect(priceFor('anthropic', 'claude-opus-5-9')).not.toBeNull();
+    expect(pickerPriceFor('anthropic', 'claude-opus-5-9')).toBeNull();
+    expect(pickerPriceFor('openai', 'gpt-5-mini')).toBeNull();
+  });
+});
+
 describe('priceFor / costUsd (the own-key spend estimate)', () => {
   it('matches the longest id prefix and drops a vendor/ prefix', () => {
     expect(priceFor('anthropic', 'claude-sonnet-4-5-20250929')).toEqual(priceFor('anthropic', 'claude-sonnet-4-5'));
@@ -64,6 +102,12 @@ describe('priceFor / costUsd (the own-key spend estimate)', () => {
     expect(priceFor('gemini', 'gemini-3.5-flash-lite')).toEqual({ in: 0.3, out: 2.5, cr: 0.03 });
     expect(priceFor('gemini', 'gemini-3.5-flash')).toEqual(priceFor('gemini', 'gemini-3.6-flash'));
     expect(priceFor('gemini', 'gemini-3.5-flash-lite')).not.toEqual(priceFor('gemini', 'gemini-3.5-flash'));
+  });
+  it('prices the newer OpenAI models as themselves, not as gpt-5 (issue #65)', () => {
+    expect(priceFor('openai', 'gpt-6.2-sol')).toEqual({ in: 2, out: 10, cr: 0.1, cw: 2.5 });
+    expect(priceFor('openai', 'gpt-5.4-mini')).toEqual({ in: 0.75, out: 4.5, cr: 0.075 });
+    expect(priceFor('openai', 'gpt-5.4-mini-2026-03-17')).toEqual(priceFor('openai', 'gpt-5.4-mini'));
+    expect(priceFor('openai', 'gpt-5.5')).not.toEqual(priceFor('openai', 'gpt-5'));
   });
   it('Ollama is free, the ChatGPT plan and unknown models are not priced', () => {
     expect(priceFor('ollama', 'qwen3:8b')).toEqual({ in: 0, out: 0, cr: 0, cw: 0 });

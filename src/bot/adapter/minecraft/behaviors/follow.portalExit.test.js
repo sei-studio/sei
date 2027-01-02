@@ -4,7 +4,7 @@
 import { describe, it, expect, vi } from 'vitest'
 import { Vec3 } from 'vec3'
 
-vi.mock('./pathfind.js', () => ({ goTo: vi.fn(async () => 'reached'), protectBuiltBlocks: (b, m) => m, avoidPortals: () => {} }))
+vi.mock('./pathfind.js', () => ({ goTo: vi.fn(async () => 'reached'), protectBuiltBlocks: (b, m) => m, avoidPortals: () => {}, workSparingly: (b, m) => m }))
 vi.mock('mineflayer-pathfinder', () => {
   class Movements {}
   return { default: { pathfinder: {}, Movements, goals: {} } }

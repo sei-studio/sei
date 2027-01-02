@@ -25,13 +25,22 @@
  * confirmation came too late. A known game wins. Same two events with
  * `game: 'backseat_any'`; the submit events carry it apart from the known-game
  * flag, as `backseat_hint_shown`.
+ *
+ * 261231 (T886): that row says it in plain words, and names the game when it is
+ * one with a page on our site (shared/watchGames.ts). The name comes from that
+ * list, never from the text. A named row sends the list's id and `named: true`.
+ *
+ * 270102 (T918): the row is easy to miss while typing, so the confirmation of a
+ * sent game leads with the same answer and its button (`sentAnswer`). It reads
+ * the text that was sent, not the debounced one. Same two events, with
+ * `where: 'sent'`.
  */
 
 import React, { useEffect, useRef, useState } from 'react';
 import { sei } from '../lib/ipcClient';
 import { clearFeedbackDraft, getFeedbackDraft, setFeedbackDraft } from '../lib/feedbackDraft';
 import { useT } from '../lib/i18n';
-import { matchKnownGame, type KnownGameMatch } from '@shared/knownGame';
+import { matchKnownGame, matchWatchGame, type KnownGameMatch } from '@shared/knownGame';
 import { Button } from './Button';
 import { ModalShell, ModalFooter } from './ModalShell';
 import { TextField } from './TextField';
@@ -76,8 +85,55 @@ export const GAME_HINT_DEBOUNCE_MS = 350;
 
 /** Fewest non-space characters before the Backseat row shows. */
 export const BACKSEAT_HINT_MIN_CHARS = 3;
-/** The Backseat row's fixed `game` value in the hint events. */
+/** The hint events' `game` for a Backseat row that names no game. */
 const BACKSEAT_HINT_GAME = 'backseat_any';
+
+/** Text the Backseat row has nothing to say to: too short, or no game's name. */
+function saysNoGame(text: string): boolean {
+  return [...text.replace(/\s/g, '')].length < BACKSEAT_HINT_MIN_CHARS || /^\P{L}*games?\P{L}*$/iu.test(text);
+}
+
+/** What the player can do right now about the game they sent. */
+export interface SentAnswer {
+  line: string;
+  /** Missing when there is nothing to press (the model cannot see images). */
+  action?: { label: string; run: () => void; event: { game: string; named?: true }; hasQuery: boolean };
+}
+
+/** The answer to a sent text, or null when the plain confirmation is right. */
+function sentAnswer(
+  t: ReturnType<typeof useT>,
+  text: string,
+  { onKnownGame, backseat }: Pick<FeedbackModalProps, 'onKnownGame' | 'backseat'>,
+): SentAnswer | null {
+  const known = onKnownGame ? matchKnownGame(text) : null;
+  if (known && onKnownGame) {
+    const game = t(known.name);
+    return {
+      line: t('{game} already works in Sei', { game }),
+      action: {
+        label: t('Play {game}', { game }),
+        run: () => onKnownGame(known),
+        event: { game: known.gameId },
+        hasQuery: !!known.query,
+      },
+    };
+  }
+  if (!backseat || saysNoGame(text)) return null;
+  if (backseat.lockedReason) return { line: backseat.lockedReason };
+  const watch = matchWatchGame(text);
+  return {
+    line: watch
+      ? t('Your companion can already watch you play {game} and talk along.', { game: watch.name })
+      : t('Your companion can already watch you play it and talk along.'),
+    action: {
+      label: t('Share your screen'),
+      run: backseat.start,
+      event: watch ? { game: watch.id, named: true } : { game: BACKSEAT_HINT_GAME },
+      hasQuery: false,
+    },
+  };
+}
 
 export function FeedbackModal({
   onClose,
@@ -103,7 +159,8 @@ export function FeedbackModal({
   };
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState(false);
+  // The text that was sent; null while the form is up.
+  const [sent, setSent] = useState<string | null>(null);
 
   // The hint follows the text after a short pause; a restored draft is
   // checked at once.
@@ -123,19 +180,21 @@ export function FeedbackModal({
     sei.track('suggest_game_hint_shown', { game: knownGameId });
   }, [knownGameId]);
 
-  const showBackseat =
-    !!backseat && !knownGame && [...hintText.replace(/\s/g, '')].length >= BACKSEAT_HINT_MIN_CHARS;
+  const showBackseat = !!backseat && !knownGame && !saysNoGame(hintText);
+  const watchGame = showBackseat ? matchWatchGame(hintText) : null;
+  const watchGameId = watchGame?.id;
   const backseatLocked = !!backseat?.lockedReason;
-  // `seen`: the row was up in either state, so the confirmation does not bring
-  // Backseat up again. `offered`: it could be used, which is what gets counted.
-  const backseatRow = useRef({ seen: false, offered: false });
+  // `seen`: the row was up in either state, so a confirmation without an answer
+  // does not bring Backseat up again. `offered`: it could be used, which is what gets counted.
+  const backseatRow = useRef({ seen: false, offered: new Set<string>() });
   useEffect(() => {
     if (!showBackseat) return;
     backseatRow.current.seen = true;
-    if (backseatLocked || backseatRow.current.offered) return;
-    backseatRow.current.offered = true;
-    sei.track('suggest_game_hint_shown', { game: BACKSEAT_HINT_GAME });
-  }, [showBackseat, backseatLocked]);
+    const game = watchGameId ?? BACKSEAT_HINT_GAME;
+    if (backseatLocked || backseatRow.current.offered.has(game)) return;
+    backseatRow.current.offered.add(game);
+    sei.track('suggest_game_hint_shown', { game, ...(watchGameId ? { named: true } : {}) });
+  }, [showBackseat, backseatLocked, watchGameId]);
 
   const canSubmit = body.trim().length > 0 && !submitting;
 
@@ -144,22 +203,23 @@ export function FeedbackModal({
     if (!canSubmit) return;
     setError(null);
     setSubmitting(true);
+    const text = body.trim();
     try {
       const trimmedEmail = email.trim();
       const res = await sei.feedbackSubmit({
-        body: body.trim(),
+        body: text,
         ...(trimmedEmail ? { email: trimmedEmail } : {}),
         ...(form
           ? {
               form,
               gameHintShown: hintedGames.current.size > 0,
-              backseatHintShown: backseatRow.current.offered,
+              backseatHintShown: backseatRow.current.offered.size > 0,
             }
           : {}),
       });
       if (res.ok) {
         clearFeedbackDraft(draftKey);
-        setDone(true);
+        setSent(text);
       } else {
         setError(submitErrorCopy(res.code));
       }
@@ -170,8 +230,14 @@ export function FeedbackModal({
     }
   };
 
-  if (done) {
-    return <FeedbackSent onClose={onClose} note={backseatRow.current.seen ? undefined : doneNote} />;
+  if (sent !== null) {
+    return (
+      <FeedbackSent
+        onClose={onClose}
+        note={backseatRow.current.seen ? undefined : doneNote}
+        answer={sentAnswer(t, sent, { onKnownGame, backseat })}
+      />
+    );
   }
 
   return (
@@ -225,7 +291,10 @@ export function FeedbackModal({
           ) : showBackseat && backseat ? (
             <div className={styles.gameHint} role="status">
               <span className={styles.gameHintText}>
-                {backseat.lockedReason ?? t('Backseat works with any game on your screen')}
+                {backseat.lockedReason ??
+                  (watchGame
+                    ? t('Your companion can watch you play {game}', { game: watchGame.name })
+                    : t('Your companion can watch you play it'))}
               </span>
               <Button
                 kind="secondary"
@@ -234,8 +303,9 @@ export function FeedbackModal({
                 disabled={backseatLocked}
                 onClick={() => {
                   sei.track('suggest_game_hint_clicked', {
-                    game: BACKSEAT_HINT_GAME,
+                    game: watchGameId ?? BACKSEAT_HINT_GAME,
                     has_query: false,
+                    ...(watchGameId ? { named: true } : {}),
                   });
                   backseat.start();
                 }}
@@ -263,17 +333,50 @@ export function FeedbackModal({
   );
 }
 
-/** The confirmation that replaces the form after a successful send. */
-export function FeedbackSent({ onClose, note }: { onClose: () => void; note?: string }): React.ReactElement {
+/** The confirmation that replaces the form after a successful send. With an
+ *  `answer` it leads with that and the thank-you comes second (no `note`). */
+export function FeedbackSent({
+  onClose,
+  note,
+  answer,
+}: {
+  onClose: () => void;
+  note?: string;
+  answer?: SentAnswer | null;
+}): React.ReactElement {
   const t = useT();
+  const action = answer?.action;
+  const counted = useRef(false);
+  useEffect(() => {
+    if (!action || counted.current) return;
+    counted.current = true;
+    sei.track('suggest_game_hint_shown', { ...action.event, where: 'sent' });
+  }, [action]);
   return (
     <ModalShell title={t('Feedback sent')} onClose={onClose} scrimClose width={440}>
+      {answer ? <p className={`${styles.framing} ${styles.gameHintText}`}>{answer.line}</p> : null}
       <p className={styles.framing}>{t('Thank you. We read all comments within 24 hrs.')}</p>
-      {note ? <p className={styles.framing}>{t(note)}</p> : null}
+      {note && !answer ? <p className={styles.framing}>{t(note)}</p> : null}
       <ModalFooter>
-        <Button kind="accent" size="md" onClick={onClose}>
+        <Button kind={action ? 'quiet' : 'accent'} size="md" onClick={onClose}>
           {t('Close')}
         </Button>
+        {action ? (
+          <Button
+            kind="accent"
+            size="md"
+            onClick={() => {
+              sei.track('suggest_game_hint_clicked', {
+                ...action.event,
+                has_query: action.hasQuery,
+                where: 'sent',
+              });
+              action.run();
+            }}
+          >
+            {action.label}
+          </Button>
+        ) : null}
       </ModalFooter>
     </ModalShell>
   );

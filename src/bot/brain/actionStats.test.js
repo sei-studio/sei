@@ -241,6 +241,32 @@ describe('reply_latency samples (261106)', () => {
     return { c, s, out }
   }
 
+  it('holds the sample of a line that waits to be typed until it is shown (261227)', () => {
+    const { c, s, out } = withSink()
+    s.notePlayerChat()
+    c.advance(900)
+    const shown = s.noteReply({ hold: true })
+    // Counted at once: only the sample waits.
+    expect(s.snapshot().counters).toMatchObject({ replied: 1, pending_chats: 0 })
+    c.advance(4000)
+    expect(out).toEqual([])
+    shown({ typing_sent: 'waited', typing_wait_ms: 4000 })
+    shown({ typing_sent: 'waited', typing_wait_ms: 1 })
+    expect(out).toEqual([expect.objectContaining({ ms: 900, outcome: 'replied', typing_sent: 'waited', typing_wait_ms: 4000 })])
+    // Nobody waiting: nothing to send.
+    s.noteReply({ hold: true })({ typing_sent: 'at_once', typing_wait_ms: 0 })
+    expect(out.length).toBe(1)
+    // The session ends before the line is shown.
+    s.notePlayerChat()
+    c.advance(500)
+    const late = s.noteReply({ hold: true })
+    s.abandonPending()
+    late({ typing_sent: 'waited', typing_wait_ms: 1 })
+    expect(out.length).toBe(2)
+    expect(out[1]).toMatchObject({ ms: 500, outcome: 'replied' })
+    expect(out[1]).not.toHaveProperty('typing_sent')
+  })
+
   it('early say (261224, T789): say_ready_ms, say_emit, and why a ready line waited', () => {
     const { c, s, out } = withSink()
     s.notePlayerChat()
@@ -416,6 +442,25 @@ describe('reply_latency samples (261106)', () => {
       attempts: 1,
       busy_at_line: 'llm',
     }])
+  })
+
+  it('carries Ollama\'s numbers of the call behind the reply only (261231, T891)', () => {
+    const { c, s, out } = withSink()
+    s.notePlayerChat()
+    const cut = s.noteLlmCallStart()
+    s.noteLlmCallEnd(cut, { aborted: true })
+    const r = s.noteLlmCallStart()
+    c.advance(900)
+    s.noteLlmCallEnd(r, { local: { load_ms: 4, prompt_tokens: 17_000 } })
+    s.noteReply()
+    s.notePlayerChat()
+    const cloud = s.noteLlmCallStart()
+    c.advance(900)
+    s.noteLlmCallEnd(cloud)
+    s.noteReply()
+    expect(out[0]).toMatchObject({ ollama_load_ms: 4, ollama_prompt_tokens: 17_000 })
+    expect(Object.keys(out[1]).filter((k) => k.startsWith('ollama'))).toEqual([])
+    expect(s.snapshot()).not.toHaveProperty('ollama')
   })
 
   it('counts calls the rate limit dropped, per waiting line and per session (261126)', () => {

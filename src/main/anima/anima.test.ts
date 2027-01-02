@@ -3,7 +3,8 @@ import os from 'node:os';
 import path from 'node:path';
 import JSZip from 'jszip';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { animaPackId, isAnimaPackId } from '../../shared/anima';
+import { ANIMA_TRIGGERS, animaPackId, isAnimaPackId } from '../../shared/anima';
+import { lookPending } from '../../shared/seilinkEntrance';
 import { AnimaPackError, AnimaPackStore, sha256Hex, type SparePolicy } from './animaPacks';
 import { AnimaClient, AnimaNoSession, CHECK_TTL_MS, FAST_POLL_FROM_MS, FAST_POLL_MS, type AnimaClientDeps, type ProxyReply } from './animaClient';
 
@@ -128,6 +129,8 @@ interface Harness {
       gate: Promise<void> | null;
     }>,
   ): void;
+  /** 261227: called on every stage push. */
+  onStage?: () => void;
   /** Run the next timer. */
   tick(): Promise<void>;
 }
@@ -166,7 +169,10 @@ async function harness(): Promise<Harness> {
     capture: (_e, props) => h.events!.push(props),
     onReady: (id) => h.ready!.push(id),
     onStatus: (s) => h.statuses!.push(s.state),
-    onProgress: (s) => h.stages!.push(s.failure ? `${s.stage}:${s.failure}` : String(s.stage)),
+    onProgress: (s) => {
+      h.stages!.push(s.failure ? `${s.stage}:${s.failure}` : String(s.stage));
+      h.onStage?.();
+    },
     now: () => h.clock!.t,
     setTimeout: (fn, ms) => {
       const t = { fn, ms };
@@ -217,7 +223,7 @@ describe('AnimaClient', () => {
     expect(h.statuses).toEqual(['preparing', 'ready']);
     const phases = h.events.map((e) => e.phase);
     expect(phases).toEqual(['requested', 'ready']);
-    expect(h.events[0]).toMatchObject({ trigger: 'host_start', state: 'queued', created: true, fetch: true });
+    expect(h.events[0]).toMatchObject({ trigger: 'host_start', state: 'queued', created: true });
     expect(h.events[1]).toMatchObject({ from_cache: false, source: 'baked', wait_ms: 8_000, bytes: zip.byteLength, pack_format: 1 });
     // 261129: where the wait went (the harness clock only moves on timers).
     expect(h.events[0]).toMatchObject({ request_ms: 0 });
@@ -225,45 +231,22 @@ describe('AnimaClient', () => {
     expect(h.timers).toEqual([]);
   });
 
-  it('a run that downloads polls every 2 s while bakes usually land; a sheet run keeps 4 s (261129)', async () => {
-    const delays = async (trigger: 'host_start' | 'move_in_sheet'): Promise<number[]> => {
-      const h = await harness();
-      h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true });
-      await h.client.prepare(CHAR, trigger);
-      const out: number[] = [];
-      // Up to 3 minutes of a running bake.
-      while (h.clock.t - 1_000_000 < 180_000) {
-        out.push(h.timers[0].ms);
-        h.replies.push({ state: 'running', portrait_hash: 'p1' });
-        await h.tick();
-      }
-      return out;
-    };
-    const fast = await delays('host_start');
-    const slow = await delays('move_in_sheet');
-    const at = (ds: number[], i: number) => ds.slice(0, i).reduce((a, b) => a + b, 0);
-    // Both: 4 s until 20 s in, 15 s from 2 minutes.
-    expect(fast.slice(0, FAST_POLL_FROM_MS / 4_000)).toEqual(Array(FAST_POLL_FROM_MS / 4_000).fill(4_000));
-    expect(fast.filter((d, i) => at(fast, i) >= 20_000 && at(fast, i) < 120_000).every((d) => d === FAST_POLL_MS)).toBe(true);
-    expect(fast.filter((d, i) => at(fast, i) >= 120_000)[0]).toBe(15_000);
-    // The sheet run: the old schedule (30 polls at 4 s, then 15 s).
-    expect(slow.slice(0, 30)).toEqual(Array(30).fill(4_000));
-    expect(slow[30]).toBe(15_000);
-  });
-
-  it('a sheet run upgraded by her host starting polls fast from then on', async () => {
+  it('polls every 2 s while bakes usually land (261129)', async () => {
     const h = await harness();
     h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true });
-    await h.client.prepare(CHAR, 'move_in_sheet');
-    for (let i = 0; i < 6; i++) {
+    await h.client.prepare(CHAR, 'host_start');
+    const fast: number[] = [];
+    // Up to 3 minutes of a running bake.
+    while (h.clock.t - 1_000_000 < 180_000) {
+      fast.push(h.timers[0].ms);
       h.replies.push({ state: 'running', portrait_hash: 'p1' });
       await h.tick();
     }
-    expect(h.timers[0].ms).toBe(4_000);
-    await h.client.prepare(CHAR, 'host_start');
-    h.replies.push({ state: 'running', portrait_hash: 'p1' });
-    await h.tick();
-    expect(h.timers[0].ms).toBe(FAST_POLL_MS);
+    const at = (i: number): number => fast.slice(0, i).reduce((a, b) => a + b, 0);
+    // 4 s until 20 s in, 2 s until 2 minutes, then 15 s.
+    expect(fast.slice(0, FAST_POLL_FROM_MS / 4_000)).toEqual(Array(FAST_POLL_FROM_MS / 4_000).fill(4_000));
+    expect(fast.filter((d, i) => at(i) >= 20_000 && at(i) < 120_000).every((d) => d === FAST_POLL_MS)).toBe(true);
+    expect(fast.filter((d, i) => at(i) >= 120_000)[0]).toBe(15_000);
   });
 
   it('reports each stage of a bake (the WorldLink intro paces its lines on them)', async () => {
@@ -290,7 +273,7 @@ describe('AnimaClient', () => {
   it('ends a stage run with how it failed, or unavailable when no pack will come', async () => {
     const h = await harness();
     h.replies.push({ state: 'queued', portrait_hash: 'p1' });
-    await h.client.prepare(CHAR, 'move_in_sheet');
+    await h.client.prepare(CHAR, 'host_start');
     h.replies.push({ state: 'failed', portrait_hash: 'p1' });
     await h.tick();
     expect(h.client.status(CHAR)).toMatchObject({ stage: 'failed', failure: 'bake_failed' });
@@ -340,13 +323,13 @@ describe('AnimaClient', () => {
   it('does nothing offline or signed out, and keeps quiet on final verdicts', async () => {
     const h = await harness();
     h.set({ online: false });
-    expect((await h.client.prepare(CHAR, 'move_in_sheet')).state).toBe('idle');
+    expect((await h.client.prepare(CHAR, 'editor')).state).toBe('idle');
     expect(h.calls).toEqual([]);
-    expect(h.events).toEqual([{ phase: 'skipped', reason: 'offline', trigger: 'move_in_sheet' }]);
+    expect(h.events).toEqual([{ phase: 'skipped', reason: 'offline', trigger: 'editor' }]);
 
     h.set({ online: true });
     h.replies.push(new AnimaNoSession());
-    expect((await h.client.prepare(CHAR, 'move_in_sheet')).state).toBe('idle');
+    expect((await h.client.prepare(CHAR, 'host_start')).state).toBe('idle');
     expect(h.events.at(-1)).toMatchObject({ phase: 'skipped', reason: 'signed_out' });
 
     h.replies.push({ state: 'no_pack', portrait_hash: 'p1' });
@@ -380,7 +363,7 @@ describe('AnimaClient', () => {
   it('keeps polling through network blips, backs off on 429, and stops at reset', async () => {
     const h = await harness();
     h.replies.push({ state: 'queued', portrait_hash: 'p1' });
-    await h.client.prepare(CHAR, 'move_in_sheet');
+    await h.client.prepare(CHAR, 'host_start');
     h.replies.push(new Error('ECONNRESET'));
     await h.tick();
     expect(h.timers).toHaveLength(1);
@@ -606,77 +589,95 @@ describe('AnimaClient cut-outs (261118)', () => {
 // ── only what is needed (261124, storage egress) ───────────────────────────
 
 describe('AnimaClient downloads only what is needed (261124)', () => {
-  it('the move-in sheet bakes but downloads nothing; her host starting downloads it', async () => {
+  it('her host starting downloads a look that is ready in the cloud, and waits for one that is not', async () => {
     const h = await harness();
     const zip = await packZip();
     h.set({ zip });
-    h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true });
-    await h.client.prepare(CHAR, 'move_in_sheet');
-    expect(h.events[0]).toMatchObject({ phase: 'requested', trigger: 'move_in_sheet', fetch: false });
+    // Ready in the cloud (a default character, a portrait somebody baked): one request, one download, no poll.
     h.replies.push(readyReply(zip));
-    await h.tick();
-    expect(h.downloads).toBe(0);
-    expect(await h.store.packIdFor(CHAR)).toBeNull();
-    expect(h.events.at(-1)).toMatchObject({ phase: 'held', trigger: 'move_in_sheet', skipped_bytes: zip.byteLength });
-    // Nothing is on its way: no stage, idle, no run left.
-    expect(h.client.status(CHAR)).toEqual({ characterId: CHAR, state: 'idle' });
-    expect(h.client.inFlight(CHAR)).toBe(false);
-    expect(h.ready).toEqual([]);
-
-    // She moves in: the pack is downloaded now.
-    h.replies.push(readyReply(zip));
-    await h.client.prepare(CHAR, 'host_start');
-    expect(h.downloads).toBe(1);
-    expect(await h.store.packIdFor(CHAR)).toBe(animaPackId(sha256Hex(zip)));
-    expect(h.events.at(-1)).toMatchObject({ phase: 'ready', trigger: 'host_start', bytes: zip.byteLength });
-    expect(h.ready).toEqual([CHAR]);
-  });
-
-  it('a sheet run still baking is upgraded when her host starts', async () => {
-    const h = await harness();
-    const zip = await packZip();
-    h.set({ zip });
-    h.replies.push({ state: 'queued', portrait_hash: 'p1' });
-    await h.client.prepare(CHAR, 'move_in_sheet');
-    // The host start joins the live run (no second request).
     await h.client.prepare(CHAR, 'host_start');
     expect(h.calls).toHaveLength(1);
+    expect(h.downloads).toBe(1);
+    expect(h.timers).toEqual([]);
+    expect(h.events.map((e) => e.phase)).toEqual(['requested', 'ready']);
+    expect(h.events.at(-1)).toMatchObject({ trigger: 'host_start', source: 'cloud_cache', bytes: zip.byteLength });
+    expect(h.client.status(CHAR)).toMatchObject({ state: 'ready', stage: 'ready' });
+  });
+
+  it('from the moment her host starts, her look counts as on its way until it is on disk (the waiting line, 261227)', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip });
+    const waiting = (): boolean => lookPending(h.client.status(CHAR), { inFlight: h.client.inFlight(CHAR) });
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true });
+    const first = h.client.prepare(CHAR, 'host_start');
+    expect(waiting()).toBe(true); // before any answer, in the same tick
+    await first;
+    expect(waiting()).toBe(true);
+    h.replies.push({ state: 'running', portrait_hash: 'p1' });
+    await h.tick();
+    expect(waiting()).toBe(true);
     h.replies.push(readyReply(zip));
     await h.tick();
-    expect(h.downloads).toBe(1);
+    expect(waiting()).toBe(false);
     expect(await h.store.packIdFor(CHAR)).toBe(animaPackId(sha256Hex(zip)));
-    expect(h.events.map((e) => e.phase)).toEqual(['requested', 'ready']);
   });
 
-  it('a sheet run does not download a cut-out either', async () => {
+  it('two places asking at once share one request (the intro and her host; the editor and her host)', async () => {
     const h = await harness();
-    h.set({ zip: PNG });
-    h.replies.push(cutoutReply(PNG));
-    await h.client.prepare(CHAR, 'move_in_sheet');
-    expect(h.downloads).toBe(0);
-    expect(await h.client.cutoutFor(CHAR)).toBeNull();
-    expect(h.events.at(-1)).toMatchObject({ phase: 'held', skipped_bytes: PNG.byteLength });
-    h.replies.push(cutoutReply(PNG));
+    h.replies.push({ state: 'queued', portrait_hash: 'p1', created: true });
     await h.client.prepare(CHAR, 'editor');
-    expect(h.downloads).toBe(1);
-    expect((await h.client.cutoutFor(CHAR))?.sha256).toBe(sha256Hex(PNG));
+    await h.client.prepare(CHAR, 'host_start');
+    expect(h.calls).toHaveLength(1);
+    expect(h.timers).toHaveLength(1);
   });
 
-  it('a look already on disk is kept current from the sheet too', async () => {
+  it('a look on disk whose check is old is ready at once; the re-check runs behind it (261227)', async () => {
+    const h = await harness();
+    const zip = await packZip();
+    h.set({ zip });
+    h.replies.push(readyReply(zip));
+    await h.client.prepare(CHAR, 'host_start');
+    // The next app run, a day later, with a cloud that does not answer.
+    h.client.reset();
+    h.clock.t += CHECK_TTL_MS + 1;
+    h.replies.push(new Error('ETIMEDOUT'));
+    const seen: Array<{ stage?: string; waiting: boolean }> = [];
+    h.onStage = () => seen.push({ stage: h.client.status(CHAR).stage, waiting: lookPending(h.client.status(CHAR)) });
+    await h.client.prepare(CHAR, 'host_start');
+    expect(seen.find((x) => x.stage === 'requesting')).toEqual({ stage: 'requesting', waiting: false });
+    expect(h.client.status(CHAR).state).toBe('ready');
+    expect(await h.store.packIdFor(CHAR)).toBe(animaPackId(sha256Hex(zip)));
+    expect(h.downloads).toBe(1);
+  });
+
+  it('a new portrait still waits for its own look, with the old one kept until then', async () => {
     const h = await harness();
     const zipA = await packZip();
     h.set({ zip: zipA });
     h.replies.push(readyReply(zipA, 'old'));
     await h.client.prepare(CHAR, 'host_start');
     h.client.reset();
-    // A new portrait, next app run: the sheet re-asks and downloads (she is already in use).
     h.set({ ref: 'sui.png|t2|1' });
+    h.replies.push({ state: 'queued', portrait_hash: 'new', created: true });
+    await h.client.prepare(CHAR, 'host_start');
+    expect(lookPending(h.client.status(CHAR))).toBe(true);
+    expect(await h.store.packIdFor(CHAR)).toBe(animaPackId(sha256Hex(zipA)));
     const zipB = await packZip({ 'frames/b.webp': new Uint8Array([7]) });
     h.set({ zip: zipB });
     h.replies.push(readyReply(zipB, 'new'));
-    await h.client.prepare(CHAR, 'move_in_sheet');
+    await h.tick();
     expect(h.downloads).toBe(2);
     expect(await h.store.packIdFor(CHAR)).toBe(animaPackId(sha256Hex(zipB)));
+  });
+
+  it('a portrait change of a companion never used in WorldLink asks for nothing', async () => {
+    const h = await harness();
+    await h.client.portraitMaybeChanged(CHAR);
+    await h.client.avatarChanged(CHAR);
+    expect(h.calls).toEqual([]);
+    expect(h.timers).toEqual([]);
+    expect(ANIMA_TRIGGERS).toEqual(['editor', 'host_start', 'host_restore', 'portrait_changed']);
   });
 
   it('a restarted run waits for the download in flight instead of starting another', async () => {

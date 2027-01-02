@@ -22,8 +22,12 @@ import { buildChatSdk } from '../chat/sdk';
 import type { LlmBackend, LlmCallParams, LlmProvider, LlmResult, LlmToolUse } from './types';
 import { textOfContent } from './messageMappers';
 import { webPageError } from './webPage';
+import { requestDeadline } from './timeout';
 import { applyAnthropicModelDefaults } from '../../bot/brain/llm/anthropicModelDefaults.js';
+import { isRefusedStop, refusalCategory } from '../../bot/brain/llm/refusedAnswer.js';
+import { applyPickedModelRules } from '../../bot/brain/llm/pickedAnthropicModel.js';
 import { applyPromptBudget, describeBudgetReport } from '../../bot/brain/llm/promptBudget.js';
+import { createTextJoiner } from '../../bot/brain/llm/textJoin.js';
 
 type ClientLike = {
   messages: {
@@ -34,10 +38,10 @@ type ClientLike = {
 
 interface StreamLike extends AsyncIterable<unknown> {
   on?: (event: string, cb: (arg: unknown) => void) => unknown;
-  finalMessage: () => Promise<{ content: unknown[]; usage?: unknown; stop_reason?: string | null }>;
+  finalMessage: () => Promise<{ content: unknown[]; usage?: unknown; stop_reason?: string | null; stop_details?: unknown }>;
 }
 
-function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: string | null }): LlmResult {
+function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: string | null; stop_details?: unknown }): LlmResult {
   // The SDK hands a non-JSON 200 (a login page) back as its text.
   if (typeof res === 'string') throw webPageError();
   const content = (res.content ?? []) as Anthropic.Messages.ContentBlock[];
@@ -55,7 +59,44 @@ function toResult(res: { content: unknown[]; usage?: unknown; stop_reason?: stri
     text: textOfContent(content as Array<{ type?: string; text?: string }>),
     usage: u,
     stopReason: res.stop_reason ?? null,
+    ...(isRefusedStop(res.stop_reason) ? { refusalCategory: refusalCategory(res.stop_reason, res.stop_details as { category?: string } | null) } : {}),
   };
+}
+
+const offersSearch = (tools: LlmCallParams['tools']): boolean =>
+  !!tools?.some((t) => String((t as { type?: unknown }).type ?? '').startsWith('web_search'));
+
+/** Hand a streamed answer's text on as it is written, and say when a search starts after some of it. */
+async function readText(
+  stream: AsyncIterable<unknown>,
+  p: Pick<LlmCallParams, 'onTextDelta' | 'onBeforeSearch' | 'onFirstToken'> & { onEvent?: () => void },
+): Promise<void> {
+  let sawText = false;
+  // 261231 (T875): the text on either side of a web search reaches a call as one stream.
+  const join = createTextJoiner();
+  let sinceSearch = '';
+  let blocks = 0;
+  for await (const ev of stream) {
+    p.onEvent?.();
+    const e = ev as { type?: string; content_block?: { type?: string }; delta?: { type?: string; text?: string } };
+    if (e.type === 'content_block_start') {
+      if (e.content_block?.type !== 'text') join.cut();
+      if (e.content_block?.type === 'server_tool_use' && sinceSearch.trim()) {
+        await p.onBeforeSearch?.(sinceSearch.trim(), blocks);
+        sinceSearch = '';
+      }
+      blocks += 1;
+    }
+    if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
+      if (!sawText && e.delta.text) {
+        sawText = true;
+        p.onFirstToken?.();
+      }
+      const text = join.push(e.delta.text);
+      sinceSearch += text;
+      await p.onTextDelta?.(text);
+    }
+  }
 }
 
 /**
@@ -73,15 +114,17 @@ export function applyModelDefaults(params: Record<string, unknown>): Record<stri
   return applyAnthropicModelDefaults(params) as Record<string, unknown>;
 }
 
-export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmProvider> {
+export async function createAnthropicProvider(backend: LlmBackend, picked?: string): Promise<LlmProvider> {
   // Fresh per build (every call site already rebuilds per turn), so a
   // cloud<->local switch or JWT rotation is picked up exactly as before.
   const sdk = await buildChatSdk();
-  const { client, model } = sdk;
+  const { client } = sdk;
   // 261220 (T727): the backend of the client actually built wins over the
   // caller's guess (buildChatSdk reads the config again; a switch in between
   // used to leave a cloud client behind a provider labelled 'local').
   const actualBackend: LlmBackend = sdk.backend ?? backend;
+  // Product call 261227: an own key answers with the model picked in Playtime.
+  const model = (actualBackend === 'local' && picked) || sdk.model;
   const c = client as unknown as ClientLike;
 
   async function call(p: LlmCallParams): Promise<LlmResult> {
@@ -98,13 +141,22 @@ export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmP
     if (p.toolChoice !== undefined) params.tool_choice = p.toolChoice;
     if (p.stopSequences !== undefined) params.stop_sequences = p.stopSequences;
     if (p.anthropicExtra) Object.assign(params, p.anthropicExtra);
-    applyModelDefaults(params);
+    // An own key's picked model gets the rules of that model. A call that
+    // names its own model (helpers) and Sei cloud keep the companion rules.
+    if (actualBackend === 'local' && p.model === undefined) applyPickedModelRules(params);
+    else applyModelDefaults(params);
     const budget = applyPromptBudget(params);
     if (budget) console.warn(describeBudgetReport(budget, 'main'));
     const opts: Record<string, unknown> = {};
     if (p.timeoutMs !== undefined) opts.timeout = p.timeoutMs;
     if (p.maxRetries !== undefined) opts.maxRetries = p.maxRetries;
     if (p.signal !== undefined) opts.signal = p.signal;
+
+    // 261231: a caller that only wants to know when a search starts. Without a
+    // search on offer there is nothing to listen for: the plain request below.
+    if (p.onBeforeSearch && !p.onTextDelta && !p.onContentBlock && offersSearch(p.tools)) {
+      return await listenForSearch(p, params, opts);
+    }
 
     if (p.onTextDelta || p.onContentBlock) {
       const stream = c.messages.stream!(params, opts) as StreamLike;
@@ -119,19 +171,7 @@ export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmP
           p.onContentBlock!(b as Anthropic.Messages.ContentBlock);
         });
       }
-      if (p.onTextDelta) {
-        let sawText = false;
-        for await (const ev of stream) {
-          const e = ev as { type?: string; delta?: { type?: string; text?: string } };
-          if (e.type === 'content_block_delta' && e.delta?.type === 'text_delta' && typeof e.delta.text === 'string') {
-            if (!sawText && e.delta.text) {
-              sawText = true;
-              p.onFirstToken?.();
-            }
-            await p.onTextDelta(e.delta.text);
-          }
-        }
-      }
+      if (p.onTextDelta) await readText(stream, p);
       const final = await stream.finalMessage();
       if (p.onContentBlock) {
         for (let i = emitted; i < final.content.length; i++) {
@@ -147,6 +187,56 @@ export async function createAnthropicProvider(backend: LlmBackend): Promise<LlmP
       stop_reason?: string | null;
     };
     return toResult(res);
+  }
+
+  /**
+   * The plain request, sent as a stream so the caller hears of a search when
+   * it starts. Everything else stays as with create(): the whole answer comes
+   * back at once, a request that goes quiet is a timeout, and one that breaks
+   * off is asked once more (the SDK retries, and times, only what happens
+   * before the response headers), unless a line of it is already out and the
+   * caller cannot take that line a second time (onAskAgain).
+   */
+  async function listenForSearch(p: LlmCallParams, params: Record<string, unknown>, opts: Record<string, unknown>): Promise<LlmResult> {
+    const controller = new AbortController();
+    const onParentAbort = (): void => controller.abort();
+    if (p.signal?.aborted) controller.abort();
+    else p.signal?.addEventListener('abort', onParentAbort, { once: true });
+    /** Runs from the response headers on; before them the SDK's own timeout does. */
+    const quiet: { deadline?: ReturnType<typeof requestDeadline> } = {};
+    let began = false;
+    let told = false;
+    const heard = (): void => {
+      began = true;
+      if (quiet.deadline) quiet.deadline.rearm();
+      else if (p.timeoutMs !== undefined) quiet.deadline = requestDeadline(controller, p.timeoutMs);
+    };
+    try {
+      const stream = c.messages.stream!(params, { ...opts, signal: controller.signal }) as StreamLike;
+      // The headers are in. What fails from here on, before the first event
+      // too ("overloaded", a dropped connection), nobody else asks again.
+      stream.on?.('connect', heard);
+      await readText(stream, {
+        onEvent: heard,
+        onBeforeSearch: async (text, at) => {
+          told = true;
+          await p.onBeforeSearch!(text, at);
+        },
+      });
+      return toResult(await stream.finalMessage());
+    } catch (err) {
+      if (p.signal?.aborted || !began) throw err;
+      if ((told && !p.onAskAgain) || p.maxRetries === 0) {
+        // As the SDK says it. The abort was ours, not the caller's.
+        throw quiet.deadline?.fired ? Object.assign(new Error('Request timed out.'), { name: 'APIConnectionTimeoutError' }) : err;
+      }
+      console.warn(`[sei/llm] answer broke off (${(err as Error)?.name ?? 'error'}), asking once more`);
+      if (told) p.onAskAgain!();
+    } finally {
+      quiet.deadline?.clear();
+      p.signal?.removeEventListener('abort', onParentAbort);
+    }
+    return toResult((await c.messages.create(params, Object.keys(opts).length ? opts : undefined)) as Parameters<typeof toResult>[0]);
   }
 
   return {

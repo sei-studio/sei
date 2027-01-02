@@ -75,6 +75,14 @@ describe('captureSurfaceError', () => {
     captureSpy.mockClear();
   });
 
+  it('a refused answer carries its category name and how it ended, never prose (261230)', () => {
+    captureSurfaceError('chat', 'model_refusal', undefined, { refusal_category: 'cyber', refusal_retry: 'answered' });
+    expect(lastCall().properties).toMatchObject({ error_class: 'model_refusal', refusal_category: 'cyber', refusal_retry: 'answered' });
+    captureSurfaceError('chat', 'model_refusal', undefined, { refusal_category: 'They asked how to' });
+    expect(lastCall().properties).toMatchObject({ refusal_category: 'other' });
+    expect(lastCall().properties).not.toHaveProperty('refusal_retry');
+  });
+
   it('ships surface + error_class + character_id with common props', () => {
     captureSurfaceError('chess', 'move_turn_timeout', 'char-1');
     expect(captureSpy).toHaveBeenCalledTimes(1);
@@ -113,9 +121,9 @@ describe('surface_error model_id (261221, T759)', () => {
   });
 
   it('renderer-sent surface_error (voice, backseat) gets it too; user-made names stay custom', () => {
-    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'gpt-5-nano' } } });
+    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'gpt-5.4-mini' } } });
     capture('surface_error', { surface: 'voice', error_class: 'bad_request' });
-    expect(lastCall().properties.model_id).toBe('gpt-5-nano');
+    expect(lastCall().properties.model_id).toBe('gpt-5.4-mini');
     expect(lastCall().properties.model_remapped).toBe(false);
     noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model: 'ft:gpt-4o:acme:sarah:1' } } });
     capture('surface_error', { surface: 'backseat', error_class: 'turn_bad_request' });
@@ -128,7 +136,7 @@ describe('surface_error model_id (261221, T759)', () => {
   it('the default model when none is stored; other events do not carry it', () => {
     noteAnalyticsConfig({ provider: 'openai', provider_config: {} });
     captureSurfaceError('chat', 'bad_request');
-    expect(lastCall().properties.model_id).toBe('gpt-5-mini');
+    expect(lastCall().properties.model_id).toBe('gpt-6-luna');
     capture('chat_sent', {});
     expect(lastCall().properties).not.toHaveProperty('model_id');
   });

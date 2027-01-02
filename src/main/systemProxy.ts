@@ -11,6 +11,7 @@
  */
 import { session } from 'electron';
 import { installSystemProxy } from '../bot/net/systemProxy.js';
+import { DIRECT_ORIGIN } from '../bot/net/directRoute.js';
 import { OPENAI_COMPAT_BASE_URLS, QWEN_INTL_BASE_URL } from '../shared/llmCatalog';
 
 const logger = {
@@ -40,6 +41,8 @@ export function installMainSystemProxy(): Promise<unknown> {
 /** Fixed endpoints the bot's LLM providers call (plus the proxy base). */
 const BOT_ORIGINS: readonly string[] = [
   PROXY_BASE,
+  // The second way to the same server (directRoute.ts).
+  DIRECT_ORIGIN,
   'https://api.anthropic.com',
   'https://generativelanguage.googleapis.com',
   'https://chatgpt.com',

@@ -87,6 +87,14 @@ export interface GameModule {
    * must not throw; the supervisor ignores a rejection anyway.
    */
   prepareJoin?(args: { characterId: string; character: Character }): Promise<Record<string, unknown> | null>;
+  /**
+   * Optional, fire and forget (261227): the player's launch passed every gate.
+   * Called when the summon starts waiting for a world and again when it has
+   * one, before the game pack and the bot start, so work that should be ready
+   * by the join (Minecraft: the companion's skin) gets the longest head start.
+   * Must be idempotent, must not throw, and is never waited for.
+   */
+  onLaunch?(args: { characterId: string }): void;
   install?: GameInstall;
 }
 

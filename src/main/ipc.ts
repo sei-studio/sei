@@ -31,6 +31,8 @@ import {
   type BrowseEntry,
   type BrowsePage,
   BROWSE_SORTS,
+  CallLineOrderSchema,
+  CallNameSchema,
   type CreditsStatus,
   type SubscriptionStatusInfo,
   type CreditsHardStopEvent,
@@ -50,6 +52,7 @@ import { DEVICE_VOICE_TRIGGERS, type DeviceVoiceTrigger } from '../shared/device
 import type { CallInterruptCounts } from '../shared/callInterrupts';
 import { sanitizeCallConnect, type CallConnectTiming } from '../shared/callConnect';
 import { RENDERER_CALL_STAGES } from '../shared/callStages';
+import { MIC_ECHO_LINE_EVENT, sanitizeMicEchoLine } from '../shared/micEchoLine';
 import { beginCallTrail, noteCallStage } from './callTrail';
 import type { FishAudioResult, FishOverrideResult } from '../shared/fishVoices';
 import { CharacterSchema, UserConfigSchema, UserPreferencesSchema, MAX_COMPANION_SLOTS, type Character, type UserConfig } from '../shared/characterSchema';
@@ -127,6 +130,7 @@ import { setSupervisor as setAuthSupervisor } from './auth/authHandlers';
 import type { BotSupervisor } from './botSupervisor';
 import { noteSeilinkAvatarChanged } from './seilink/host/hostSignals';
 import { noteQuitReason } from './quitReason';
+import { cancelVoiceLine, openVoiceLine } from './voice/voiceRetry';
 
 // ── Moderation kill-switch ─────────────────────────────────────────────────
 // When false, publishing a shared character SKIPS the image/prompt moderation
@@ -274,6 +278,9 @@ export interface IpcHandlerDeps {
     reason: string,
     interrupts?: CallInterruptCounts,
     connect?: CallConnectTiming,
+    speakers?: unknown,
+    mic?: unknown,
+    lines?: unknown,
   ) => void;
   /**
    * Voice calls (260705): the call pipeline went live — make the companion
@@ -281,7 +288,7 @@ export interface IpcHandlerDeps {
    * standalone chat-brain greeting turn (replies pushed + spoken). Wired in
    * index.ts.
    */
-  greetVoiceCall?: (characterId: string, peers?: string[]) => void;
+  greetVoiceCall?: (characterId: string, peers?: string[]) => void | Promise<void>;
 }
 
 /**
@@ -1480,7 +1487,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { getCurrentAuthState } = await import('./auth/authState');
     const { getClient } = await import('./auth/supabaseClient');
     const { previewVoiceIdFor } = await import('./voice/voiceAssign');
-    const { isPoolVoiceId } = await import('../shared/poolVoiceIds');
+    const { bundledSampleVoiceId } = await import('../shared/poolVoiceIds');
     const { NO_VOICE_ID } = await import('../shared/voiceIds');
     const { SHOW_ADD_COUNTS } = await import('../shared/addCounts');
     return await characterOverviewInfo(id, {
@@ -1494,8 +1501,16 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       addCounts: SHOW_ADD_COUNTS ? (ids) => fetchAddCounts(getClient(), ids) : null,
       sampleVoiceId: (c) => {
         if (c.metadata?.voiceId === NO_VOICE_ID) return null;
-        const voice = previewVoiceIdFor(c);
-        return isPoolVoiceId(voice) ? voice : null;
+        return bundledSampleVoiceId(previewVoiceIdFor(c));
+      },
+      // An error (older server, offline) reads as "nothing to say".
+      pictureState: async (characterId) => {
+        // With the login in hand: the shared client can send a request without it.
+        const jwt = (await getClient().auth.getSession()).data.session?.access_token;
+        if (!jwt) return null;
+        const { getAuthedClient } = await import('./auth/supabaseClient');
+        const { data, error } = await getAuthedClient(jwt).rpc('my_picture_states', { character_ids: [characterId] });
+        return error ? null : ((data as { state: string; reason: string | null }[] | null)?.[0] ?? null);
       },
     });
   });
@@ -1591,6 +1606,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voicePeers: z.array(z.string()).optional(),
         // 261112: the voice line cut the companion off mid-line (bargeCut.ts).
         interrupted: z.object({ line: z.string().max(CHAT_TEXT_MAX).catch('') }).optional(),
+        // T871: who is asked first about a group-call line (CallLineOrder).
+        order: CallLineOrderSchema.optional(),
         // 261124: typed in the composer; on a call the player's row stays visible (the reply stays hidden).
         typed: z.boolean().optional(),
         // T630: composer attachments (shared/chatAttachments.ts). Bounded here
@@ -1627,7 +1644,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           characterId: args.characterId,
           text: routedText,
           replyTo: args.replyTo,
+          typed: args.typed,
           voiceCall: inCall,
+          order: args.order,
         });
         if (handled) return handled;
       }
@@ -1687,6 +1706,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         voiceCall: inCall,
         voicePeers: args.voicePeers,
         interrupted: args.interrupted,
+        order: args.order,
         typed: args.typed,
         ...(args.attachments?.length ? { attachments: args.attachments } : {}),
       },
@@ -2010,6 +2030,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         lineId: z.string().uuid().optional(),
         // 261216 (T698): the renderer wants this tick's outcome pushed back.
         tickId: z.string().uuid().optional(),
+        micSilent: z.boolean().optional(),
       })
       .parse(tickRaw);
     const backseat = await import('./backseat/backseatService');
@@ -2196,15 +2217,23 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         text: z.string().min(1).max(4000),
         more: z.boolean().optional(),
         prev: z.string().max(4000).optional(),
+        lineId: z.string().min(1).max(64).optional(),
       })
       .parse(argsRaw);
-    // 261207 (T643a follow-up): defense in depth. The text comes from a turn
-    // that was already gated, but a character known to be flagged is never
-    // voiced by Sei on cloud (local verdict store only, no network).
-    if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
-    await wireTtsNotice();
-    const { voiceTts } = await import('./voice/tts');
-    return await voiceTts(args);
+    // 261231 (T876): open before the first await, so an interruption that
+    // comes right behind the request is not missed.
+    const line = openVoiceLine(args.lineId);
+    try {
+      // 261207 (T643a follow-up): defense in depth. The text comes from a turn
+      // that was already gated, but a character known to be flagged is never
+      // voiced by Sei on cloud (local verdict store only, no network).
+      if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
+      await wireTtsNotice();
+      const { voiceTts } = await import('./voice/tts');
+      return await voiceTts({ ...args, signal: line.signal });
+    } finally {
+      line.close();
+    }
   });
 
   // Text-chat read-aloud (T630): same synthesis, never Sei's cloud voices
@@ -2261,16 +2290,30 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         text: z.string().min(1).max(4000),
         more: z.boolean().optional(),
         prev: z.string().max(4000).optional(),
+        lineId: z.string().min(1).max(64).optional(),
       })
       .parse(argsRaw);
-    // 261207 (T643a follow-up): same defense in depth as voice:tts.
-    if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
-    await wireTtsNotice();
-    const { voiceTtsStream } = await import('./voice/tts');
-    const sender = event.sender;
-    return await voiceTtsStream(args, (ev) => {
-      if (!sender.isDestroyed()) sender.send(IpcChannel.voice.ttsChunk, ev);
-    });
+    const line = openVoiceLine(args.lineId);
+    try {
+      // 261207 (T643a follow-up): same defense in depth as voice:tts.
+      if (await personaKnownFlagged(args.characterId)) throw personaFlaggedError();
+      await wireTtsNotice();
+      const { voiceTtsStream } = await import('./voice/tts');
+      const sender = event.sender;
+      return await voiceTtsStream({ ...args, signal: line.signal }, (ev) => {
+        if (!('chunk' in ev)) line.close();
+        if (!sender.isDestroyed()) sender.send(IpcChannel.voice.ttsChunk, ev);
+      });
+    } catch (err) {
+      line.close();
+      throw err;
+    }
+  });
+  // 261231 (T876): the line was interrupted, dropped or its call ended. Main
+  // then does not ask for it a second time (voiceRetry.ts).
+  ipcMain.handle(IpcChannel.voice.ttsCancel, (_event, argsRaw: unknown): void => {
+    const { lineId } = z.object({ lineId: z.string().min(1).max(64) }).parse(argsRaw);
+    cancelVoiceLine(lineId);
   });
 
   // Cloud STT (260724): transcribe one call utterance via ElevenLabs Scribe
@@ -2604,6 +2647,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // field by field (sanitizeCallConnect) so a bad value is dropped
         // alone and can never fail the report that posts the call row.
         connect: z.unknown().optional(),
+        // Hang-up only (261227): the speakers' delay, read the same way
+        // (callSpeakersProps).
+        speakers: z.unknown().optional(),
+        // Hang-up only (261228): what the mic gave, read the same way
+        // (callMicProps).
+        mic: z.unknown().optional(),
+        // Hang-up only (261231): lines not played, read the same way
+        // (callLinesProps).
+        lines: z.unknown().optional(),
       })
       .parse(argsRaw);
     // 261226 (T804): first of all, before anything below can stall.
@@ -2637,6 +2689,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         args.reason ?? 'unspecified',
         args.interrupts,
         sanitizeCallConnect(args.connect),
+        args.speakers,
+        args.mic,
+        args.lines,
       );
     }
     if (!fx.stamp) return;
@@ -2653,6 +2708,15 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     }
   });
 
+  // 270101 (T912): the player of this call has no microphone, or has one again.
+  ipcMain.handle(IpcChannel.voice.callMic, async (_event, argsRaw: unknown): Promise<void> => {
+    const args = z.object({ characterId: IdSchema, noMic: z.boolean() }).parse(argsRaw);
+    const { isCallActive, setCallNoMic } = await import('./voice/callState');
+    setCallNoMic(args.characterId, args.noMic);
+    // A game's bot holds its own copy, sent along with the call's state.
+    if (isCallActive(args.characterId)) deps.supervisor.setVoiceCall(args.characterId, true);
+  });
+
   // Idle conversation starter (260707): the renderer's call-idle timer asks one
   // companion to break a long quiet stretch (or stay silent via "(silence)").
   // Passes { messages, endCall } through as-is: endCall means the model hung up
@@ -2664,6 +2728,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         quietSeconds: z.number().nonnegative().max(3600),
         peers: z.array(z.string()).default([]),
         awaitingAnswer: z.boolean().default(false),
+        micSilent: z.boolean().optional(),
       })
       .parse(argsRaw);
     // 261207 (T643a): unprompted, so no popup; the call-start check raised it.
@@ -2678,6 +2743,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const idleLaunchable = idleWorldOpen && blockedAutoSummon(args.characterId) === null;
     return await sendVoiceIdleTurn(args.characterId, args.quietSeconds, args.peers, {
       awaitingAnswer: args.awaitingAnswer,
+      micSilent: args.micSilent,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: idleWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: idleLaunchable
@@ -2703,7 +2770,9 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     if (!(await personaCloudAllowed(parsed.characterId, 'call'))) return;
     // 260724 latency: the greeting's TTS follows shortly — warm the connection.
     void import('./voice/tts').then((m) => m.prewarmTts()).catch(() => {});
-    deps.greetVoiceCall?.(parsed.characterId, parsed.peers);
+    // T871: settles once she has greeted (or could not), so the voice director
+    // does not ask her anything in the middle of it.
+    await deps.greetVoiceCall?.(parsed.characterId, parsed.peers);
   });
 
   // Multi-companion voice (260706): on a group call, hand one companion a line
@@ -2713,7 +2782,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        speakerName: z.string().min(1).max(80),
+        speakerName: CallNameSchema.min(1),
         text: z.string().min(1).max(CHAT_TEXT_MAX),
         peers: z.array(z.string()).default([]),
         depth: z.number().int().nonnegative().default(0),
@@ -2741,6 +2810,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       text: args.text,
       peers: args.peers,
       depth: args.depth,
+      onLead: (message, speech) => deps.pushChatMessage?.(args.characterId, message, speech),
       openWorldDetected: reactWorldOpen,
       waitingForWorld: deps.supervisor.isWaitingForWorld?.(args.characterId) === true,
       onLaunch: reactLaunchable
@@ -2759,12 +2829,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const args = z
       .object({
         characterId: IdSchema,
-        from: z.string().max(80),
+        from: CallNameSchema,
         text: z.string().min(1).max(CHAT_TEXT_MAX),
+        stop: z.boolean().optional(),
       })
       .parse(argsRaw);
     const { observeVoiceLine } = await import('./chat/chatService');
-    await observeVoiceLine(args.characterId, args.from, args.text);
+    await observeVoiceLine(args.characterId, args.from, args.text, { stop: args.stop });
     // 260708: an in-game companion's brain never saw call lines it was not the
     // routed recipient of (the standalone transcript above is only read by the
     // standalone chat brain), leaving in-game siblings deaf to each other on a
@@ -2805,6 +2876,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         // overlay's mute/captions buttons; lastSpoken feeds the caption box.
         onCall: z.boolean().optional(),
         muted: z.boolean().optional(),
+        micSilent: z.boolean().optional(),
         lastSpoken: z.string().max(4000).nullable().optional(),
         lastSpokenId: z.string().max(64).nullable().optional(),
         // 261031: UI language for the overlay's button tooltips.
@@ -3612,9 +3684,10 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   });
 
   // 261027 lazy skins (main/skinGeneration.ts). generate = the profile's
-  // skin button (billed each press); ensure = the Minecraft launch panel
-  // opening (only for a character still on its creation placeholder). Both
-  // are single-flight per character in skinGeneration and never throw.
+  // skin button (billed each press); ensure = a Minecraft Launch press that
+  // found no open world (only for a character still on its creation
+  // placeholder); progress = the launch panel's status line, which never
+  // starts one. Single-flight per character in skinGeneration, never throw.
   ipcMain.handle(IpcChannel.skin.generate, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     if (deps.supervisor.isActive(id)) {
@@ -3626,7 +3699,14 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
   ipcMain.handle(IpcChannel.skin.ensure, async (_event, idArg: unknown): Promise<SkinGenResult> => {
     const id = IdSchema.parse(idArg);
     const { ensureMinecraftSkin } = await import('./skinGeneration');
-    return await ensureMinecraftSkin(id);
+    // Not summoned yet, so the supervisor's checks have not run: a launch they
+    // would refuse makes no paid skin.
+    return await ensureMinecraftSkin(id, () => deps.supervisor.canLaunch(id));
+  });
+  ipcMain.handle(IpcChannel.skin.progress, async (_event, idArg: unknown): Promise<SkinGenResult> => {
+    const id = IdSchema.parse(idArg);
+    const { skinProgress } = await import('./skinGeneration');
+    return await skinProgress(id);
   });
 
   ipcMain.handle(IpcChannel.skin.getServerUrl, async () => {
@@ -3804,6 +3884,8 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
         const { pushLlmCapability } = await import('./llm/capability');
         await pushLlmCapability();
       })();
+      // 261231 (T891): a game running on Ollama takes the model picked now.
+      void deps.supervisor.ollamaModelPicked?.();
     }
     // Content protection is a main-owned window flag, so a saved change has to
     // be pushed onto the live overlay windows or it only takes effect the next
@@ -3863,6 +3945,7 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
     const { listProviderModels } = await import('./llm/listModels');
     return await listProviderModels(provider);
   });
+  ipcMain.handle(IpcChannel.llm.ollamaPicked, () => deps.supervisor.ollamaModelPicked());
   ipcMain.handle(IpcChannel.llm.checkKey, async (_event, argsRaw: unknown) => {
     const args = LlmProviderArgSchema.extend({ key: z.string().max(1000).optional() }).parse(argsRaw);
     const { checkOwnKey } = await import('./llm/checkKey');
@@ -4000,6 +4083,13 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
           .map(([k, v]) => `${k.replace(/^renderer_/, '').replace(/_ms$/, '')}=${String(v)}`);
         console.log(`[sei] startup: renderer ${String(fv.renderer_ms ?? '?')}ms: ${phases.join(' ')}`);
         trackAnalytics(event, fv);
+        return;
+      }
+      // 261227 (T837): a line the voice echo gate judged, rebuilt from closed
+      // enums and numbers (micEchoLine.ts).
+      if (event === MIC_ECHO_LINE_EVENT) {
+        const line = sanitizeMicEchoLine(props);
+        if (line) trackAnalytics(event, line);
         return;
       }
       // 261104: setup steps are rebuilt from closed enums (shape only).
@@ -4395,16 +4485,12 @@ export function registerIpcHandlers(deps: IpcHandlerDeps): void {
       // a confusing "syncing pending" delay after acceptance.
       const { invalidateTosCache } = await import('./auth/authState');
       invalidateTosCache();
-      // Privacy re-consent (260720): accepting the current Privacy version
-      // (which discloses analytics + crash diagnostics) re-baselines analytics
-      // consent — clear any prior opt-out in this profile's config. Only runs
-      // here, on an explicit acceptance click; a normal launch never reaches
-      // this handler. Best-effort: a config-write failure must not fail the
-      // legal acceptance itself.
+      // Never switches analytics on for somebody who switched it off (product
+      // call 270101). Best-effort: a failed write must not fail the acceptance.
       try {
-        const { reenableAnalyticsOnConsent } = await import('./analytics');
-        await reenableAnalyticsOnConsent();
-      } catch { /* non-fatal — the Settings toggle remains available */ }
+        const { recordAnalyticsDefault } = await import('./analytics');
+        await recordAnalyticsDefault();
+      } catch { /* non-fatal */ }
       return { ok: true };
     } catch (err) {
       return { ok: false, message: (err as Error).message };

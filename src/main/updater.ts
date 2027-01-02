@@ -68,10 +68,11 @@ import {
 } from './updateTelemetry';
 import { refreshNotices } from './notices';
 import { updaterLog } from './updaterLog';
-import { ciMark, velopackInstalled } from './velopackBoot';
+import { ciMark, ensureVelopackLoaded, velopackInstalled, velopackLoadError } from './velopackBoot';
 import { noteNeutralExit } from './bootContext';
 import { createVelopackAutoUpdater } from './velopackUpdater';
-import { velopackLayoutBroken } from './velopackRepair';
+import { noteVelopackLoadFailed, velopackLayoutBroken } from './velopackRepair';
+import { velopackLoadProps } from './startupMarks';
 import { noteQuitReason } from './quitReason';
 
 // Tees to the console AND <userData>/logs/updater.log. Was console-only until
@@ -279,7 +280,7 @@ function noteCheckEnded(outcome: UpdateCheckOutcome): void {
     version: app.getVersion(),
     now: Date.now(),
   });
-  if (props) captureUpdate('update_check', props);
+  if (props) captureUpdate('update_check', { ...props, ...velopackLoadProps() });
 }
 
 function versionOf(info: unknown): string | undefined {
@@ -638,6 +639,18 @@ function ensureAutoUpdater(): AutoUpdater | null {
   }
   if (migrationRestart || repairRestart) return null;
   if (autoUpdater && wired) return autoUpdater;
+  // T870: an ordinary launch left Velopack's addon for now. When it does not
+  // load, this is a Velopack install without a working updater, never an NSIS
+  // one: electron-updater must not take over (see below).
+  if (process.platform === 'win32' && !ensureVelopackLoaded()) {
+    logger.warn('updater: Velopack did not load; leaving it to the self-repair');
+    noteVelopackLoadFailed();
+    const cls = classifyUpdateError(velopackLoadError() ?? '');
+    if (failures.first('load', cls)) {
+      captureUpdate('update_failed', { updater: 'velopack', stage: 'load', class: cls, ...velopackLoadProps() });
+    }
+    return null;
+  }
   // A Velopack install whose Update.exe is gone looks like "not Velopack" to
   // velopackInstalled(); electron-updater would then install a second, NSIS
   // copy beside it. The self-repair reinstalls it instead.

@@ -9,6 +9,8 @@
 // The say() contract is carried over from the Minecraft baseline verbatim in
 // intent: the text output is a private scratchpad, only say() speaks.
 
+import { buildSessionEndClause } from '../../brain/promptLibrary.js'
+
 const LEGACY_TOOLS = 'goTo, come, follow, gather, chop, mine, pick, pickup, craft, build, eat, equip, attack, flee, lightFire, cook, store, take, sleep, drop'
 const CAPS_TOOLS = `${LEGACY_TOOLS}, give`
 
@@ -411,7 +413,10 @@ export function eventAddendum(event, data, opts = {}) {
   return ''
 }
 
-export const SESSION_END_CLAUSE = `That's for pausing a TASK. If instead they're ENDING THE SESSION ("bye", "cya", "gtg", "let's call it here", "i'm done for today"), their world closes when they leave and your survivor goes with it, so call quit_game (goodbye in \`farewell\`) instead of just waving and standing there; you can make the case to keep playing if you'd rather, but once they confirm they're leaving, call quit_game. Before you leave, if this session left something worth keeping (something they said about themselves or you, something you did together), call remember() in the same turn; remember, say, and quit_game can all be called together.`
+export const SESSION_END_CLAUSE = buildSessionEndClause(
+  'their world closes and your survivor goes with it',
+  'A night here is only a few minutes long. Players sit it out by a fire or sleep in a tent, and in the morning they play on.',
+)
 
 export const STUCK_NUDGES = Object.freeze({
   vision: 'goTo a point a few meters to the side, then try the target again',

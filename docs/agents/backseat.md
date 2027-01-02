@@ -437,15 +437,28 @@ The design and its measurements are committed at
   `suggest_game_hint_clicked {game, has_query}`, and `feedback_submitted` /
   `feedback_failed` from this form carry `form: 'suggest_game'` and
   `game_hint_shown`. **A game we do not have (261226, T803)** gets the same
-  row from 3 non-space characters on: "Backseat works with any game on your
-  screen" + "Share your screen", which closes the picker and runs
+  row from 3 non-space characters on (not for "game" alone): "Your companion
+  can watch you play it" + "Share your screen", which closes the picker and runs
   `launchBackseat` (gameLaunch.ts: the cross-launch gate, then the share-screen
   picker). A known game wins; nothing shows while she is already watching; a
   model without vision gets the reason and a disabled button (not counted as
   shown). Same events with `game: 'backseat_any'`, and the submit events carry
   `backseat_hint_shown` on its own, so `game_hint_shown` still means a known
   game. New names a player types belong in the catalog's
-  `aliases`, never in a phrase list.
+  `aliases`, never in a phrase list. **That row names the game when it has a
+  page on sei.gg (261231, T886)**: `shared/watchGames.ts`, "Your companion can
+  watch you play Valheim", events with the table's id and `named: true`. An
+  entry goes in with its page, where the game's terms were checked, and out
+  when the page goes. The name shown is the table's, never the typed text.
+  **The confirmation answers too (270102, T918)**: the row is easy to miss
+  while typing, so after a send the same answer leads the "Feedback sent"
+  screen (`sentAnswer` in FeedbackModal.tsx) with "Play <Game>" or "Share your
+  screen" as the main button and Close as the quiet one; a model without vision
+  gets the reason and only Close. Text that names no game, a companion that is
+  already watching, and the plain feedback form keep the plain confirmation.
+  Same two events with `where: 'sent'`, shown at most once per send (not when
+  locked); the row's own events carry no `where`, so one form can send both.
+  `game_hint_shown` / `backseat_hint_shown` on the submit still mean the row.
 - **THERE IS ONE CONVERSATION, NOT TWO (260804).** While a companion is sharing,
   `dispatchUserTurn` routes the player's utterance to `capture.sendUserTick`
   and SKIPS that companion's ordinary voice turn; anyone else on the call still
@@ -606,6 +619,41 @@ The design and its measurements are committed at
   interrupt to utterance end while a wrong commit destroys her line. The
   contract's identity rule ("a person on screen is never the player", pinned)
   is the prompt-side backstop, not the fix.
+  Quick answers (261227, T837; every call, not only a share): check (1)
+  compares a line with everything she said up to 1.5 s before it, so an
+  answer in her own words right after her question was thrown away too, on
+  headphones as well. A finished line is now hers only if its last voiced
+  frame (`MicEchoInfo.speechEnd`) is less than `ECHO_TAIL_MS` (500 ms) after
+  her playback ended; the end and not the start, because a slow speaker's
+  tail and a fast answer both start right after she stops. After a confirmed
+  cut her playback ended at the duck, which had already paused her
+  (`pausedAt`). The speech that made the cut does not get this rule
+  (`AudibleLine.cut`): it may be her own echo, misread once, and after a pause
+  mid-word the rest of her sentence stays in the mic for longer than 500 ms on
+  a slow speaker or in a noisy room. So a player who cuts her with nothing but
+  three or more of her own words is still taken for her; the next thing they
+  say is not. Barge
+  fragments are judged as before: an answer that starts in the last ~0.2 s of
+  her clip (its silent tail) is one, and can still be lost. The same rule on
+  them was tried and let her voice cut her off half as often again.
+  `scripts/echo-bench` runs the real store, queue and dictation on audio in a
+  simulated room and counts both mistakes: run it before touching the
+  constants, the `noise` sets too (without noise the bench hides the cuts her
+  own echo makes). Field signal: `mic_echo_line`
+  (instrumenting-surfaces.md).
+  Late speakers (261227, T847; every call): AirPlay plays 1 to 2 s behind the
+  app, so her last words outlast the 500 ms and she answered them. The call
+  now measures the delay: `playbackReference.ts` reads the loudness of each
+  clip from its bytes (a second decode, so her audio path is untouched) and
+  `speakerDelay.ts` lays it over the mic's loudness at every delay up to 2.6 s.
+  From `LATE_SPEAKER_MS` (400 ms) on, the tail is the delay plus 450 ms;
+  below that, and until something is measured, it stays 500 ms. It takes 3 to
+  6 s of her voice, so the first line or two of a call on a late speaker are
+  not covered. A new default output starts it over. Never let words, or
+  `AudioContext.outputLatency` (it leaves out AirPlay and some Bluetooth),
+  decide the delay: too long a tail silently drops real answers. Bench sets:
+  `late`, `lateNoise`, `lateQuick`, `fooled`. DevTools line:
+  `[sei/voice] speaker_delay`.
 - **Session log rides the bot log pipeline (260728).** `backseatLog.ts` mirrors
   chessLog: every diagnostic goes through `slog()` to BOTH the terminal and a
   per-session logRouter (`backseat-<characterId>-<ts>.log` + batched IPC into
@@ -653,8 +701,9 @@ The design and its measurements are committed at
     first look (no text lines in history yet) 5.5 called one anyway, so the
     reply text was empty. Backseat passes `voiceSpeech: 'text'`, which swaps
     that sentence for `VOICE_CALL_TEXT_LINE`. `VOICE_CALL_PRIMER` itself is
-    unchanged (`= VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST`). Typed chat
-    voice calls have the same mismatch and are untouched.
+    unchanged (`= VOICE_CALL_PRIMER_BASE + VOICE_CALL_SAY_FIRST`). Calls
+    outside a game had the same mismatch until T871 (261230): `voiceSpeech`
+    is `'text'` by default on the chat surface now.
   - **Narration and timing.** React to what is IN the picture (the
     place, the boss, the build). Do not read it back: no stats, timers,
     items or stage numbers. Ask about plans only when the next few seconds
@@ -944,6 +993,25 @@ The design and its measurements are committed at
   - The user tick skips the screen STT flush when the transcript already
     covers the utterance and caps it at 400 ms otherwise
     (`USER_STT_FLUSH_WAIT_MS`), in parallel with the composite.
+  - 261228 (T843): that flush starts when the player STOPS TALKING, not when
+    their words are ready. dictation.ts `onSpeechPause` (250 ms into a silence,
+    and again when the utterance closes) -> `CaptureHandle.playerPaused` ->
+    `sttStream.flushAhead`. It transcribes a COPY of the pending audio; the
+    rolling 3 s chunk goes on unchanged and replaces the copy's text when it
+    lands. The echo gate reads the same ring, so the copy is left out of its
+    first look until a flush asks for it or the chunk itself would have been
+    read (`readable`). `playerTranscript` decides the tick's wait
+    (`waitFor`): a pass that only runs because of the head start is counted
+    from its own start; the rolling chunk keeps the whole wait unless the last
+    pass was too slow to land in it. `echoFlush(through)` settles once the
+    sound up to the end of their speech is read. Off when the window's own
+    Whisper transcribes the player (`localModel` eager + whisper): the two
+    would share the CPU. `sttStream.ahead.test.ts` compares with and without
+    it over the chunk's phase and Whisper's speed: same first look, never
+    a longer wait, and never fewer words up to the end of the player's speech.
+    A game voice that keeps talking after that can be cut 1 to 1.5 s earlier
+    than before when Whisper is fast; her next look has those words. It also
+    costs more Whisper passes (about double with a pause every 2.5 s).
   - `reply_latency` aborted turns carry `abort_cause` / `abort_stage`.
   - 261213c (QA3, 17 held-out games): mic bleed. With the mic opening
     every few seconds and no words (speakers, keyboard, squad chat) she
@@ -1355,6 +1423,15 @@ The design and its measurements are committed at
   the same screen restates it (repeat 15% -> 23%, CI [+1, +15] pp); wrong
   details +7 pp within noise. Not measured on moving gameplay or past two
   minutes.
+
+- **A refused look or answer is dropped whole (261230).** `callUnlessRefused`
+  (llm/refusedTurn.ts) is around both model calls of a turn: half a line, its
+  tool calls and what the stream had collected go. Asked once more only for the
+  player's line and the opening look, and not when a sentence was already
+  spoken. The second request is put together again from the chat rows
+  (`transcriptOf`), without the talk before that line; the rules are in
+  bot-llm-internals.md, "A refused answer is a failed call". Rows that go to the
+  session notes pass `modelRows` and `markOlderOut`.
 
 **Extracted:** the screen-watching half is mirrored as a public standalone repo
 at `sei-studio/backseat` (AGPL-3.0) with a plain-language architecture README.

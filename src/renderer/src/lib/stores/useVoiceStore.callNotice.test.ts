@@ -126,6 +126,34 @@ describe('call notice cleared by her next line (T730)', { timeout: 30_000 }, () 
   });
 });
 
+describe('a failed greeting while her voice downloads (T864)', { timeout: 30_000 }, () => {
+  it.each(['before', 'after'])('main answers %s the greeting fails: the failure shows, then the download', async (order) => {
+    const sei = (window as unknown as { sei: Record<string, unknown> }).sei;
+    sei.getConfig = vi.fn(async () => ({ ai_backend_kind: 'local', provider: 'ollama' }));
+    let answer!: (s: unknown) => void;
+    sei.voiceDeviceVoiceEnsure = vi.fn(() => new Promise((r) => (answer = r)));
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCallNotice, notifyCompanionText } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('x');
+    await vi.advanceTimersByTimeAsync(100);
+    const steps = [
+      () => answer({ state: 'downloading', packId: 'p' }),
+      () => notifyCallNotice('x', 'no Ollama', { untilSpoken: true }),
+    ];
+    for (const step of order === 'before' ? steps : steps.reverse()) {
+      step();
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    expect(useVoiceStore.getState().callNotice).toBe('no Ollama');
+    await vi.advanceTimersByTimeAsync(15_000);
+    await dial;
+    expect(useVoiceStore.getState().callNotice).toBe('no Ollama');
+    notifyCompanionText('x', 'hey, sorry', {} as never);
+    expect(useVoiceStore.getState().callNotice).toMatch(/^\[downloading a free on-device voice/);
+    useVoiceStore.getState().endCall('user_hangup');
+  });
+});
+
 describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
   it('says so once the retries run out, until her next line', async () => {
     const send = vi.fn(async () => {
@@ -148,6 +176,26 @@ describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
     expect(useVoiceStore.getState()).toMatchObject({ reconnecting: false, callNotice: 'Something went wrong. Try again.' });
     notifyCompanionText('x', 'sorry, back now', {} as never);
     expect(useVoiceStore.getState().callNotice).toBe('');
+    useVoiceStore.getState().endCall('user_hangup');
+  });
+
+  it('an answer that was empty twice is not asked for again, and the call says so (T815)', async () => {
+    const send = vi.fn(async () => {
+      throw new Error("Error invoking remote method 'chat:send': Error: EMPTY_AT_LIMIT");
+    });
+    (window as unknown as { sei: Record<string, unknown> }).sei.chatSend = send;
+    const { useVoiceStore } = await import('./useVoiceStore');
+    const { notifyCompanionText } = await import('../voice/voiceBridge');
+    const dial = useVoiceStore.getState().startCall('x');
+    await vi.advanceTimersByTimeAsync(900);
+    notifyCompanionText('x', 'oh hey, you called.', {} as never);
+    await vi.advanceTimersByTimeAsync(5000);
+    await dial;
+    h.mic!.onUtterance('what should we build next then', undefined as never);
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(useVoiceStore.getState()).toMatchObject({ status: 'live', reconnecting: false });
+    expect(useVoiceStore.getState().callNotice).toMatch(/couldn't reply just now/);
     useVoiceStore.getState().endCall('user_hangup');
   });
 
@@ -179,5 +227,58 @@ describe('a turn that keeps failing (T823)', { timeout: 30_000 }, () => {
     await vi.advanceTimersByTimeAsync(100);
     expect(useVoiceStore.getState().callNotice).toBe('');
     useVoiceStore.getState().endCall('user_hangup');
+  });
+});
+
+describe('free ElevenLabs plan, another voice speaks (T877)', { timeout: 30_000 }, () => {
+  const TEXT = '[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]';
+  let push!: (p: unknown) => void;
+  let stored: Record<string, string>;
+  beforeEach(() => {
+    stored = {};
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => stored[k] ?? null,
+      setItem: (k: string, v: string) => void (stored[k] = v),
+      removeItem: (k: string) => void delete stored[k],
+    });
+    (window as unknown as { sei: Record<string, unknown> }).sei.onVoiceTtsNotice = (cb: typeof push) => {
+      push = cb;
+      return () => {};
+    };
+  });
+  afterEach(() => vi.unstubAllGlobals());
+  const notice = (noticeId: string, characterId = 'x', reason = 'plan') => ({ kind: 'own-key-stand-in', characterId, reason, noticeId });
+
+  it('is said once per companion and key, also after a restart', async () => {
+    const { useVoiceStore } = await liveCall();
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe(TEXT);
+    useVoiceStore.setState({ callNotice: '' });
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe('');
+    vi.resetModules();
+    const next = await liveCall();
+    push(notice('a'));
+    expect(next.useVoiceStore.getState().callNotice).toBe('');
+    push(notice('b', 'y')); // another companion, or a new key
+    expect(next.useVoiceStore.getState().callNotice).toBe(TEXT);
+  });
+
+  it.each([
+    ['retired', '[speaking with another voice, ElevenLabs no longer offers theirs]'],
+    ['missing', '[speaking with another voice, theirs is not in your ElevenLabs account]'],
+  ])('%s: says why, without asking for a paid plan', async (reason, text) => {
+    const { useVoiceStore } = await liveCall();
+    push(notice('r', 'x', reason));
+    expect(useVoiceStore.getState().callNotice).toBe(text);
+  });
+
+  it('with no call on screen it is kept for the next one', async () => {
+    const { useVoiceStore } = await liveCall();
+    useVoiceStore.setState({ participants: [] } as never);
+    push(notice('a'));
+    useVoiceStore.setState({ participants: ['x'] } as never);
+    push(notice('a'));
+    expect(useVoiceStore.getState().callNotice).toBe(TEXT);
   });
 });

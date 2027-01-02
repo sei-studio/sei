@@ -450,7 +450,6 @@ export async function expandPersona(input: ExpandPersonaInput): Promise<ExpandPe
         system: systemPrompt,
         messages: [{ role: 'user', content: userMessage }],
         timeoutMs: EXPANSION_TIMEOUT_MS,
-        longThinking: true,
         signal,
         onTextDelta: (t) => {
           acc += t;

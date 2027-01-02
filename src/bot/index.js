@@ -32,12 +32,14 @@ import { markBoot, onBootMark } from './bootTiming.js'
 import { ConfigSchema, GAME_KINDS } from './config.js'
 import { applyLlmInit } from './llmInit.js'
 import { preparePackLoader } from './packLoader.js'
+import { crashFacts } from './crashFacts.js'
 import { start as startBrain } from './brain/index.js'
 import { normalizePalette } from './brain/faceExpressions.js'
 import { sessionActionStats, llmMetaFromConfig } from './brain/actionStats.js'
 import { sessionDigest } from './brain/sessionDigest.js'
 import { setChatgptTokenTransport, deliverChatgptToken } from './brain/llm/chatgptTokenBridge.js'
 import { setLlmUsageSink } from './brain/llm/index.js'
+import { setOllamaNoticeSink } from './brain/llm/ollamaSession.js'
 import { snapshotResolver } from './net/proxyPac.js'
 import { createPresenceAction } from './presenceAction.js'
 
@@ -65,6 +67,27 @@ const proxyReady = (async () => {
     logger.warn(`system proxy not installed, going direct: ${err?.message ?? err}`)
   }
 })()
+
+// 261231 (T906): the second way to the Sei cloud, for lines on which the
+// normal address stalls (net/directRoute.js). Starts from what main knows
+// (SEI_CLOUD_ROUTE) and tells main what this bot finds out. Requests to any
+// other host are untouched, so an own-key bot behaves as before.
+let _directRoute = null
+const routeReady = proxyReady.then(async () => {
+  try {
+    const { installDirectRoute } = await import('./net/directRouteDispatcher.js')
+    let state = null
+    try { state = JSON.parse(process.env.SEI_CLOUD_ROUTE ?? 'null') } catch {}
+    _directRoute = await installDirectRoute({
+      state,
+      log: (m) => logger.info(m),
+      onChange: (s) => { try { initPort?.postMessage({ type: 'cloud-route', state: s }) } catch {} },
+      onEvent: (name, props) => { try { initPort?.postMessage({ type: 'cloud-route-event', name, props }) } catch {} },
+    })
+  } catch (err) {
+    logger.warn(`second cloud route not installed: ${err?.message ?? err}`)
+  }
+})
 
 /**
  * Load a game runtime module by kind. Validated against GAME_KINDS so the
@@ -105,7 +128,7 @@ export async function start(config, hooks = {}) {
     postPortMessage = null,
     runtime: runtimeModule = null,
   } = hooks
-  await proxyReady
+  await routeReady
   const kind = config?.adapter?.kind ?? 'minecraft'
   const mod = runtimeModule ?? await loadRuntimeModule(kind)
   if (typeof mod?.createRuntime !== 'function') {
@@ -117,6 +140,7 @@ export async function start(config, hooks = {}) {
   // forwarder below reads this pointer. src/bot/portForwarders.test.js pins
   // that each port-dispatched method has a `_brain?.X?.(` forwarder here.
   let _brain = null
+  let _backendWithoutBrain = null
   let _runtime = null
   // 261213: the presence line; "game paused" wins while a DST world is held.
   const presence = createPresenceAction((name, args) => emitLifecycle({ type: 'action', name, args }))
@@ -128,7 +152,10 @@ export async function start(config, hooks = {}) {
     config, adapter, logger, onTerminalError, onAuthExpired,
     // Task 4 — a reply to a message that came in over Sei chat (not in-game)
     // is routed back UP to the chat surface instead of spoken in-world.
-    onSeiChatReply: (text) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text }),
+    onSeiChatReply: (text, { causedAt } = {}) => emitLifecycle({ type: 'chat', from: config?.persona?.name ?? 'your companion', text, causedAt }),
+    // 270101 (T912): the player wrote in the game's chat; a call counts it as
+    // being there.
+    onPlayerHere: () => emitLifecycle({ type: 'player-here' }),
     // 261028 facepack pilot: say()'s optional `expression`, offered only when
     // main's init set config._seiFaces (dev flag). Main pushes it to the
     // renderer as a face cue; game logic never reads it.
@@ -151,6 +178,12 @@ export async function start(config, hooks = {}) {
     // 261014: + `nextStepLine`, that plan written to the player (Home card).
     // 261020: + `nextStepGame`, the game the plan is for ('none' = no game).
     onQuitRequested: (info) => { try { gracefulShutdown('quit', { nextStepHook: info?.nextStepHook === true, nextStepLine: info?.nextStepLine, nextStepGame: info?.nextStepGame }) } catch {} },
+    // The player answered her goodbye (brain/leaving.js). With `stayed` she
+    // decided to stay: counted by main for bot_session_ended.goodbyes_held.
+    onGoodbyeHeld: (info) => emitLifecycle({ type: 'goodbye-held', stayed: info?.stayed === true }),
+    // She said goodbye and leaves in a few seconds: quitting Sei before then
+    // is still her goodbye (main closes the session before this process ends).
+    onGoodbyeStarted: (info) => emitLifecycle({ type: 'goodbye-started', nextStepHook: info?.nextStepHook === true }),
     // Voice calls (260705) — the bot called end_call(): ask main to hang up
     // the player's call (the bot stays in the game). The farewell say() was
     // already routed up before this fires, and the renderer drains its TTS
@@ -173,6 +206,10 @@ export async function start(config, hooks = {}) {
       // (init payload, or a {type:'roster'} that arrived during connect / a
       // reconnect). config._seiCompanions is the cross-reconnect source of truth.
       try { _brain.setCompanions?.(config._seiCompanions ?? []) } catch {}
+      // 261231: a backend picked while there was no brain (setBackend below).
+      const picked = _backendWithoutBrain
+      _backendWithoutBrain = null
+      if (picked) try { _brain.setBackend?.(picked) } catch {}
     },
     onBrainLost: () => { _brain = null },
     onConnected: (info) => {
@@ -243,8 +280,8 @@ export async function start(config, hooks = {}) {
      * the brain has started; the supervisor re-sends the current state on
      * summon-ready so a call opened before spawn still applies.
      */
-    setVoiceCall(active) {
-      try { _brain?.setVoiceCall?.(active) } catch {}
+    setVoiceCall(active, noMic) {
+      try { _brain?.setVoiceCall?.(active, noMic) } catch {}
     },
     /**
      * 260725 play/pause: forward the in-app pause toggle from the parentPort
@@ -294,14 +331,18 @@ export async function start(config, hooks = {}) {
      * WR-05 follow-up: live-swap the AI backend (cloud-proxy ↔ BYOK) on the
      * running brain without a re-summon. Called by the parentPort
      * {type:'backend-switch'} handler when the supervisor flips
-     * ai_backend_kind mid-session. No-op when cloudMode/BYOK is irrelevant or
-     * the brain has not yet started. 260828: the local shape also carries the
+     * ai_backend_kind mid-session. Without a brain (between two bodies) it is
+     * kept for the next one (261231), which can refuse it: in the live config a
+     * key that cannot be read would stop that brain from being built. 260828: the local shape also carries the
      * `llm` provider section (see applyLlmSwitch in llmInit.js) so a
      * cloud→local switch lands on the CONFIGURED provider, not Anthropic.
      * @param {{cloudMode?:{baseURL:string,authToken:string}, api_key?:string, llm?:{provider:string,model?:string,base_url?:string,api_key?:string}}} backend
      */
     setBackend(backend) {
-      try { _brain?.setBackend?.(backend) } catch {}
+      try {
+        if (_brain) _brain?.setBackend?.(backend)
+        else _backendWithoutBrain = backend
+      } catch {}
     },
     /**
      * Phase 15 (D-10/VIS-03): the active provider's vision capability boolean,
@@ -346,6 +387,8 @@ export async function start(config, hooks = {}) {
 
 let initPort = null
 let _running = null         // { stop } returned by start()
+/** 261231 (T891): a backend switch that arrived before there was a _running to give it to. */
+let _backendBeforeRunning = null
 
 // 260618: reactive JWT recovery. The brain calls this (via onAuthExpired) when a
 // cloud-proxy call returns 401 expired_jwt. We ask main for a fresh token; main
@@ -357,6 +400,8 @@ function requestJwtRefresh() {
   try { initPort?.postMessage({ type: 'request-jwt' }) } catch {}
 }
 let _shuttingDown = false   // re-entry guard for gracefulShutdown
+/** Her goodbye's plan, once this end is hers ('quit'), however the shutdown started. */
+let _goodbye = null
 
 /**
  * 261011: Minecraft action-outcome telemetry (brain/actionStats.js). The bot
@@ -571,6 +616,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: `Could not load the ${game} game runtime: ${String((err && err.message) || err)}`,
+      crash: crashFacts(err, 'module_load'),
     })
     return
   }
@@ -629,6 +675,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: 'persona expansion missing — re-save the character in the GUI to populate persona.expanded',
+      crash: crashFacts(null, 'persona_missing'),
     })
     return
   }
@@ -733,6 +780,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: `Config validation failed: ${String((err && err.message) || err)}`,
+      crash: crashFacts(err, 'config_parse'),
     })
     return
   }
@@ -873,6 +921,9 @@ async function bootstrapWithInit(initData) {
       // (contract v2 classifyConnectError) to the class whose ERROR_COPY gives
       // the user the right next step.
       onError: (info) => {
+        // She said goodbye and then the world closed: that is how a session is
+        // meant to end, and the shutdown for it is already running.
+        if (_goodbye) return
         const message = String(info?.message ?? '')
         emitLifecycle({
           type: 'error',
@@ -916,6 +967,8 @@ async function bootstrapWithInit(initData) {
       },
     })
     _running = _running_local
+    if (_backendBeforeRunning) _running.setBackend(_backendBeforeRunning)
+    _backendBeforeRunning = null
     // Phase 15 (D-10/VIS-03): once start() resolves the brain is fully wired
     // (bringUp → startBrain assigned _brain), so the active provider's vision
     // capability is now readable. Push it up the port → main → renderer so the
@@ -928,6 +981,7 @@ async function bootstrapWithInit(initData) {
       type: 'error',
       error: 'BOT_CRASH',
       message: String((err && err.message) || err),
+      crash: crashFacts(err),
     })
   }
 }
@@ -958,7 +1012,10 @@ async function emitVisionCapability() {
  *   lifecycle so main can tell a companion that quit() on its own from any
  *   other clean exit.
  */
-async function gracefulShutdown(reason = 'stop', { nextStepHook = false, nextStepLine = null, nextStepGame = null } = {}) {
+async function gracefulShutdown(reason = 'stop', goodbye = {}) {
+  // Also when a shutdown is under way: a Stop pressed right after her goodbye
+  // tears the brain down, which lets the goodbye through (brain/leaving.js).
+  if (reason === 'quit') _goodbye = goodbye
   // Re-entry guard. Both the bot's own onTerminalError and the supervisor's
   // {type:'stop'} can drive shutdown concurrently (the daily-limit / depleted
   // backstop in botSupervisor.ts now actively drains the session on the same
@@ -983,9 +1040,10 @@ async function gracefulShutdown(reason = 'stop', { nextStepHook = false, nextSte
       ])
     }
   } catch {}
+  const { nextStepHook = false, nextStepLine = null, nextStepGame = null } = _goodbye ?? {}
   emitLifecycle({
     type: 'summon-stopped',
-    reason,
+    reason: _goodbye ? 'quit' : reason,
     ...(nextStepHook ? { nextStepHook: true } : {}),
     ...(nextStepHook && typeof nextStepLine === 'string' && nextStepLine ? { nextStepLine } : {}),
     ...(nextStepHook && typeof nextStepGame === 'string' ? { nextStepGame } : {}),
@@ -1013,6 +1071,7 @@ if (process.parentPort) {
         type: 'error',
         error: 'BOT_CRASH',
         message: `${label}: ${stack.split('\n')[0]}`,
+        crash: crashFacts(err),
       })
     } catch {}
     // 50ms grace so the lifecycle postMessage and stderr buffers can flush
@@ -1046,6 +1105,9 @@ if (process.parentPort) {
       // 261110: completed-request usage for the Playtime ledger (main keeps
       // it only for own-key / ChatGPT-plan sessions).
       setLlmUsageSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
+      // 261231 (T891): a model on the player's computer that is too slow for a
+      // game; main tells the player (src/main/ollamaGameNotice.ts).
+      setOllamaNoticeSink((msg) => { try { initPort?.postMessage(msg) } catch {} })
       // 260926: boot-phase stamps go up as full snapshots (no stdout mirror:
       // main folds them into the summon diagnostics). The first post is the
       // init_received stamp in bootstrapWithInit, which carries the phases
@@ -1087,7 +1149,7 @@ if (process.parentPort) {
             // say() lines route up to the chat surface (→ TTS in the renderer)
             // and in-game chat stays silent; each turn carries the voice-call
             // primer at the start of its prompt.
-            try { _running?.setVoiceCall?.(data.active === true) } catch {}
+            try { _running?.setVoiceCall?.(data.active === true, data.noMic === true) } catch {}
           } else if (data && data.type === 'dashboard-watch') {
             // Minecraft dashboard (260721): the renderer's dashboard surface
             // went visible (active:true) or hidden (active:false). While
@@ -1116,6 +1178,9 @@ if (process.parentPort) {
             // world changed (a sibling bot was summoned or stopped). Apply it so
             // the bot's snapshot, seed block, and chat filter stay current.
             try { _running?.setCompanions?.(Array.isArray(data.companions) ? data.companions : []) } catch {}
+          } else if (data && data.type === 'cloud-route') {
+            // 261231 (T906): main or another bot found the address that works.
+            try { _directRoute?.adopt(data.state) } catch {}
           } else if (data && data.type === 'jwt') {
             // Phase 13-15 (PROXY-07): forward the refreshed Supabase JWT into
             // the live Anthropic SDK. No-op if cloudMode is not active or the
@@ -1170,14 +1235,14 @@ if (process.parentPort) {
             // provider instance when the kind changes. Absent llm (older
             // main) falls back to the historical anthropic BYOK path.
             try {
-              _running?.setBackend?.(
-                data.cloudMode
-                  ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
-                  : {
-                      api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
-                      ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
-                    },
-              )
+              const backend = data.cloudMode
+                ? { cloudMode: { baseURL: data.cloudMode.baseURL, authToken: data.cloudMode.authToken } }
+                : {
+                    api_key: typeof data.apiKey === 'string' ? data.apiKey : '',
+                    ...(data.llm && typeof data.llm === 'object' ? { llm: data.llm } : {}),
+                  }
+              if (_running) _running?.setBackend?.(backend)
+              else _backendBeforeRunning = backend
               // Phase 15 (D-10/VIS-03): a cloud↔local switch can change the
               // active provider's vision capability — re-emit so the renderer's
               // Settings auto-render toggle (15-05) updates its disabled state.

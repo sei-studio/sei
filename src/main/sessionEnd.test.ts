@@ -33,6 +33,13 @@ describe('sessionEndProps', () => {
     ).toBe('crash');
   });
 
+  it('carries why the process died (T915)', () => {
+    const crash = { crash_code: 'code_error', crash_class: 'TypeError', crash_stage: 'in_world' };
+    expect(sessionEndProps({ kind: 'error', characterId: id, error: 'BOT_CRASH', message: 'x', crash })).toEqual({
+      reason: 'crash', error_class: 'BOT_CRASH', ...crash,
+    });
+  });
+
   it('uses the bot-provided reason and kick code on an error', () => {
     expect(
       sessionEndProps({
@@ -82,6 +89,7 @@ describe('sessionEndProps', () => {
     expect(r('LAN_NOT_OPEN').reason).toBe('disconnected');
     expect(r('BOT_CRASH').reason).toBe('crash');
     expect(r('INVALID_API_KEY').reason).toBe('error');
+    expect(r('MODEL_NOT_FOUND', true).reason).toBe('error');
     expect(r('RATE_LIMITED', true).reason).toBe('crash');
   });
 });

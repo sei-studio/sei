@@ -34,6 +34,7 @@ import {
   QUIET_LOOP_HOLD_MS,
   quietHoldRemainingMs,
 } from './orchestrator.js'
+import { sessionActionStats } from './actionStats.js'
 import { createConvoMemory, playerLabel } from './convoMemory.js'
 import { createLookupLog, extractServerLookup } from './lookups.js'
 
@@ -410,6 +411,126 @@ describe('what she said is visible to her next turn the moment it is decided', (
     expect(blockNames(provider.calls[1])).not.toContain('recent_player_chat')
     await vi.runAllTimersAsync()
     expect(adapter.chat).toHaveBeenCalledTimes(1)
+  })
+})
+
+// 261227 (T820, T827): who waits for the typing and who does not
+// (typingPolicy.js). The timings are played in lateAnswer.test.js.
+describe('realistic typing, busy and calm', () => {
+  const setup = (script, { realistic = true, ...caps } = {}) => {
+    _setTickIntervalForTests(10_000_000)
+    vi.useFakeTimers()
+    const log = []
+    const adapter = {
+      ...makeAdapter({ executeAction: (name) => { log.push(`start ${name}`); return new Promise(() => {}) } }),
+      chat: vi.fn((t) => log.push(`chat ${t}`)),
+      ...caps,
+    }
+    return { log, ...makeOrch({ adapter, script, config: makeConfig({ realistic_typing: realistic }) }) }
+  }
+  const talk = (text) => ({ text: '', toolUses: [say('t1', text), { id: 'e1', name: 'end_loop', input: {} }] })
+
+  it('a line in the turn that starts an action goes out at once, ahead of the action', async () => {
+    const { orch, log } = setup([{ text: '', toolUses: [say('t1', 'on my way'), { id: 'g1', name: 'goTo', input: {} }] }])
+    await orch.handleDispatch('sei:chat_received', chat('come here'))
+    expect(log).toEqual(['chat on my way', 'start goTo'])
+  })
+
+  it('a calm line waits, and goes out when a hit comes in', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')])
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    await vi.advanceTimersByTimeAsync(500)
+    expect(log).toEqual([])
+    orch.recordGameEvent('attacked', { attackerLabel: 'zombie' })
+    expect(log).toEqual(['chat such a quiet morning out here'])
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(log.length).toBe(1)
+  })
+
+  it('a pressing moment in the game skips the wait, and one that cannot be read counts as pressing', async () => {
+    for (const pressing of [() => 'low_health', () => { throw new Error('no entity') }]) {
+      const { orch, log } = setup([talk('such a quiet morning out here')], { pressing })
+      await orch.handleDispatch('sei:chat_received', chat('hey'))
+      expect(log).toEqual(['chat such a quiet morning out here'])
+    }
+  })
+
+  it('a companion line does not hurry her, the player line does', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')])
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    orch.recordIncomingChat('Rin', 'hi both', { companion: true })
+    expect(log).toEqual([])
+    orch.recordIncomingChat('newb', 'so')
+    expect(log.length).toBe(1)
+  })
+
+  // What dev did: every message had a timer of its own.
+  it('with the switch off a second line, about a hit or not, is never later than it was', async () => {
+    for (const [event, data] of [['sei:attacked', { attackerKind: 'reflex', attackerLabel: 'creeper' }], ['sei:chat_received', chat('and?')]]) {
+      const { orch, log } = setup([talk('one here! two here! three here! four here!'), talk('creeper')], { realistic: false })
+      const t0 = Date.now()
+      orch.recordIncomingChat('newb', 'hey')
+      await orch.handleDispatch('sei:chat_received', chat('hey'))
+      await vi.advanceTimersByTimeAsync(300)
+      if (event === 'sei:chat_received') orch.recordIncomingChat('newb', 'and?')
+      else orch.recordGameEvent('attacked', data)
+      await orch.handleDispatch(event, data)
+      expect(Date.now() - t0).toBe(300)
+      expect(log).toEqual(['chat one here!', 'chat creeper'])
+      await vi.advanceTimersByTimeAsync(249)
+      expect(log.length).toBe(2)
+      await vi.advanceTimersByTimeAsync(1)
+      expect(log[2]).toBe('chat two here!')
+      await vi.advanceTimersByTimeAsync(1100)
+      expect(log.slice(3)).toEqual(['chat three here!', 'chat four here!'])
+      vi.useRealTimers()
+    }
+  })
+
+  it('with typing on, a line about a hit goes ahead of the parts of an older one', async () => {
+    const { orch, log } = setup([talk('one here! two here! three here! four here!'), talk('creeper')], { pressing: () => 'threat' })
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    await vi.advanceTimersByTimeAsync(300)
+    orch.recordGameEvent('attacked', { attackerKind: 'reflex', attackerLabel: 'creeper' })
+    await orch.handleDispatch('sei:attacked', { attackerKind: 'reflex', attackerLabel: 'creeper' })
+    expect(log).toEqual(['chat one here!', 'chat creeper'])
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(log.slice(2)).toEqual(['chat two here!', 'chat three here!', 'chat four here!'])
+  })
+
+  it('a clock set back does not keep her busy or mute her', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here'), talk('and a quiet evening as well')])
+    orch.recordGameEvent('attacked', { attackerLabel: 'zombie' })
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    expect(log.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(11_000)
+    vi.setSystemTime(Date.now() - 600_000)
+    await orch.handleDispatch('sei:chat_received', chat('and now'))
+    expect(log.length).toBe(1)
+    await vi.advanceTimersByTimeAsync(7000)
+    expect(log.length).toBe(2)
+  })
+
+  it('the reply_latency sample says how the line was sent, once it is shown', async () => {
+    const out = []
+    sessionActionStats._reset()
+    sessionActionStats.setLatencySink((s) => out.push(s))
+    try {
+      const { orch } = setup([talk('such a quiet morning out here')])
+      sessionActionStats.notePlayerChat()
+      await orch.handleDispatch('sei:chat_received', chat('hey'))
+      expect(out).toEqual([])
+      await vi.advanceTimersByTimeAsync(1000)
+      orch.recordGameEvent('attacked', { attackerLabel: 'zombie' })
+      expect(out).toEqual([expect.objectContaining({ outcome: 'replied', via: 'say', typing_sent: 'released', typing_reason: 'threat', typing_wait_ms: 1000 })])
+      expect(JSON.stringify(out)).not.toContain('quiet')
+    } finally { sessionActionStats.setLatencySink(null); sessionActionStats._reset() }
+  })
+
+  it('with the switch off nothing waits', async () => {
+    const { orch, log } = setup([talk('such a quiet morning out here')], { realistic: false })
+    await orch.handleDispatch('sei:chat_received', chat('hey'))
+    expect(log.length).toBe(1)
   })
 })
 

@@ -83,7 +83,9 @@ export function wornCounts(bot) {
 }
 
 function hasBindingCurse(item) {
-  return (item?.enchants ?? []).some((e) => /binding_curse/.test(String(e?.name ?? '')))
+  // T915: an array only with patches/prismarine-item (see patches/README.md).
+  const enchants = item?.enchants
+  return Array.isArray(enchants) && enchants.some((e) => /binding_curse/.test(String(e?.name ?? '')))
 }
 
 /**
@@ -177,9 +179,20 @@ export function startAutoArmor(bot, { logger } = {}) {
     timer = setTimeout(run, ms)
     timer.unref?.()
   }
+  // T915: a throw in here is an unhandled rejection, which ends the whole bot
+  // process. One odd item must cost her the armor change, not the session.
   async function run() {
     timer = null
     if (stopped) return
+    try {
+      await check()
+    } catch (err) {
+      pending = false
+      retries = 0
+      logger?.warn?.(`[sei/armor] armor check failed: ${err && err.message}`)
+    }
+  }
+  async function check() {
     const now = ownedArmorCounts(bot)
     for (const [name, n] of Object.entries(now)) if (n > (seen[name] ?? 0)) pending = true
     seen = now

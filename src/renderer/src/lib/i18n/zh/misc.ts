@@ -20,8 +20,8 @@ export const ZH_MISC: Record<string, string> = {
     '有一个内置模块加载失败。请通过 .dmg / .exe 重新安装 Sei。',
   "This world's Minecraft version is not supported yet. Sei works with most Minecraft Java versions from {oldest} to {newest}. Open the Sei profile in the Minecraft Launcher (it runs {recommended}, with companion skins), open or create a world there, open it to LAN, and press Launch again. No Sei profile yet? Set it up from the Minecraft screen in Sei.":
     '暂不支持这个世界的 Minecraft 版本。Sei 支持 {oldest} 至 {newest} 之间的大多数 Minecraft Java 版本。请在 Minecraft 启动器中打开 Sei 配置（运行 {recommended}，可显示伙伴皮肤），在其中打开或创建一个世界并对局域网开放，然后再次点击启动。还没有 Sei 配置？请在 Sei 的 Minecraft 页面中设置。',
-  "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Map mods can count too, like Xaero's Minimap. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.":
-    '这个世界运行的模组要求每位玩家也安装，因此会拒绝 Sei 的普通 Minecraft 客户端。地图模组也可能如此，比如 Xaero 小地图。请在 Minecraft 启动器中用 Sei 配置打开一个世界，对局域网开放，然后再次点击启动。',
+  "This world runs mods that every player must also have installed, so it turns Sei's normal Minecraft client away. Open a world from the Sei profile in the Minecraft Launcher, open it to LAN, and press Launch again.":
+    '这个世界运行的模组要求每位玩家也安装，因此会拒绝 Sei 的普通 Minecraft 客户端。请在 Minecraft 启动器中用 Sei 配置打开一个世界，对局域网开放，然后再次点击启动。',
   "This world checks Minecraft accounts (online mode), and Sei joins without one, so the world turns it away. If it is a server you run, set online-mode=false in server.properties and restart it. If a mod opened the world to LAN, turn off its online mode option, or use Minecraft's own Open to LAN instead.":
     '这个世界会验证 Minecraft 账号（正版验证模式），而 Sei 不使用账号加入，因此被拒绝。如果这是你自己运行的服务器，请在 server.properties 中设置 online-mode=false 并重启服务器。如果是某个模组把世界开放到局域网，请关闭该模组的正版验证选项，或改用 Minecraft 自带的「对局域网开放」。',
   "Sei can't join Forge or NeoForge worlds. Open the Sei profile in the Minecraft Launcher, open or create a world there, and open it to LAN.":
@@ -57,6 +57,8 @@ export const ZH_MISC: Record<string, string> = {
     '无法下载这个游戏所需的文件。请检查网络连接，然后再次点击「一起玩」。',
   "You've used your credits for now. They reset every 3 days. Upgrade or top up in Playtime, or switch to your own API key there.":
     "当前额度已用完，额度每3天重置一次。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。",
+  "You've used your credits for now. They reset every day. Upgrade or top up in Playtime, or switch to your own API key there.":
+    "当前额度已用完，额度每天重置一次。你可以在「游玩时长」中升级或充值，或在那里切换为自己的 API 密钥。",
   'Too many requests right now. Wait a little and try again.': '当前请求过多。请稍等片刻再试。',
   "Sei can't reach Ollama. Start the Ollama app, check the Ollama address in Settings, then press Launch again.":
     'Sei 连接不到 Ollama。请启动 Ollama 应用，并在设置中检查 Ollama 地址，然后再次点击启动。',
@@ -120,8 +122,20 @@ export const ZH_MISC: Record<string, string> = {
   '[voice unavailable, this voice is not in your ElevenLabs library]':
     '[语音不可用，这个声音不在你的 ElevenLabs 声音库中]',
   // 261019: the user's own ElevenLabs account answered (direct key route).
-  '[voice unavailable, free ElevenLabs plans cannot use this voice]':
-    '[语音不可用，ElevenLabs 免费套餐无法使用这个声音]',
+  '[voice unavailable, it needs a paid ElevenLabs plan or Sei voices]':
+    '[语音不可用，这个声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
+  // 261231 (T877): the player's own ElevenLabs key cannot speak the
+  // companion's voice; another one speaks instead, or none can.
+  '[speaking with another voice, theirs needs a paid ElevenLabs plan or Sei voices]':
+    '[正在使用其他声音，TA 的声音需要 ElevenLabs 付费套餐或 Sei 的声音]',
+  '[speaking with another voice, ElevenLabs no longer offers theirs]':
+    '[正在使用其他声音，ElevenLabs 已不再提供 TA 的声音]',
+  '[speaking with another voice, theirs is not in your ElevenLabs account]':
+    '[正在使用其他声音，TA 的声音不在你的 ElevenLabs 账户中]',
+  '[voice unavailable, ElevenLabs no longer offers this voice]':
+    '[语音不可用，ElevenLabs 已不再提供这个声音]',
+  '[voice unavailable, your ElevenLabs key needs permission to read voices]':
+    '[语音不可用，你的 ElevenLabs 密钥需要读取声音的权限]',
   '[voice paused, your ElevenLabs account is out of credits]':
     '[语音已暂停，你的 ElevenLabs 账户额度已用完]',
   '[voice unavailable, ElevenLabs rejected your key]': '[语音不可用，ElevenLabs 拒绝了你的密钥]',
@@ -500,6 +514,10 @@ export const ZH_MISC: Record<string, string> = {
     '你的 ChatGPT 账户没有提供邮箱地址，所以 Sei 无法用它创建账户。',
   // Voice Library voices on Sei cloud (261119).
   "This voice is no longer available.": "这个声音已不再可用。",
+  "[voice paused, your ElevenLabs account has a payment problem]": "[语音已暂停，你的 ElevenLabs 账户付款有问题]",
+  "[speaking with a Sei voice, your ElevenLabs account has a payment problem]": "[正在使用 Sei 的声音，你的 ElevenLabs 账户付款有问题]",
+  "Your ElevenLabs account has a payment problem.": "你的 ElevenLabs 账户付款有问题。",
+  "ElevenLabs has retired this voice. Pick another to choose how they sound.": "ElevenLabs 已停用这个声音。选择其他声音来决定 TA 的声音。",
   "No longer available. A similar Sei voice speaks for them until you pick another.": "已不再可用。在你另选声音之前，由一个相似的 Sei 声音代为发声。",
   "Use a voice from the library": "使用声音库中的声音",
   "Voice Library link or voice ID": "声音库链接或声音 ID",

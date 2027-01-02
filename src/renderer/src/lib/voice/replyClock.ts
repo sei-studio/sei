@@ -100,7 +100,33 @@
  *     screen_stt_flush_ms (a DURATION): the screen-audio transcript flush
  *     that runs beside the composite before the tick is sent
  *     (USER_STT_FLUSH_WAIT_MS bounds it).
+ *
+ * 261228 (T843): the flush now starts when the player stops talking.
+ *   - screen_stt_lead_ms (backseat, a DURATION): how long before the tick was
+ *     built the pass covering their speech had started; absent when none had.
+ *     screen_stt_flush 'timeout' with screen_stt_flush_ms near 0 = that pass
+ *     had used up its wait already, so the tick left without it at once.
+ *   - own_voice_wait_ms (every voice path, a DURATION): how long this turn's
+ *     first line sat in the audio queue with its audio ready while another
+ *     clip played; 0 = it did not wait. own_voice_wait_on says what had the
+ *     playhead when it was ready: 'answer' (her answer to an earlier line, or
+ *     her opening line), 'comment' (a line she said on her own) or 'other'
+ *     (another companion); absent when it did not wait. Both absent = the
+ *     answer was never heard.
+ *     `ms` still ends at the first non-ambient clip, which can be the next
+ *     sentence of an OLDER answer (line_queued_ms is absent then: 1 in 22
+ *     answered Backseat samples of 0.7.4, p50 ~0.3 s). Such a sample keeps
+ *     every value it had at that moment and is sent once this turn's own
+ *     answer sounds, or the turn ends, so it can carry the wait too.
+ *
+ * 261230 (T871), group calls only (two or more companions):
+ *   - companions: how many were on the call.
+ *   - asked_first: 'named' = one companion's name in the line decided the
+ *     order, and somebody waited for her; 'everyone' = all asked at once.
+ *   A line nobody answered is outcome 'silent' here as on any call: the turns
+ *   of those who waited count, so it is known only after theirs.
  */
+import type { QueueBlocker, QueueWait } from './queueWait';
 import { speechPhasesOf, type SpeechCounts, type SpeechPhases, type SpeechTiming, type SttProvider } from './sttTiming';
 import type { SpokenReplyPath, SpokenTurnInFlight, SttUploadFormat } from '../../../../shared/ipc';
 
@@ -110,10 +136,11 @@ export type VoiceReplyPath = 'app' | 'in_game' | 'backseat';
  * 261213: why a turn ended 'aborted' (a quarter of Backseat turns did, with
  * no way to tell which). next_utterance = the player said something else
  * before hearing a reply (a split sentence, a filler, impatience with a slow
- * answer); call_reset / call_end = the call restarted or ended. Stage is how
+ * answer); call_reset / call_end = the call restarted or ended;
+ * interrupt_button (261231) = they pressed it, and the answer is dropped. Stage is how
  * far the reply had got: no line yet, or a line queued but not yet audible.
  */
-export type VoiceAbortCause = 'next_utterance' | 'call_reset' | 'call_end';
+export type VoiceAbortCause = 'next_utterance' | 'call_reset' | 'call_end' | 'interrupt_button';
 export type VoiceAbortStage = 'before_line' | 'line_queued';
 
 /** Phase offsets, integer ms from the dispatch (see the header). */
@@ -132,6 +159,9 @@ export interface VoiceReplyPhases {
   seen_note_ms?: number;
   llm_model_ms?: number;
   screen_stt_flush_ms?: number;
+  /** 261228 (T843), see the header. */
+  screen_stt_lead_ms?: number;
+  own_voice_wait_ms?: number;
 }
 
 /** 261215 (T696): request size and usage for the turn's first line (see the header). */
@@ -171,6 +201,17 @@ export interface VoiceReplySample extends VoiceReplyPhases, VoiceReplyCounts, Sp
   line_from?: VoiceLineFrom;
   turn_in_flight?: SpokenTurnInFlight;
   screen_stt_flush?: ScreenSttFlush;
+  /** 261228 (T843), see the header. */
+  own_voice_wait_on?: QueueBlocker;
+  /** 261230 (T871), see the header. */
+  companions?: number;
+  asked_first?: VoiceAskedFirst;
+}
+export type VoiceAskedFirst = 'named' | 'everyone';
+/** 261230 (T871): who was on the call for a line, and in what order they were asked. */
+export interface VoiceLineRoom {
+  companions: number;
+  askedFirst: VoiceAskedFirst;
 }
 
 /** Main's wall-clock stamps for the send that produced a line (SpokenLineContext.replyTiming). */
@@ -215,21 +256,28 @@ export interface VoiceReplyClock {
   reset(): void;
   /** A player utterance was dispatched as turn `seq` (the director's token).
    * `speechEndAt`: wall-clock end of the player's voice, when the mic knows it.
-   * `speech` (261218, T715): that wait split by stage (sttTiming.ts). */
-  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number, speech?: SpeechTiming): void;
+   * `speech` (261218, T715): that wait split by stage (sttTiming.ts).
+   * `room` (261230, T871): sent on a group call. */
+  utterance(seq: number, path: VoiceReplyPath, speechEndAt?: number, speech?: SpeechTiming, room?: VoiceLineRoom): void;
   /** A companion line was queued for TTS. For the turn's FIRST line, returns
    * the callback to run when that line's first audio bytes arrive; else null. */
   lineQueued(timing?: VoiceLineTiming): (() => void) | null;
   /** 261215 (T696): turn `seq` reached a renderer-side point (first stamp kept). */
   stage(seq: number, key: VoiceRendererStage): void;
   /** 261225 (T796): how turn `seq`'s screen-audio flush ended (first report kept). */
-  screenFlush(seq: number, how: ScreenSttFlush, ms: number): void;
+  screenFlush(seq: number, how: ScreenSttFlush, ms: number, leadMs?: number): void;
+  /** 261228 (T843): a companion line was queued (after lineQueued; `first` =
+   * the turn's first line). Returns what to run when its clip first sounds,
+   * just before audible(). */
+  clip(first: boolean): (wait: QueueWait) => void;
   /** A companion clip produced its first audible sample. */
   audible(): void;
   /** Every off-game send for turn `seq` returned. */
   settled(seq: number): void;
   /** The director gave up on a failed turn for `seq`. */
   failed(seq: number): void;
+  /** 261231 (T871): the player pressed the interrupt button. */
+  stopped(): void;
   /** The call ended. */
   end(): void;
 }
@@ -250,8 +298,13 @@ interface Pending {
   lineFrom?: VoiceLineFrom;
   turnInFlight?: SpokenTurnInFlight;
   screenFlush?: ScreenSttFlush;
+  /** 261228 (T843): the sample as it was when an older turn's clip ended it. */
+  ended?: VoiceReplySample;
+  wait?: QueueWait;
   /** 261218 (T715): snapshotted at the dispatch. */
   speech: ReturnType<typeof speechPhasesOf>;
+  /** 261230 (T871) */
+  room?: VoiceLineRoom;
 }
 
 /** A non-negative integer offset, or undefined (a clock that stepped backwards
@@ -273,6 +326,30 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
   const wallNow = deps.wallNow ?? Date.now;
   let turn = 0;
   let pending: Pending | null = null;
+  /** The clip about to be reported audible, when it was queued with clip(). */
+  let heard: { turn: Pending | null; first: boolean; wait: QueueWait } | null = null;
+
+  const sampleOf = (p: Pending, outcome: VoiceReplyOutcome, cause?: VoiceAbortCause): VoiceReplySample => ({
+    surface: 'voice',
+    path: p.path,
+    turn: p.turn,
+    ms: Math.max(0, Math.round(deps.now() - p.t0)),
+    outcome,
+    ...(outcome === 'aborted' && cause
+      ? { abort_cause: cause, abort_stage: p.queued ? ('line_queued' as const) : ('before_line' as const) }
+      : {}),
+    ...p.phases,
+    ...p.counts,
+    ...p.speech.phases,
+    ...p.speech.counts,
+    ...(p.speech.provider ? { stt_provider: p.speech.provider } : {}),
+    ...(p.speech.uploadFormat ? { stt_upload_format: p.speech.uploadFormat } : {}),
+    ...(p.speech.flacFallback !== undefined ? { stt_flac_fallback: p.speech.flacFallback } : {}),
+    ...(p.lineFrom ? { line_from: p.lineFrom } : {}),
+    ...(p.turnInFlight ? { turn_in_flight: p.turnInFlight } : {}),
+    ...(p.screenFlush ? { screen_stt_flush: p.screenFlush } : {}),
+    ...(p.room && p.room.companions > 1 ? { companions: p.room.companions, asked_first: p.room.askedFirst } : {}),
+  });
 
   const resolve = (outcome: VoiceReplyOutcome, cause?: VoiceAbortCause): void => {
     const p = pending;
@@ -281,24 +358,9 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
     for (const h of p.timers) deps.clearTimer(h);
     try {
       deps.report({
-        surface: 'voice',
-        path: p.path,
-        turn: p.turn,
-        ms: Math.max(0, Math.round(deps.now() - p.t0)),
-        outcome,
-        ...(outcome === 'aborted' && cause
-          ? { abort_cause: cause, abort_stage: p.queued ? ('line_queued' as const) : ('before_line' as const) }
-          : {}),
-        ...p.phases,
-        ...p.counts,
-        ...p.speech.phases,
-        ...p.speech.counts,
-        ...(p.speech.provider ? { stt_provider: p.speech.provider } : {}),
-        ...(p.speech.uploadFormat ? { stt_upload_format: p.speech.uploadFormat } : {}),
-        ...(p.speech.flacFallback !== undefined ? { stt_flac_fallback: p.speech.flacFallback } : {}),
-        ...(p.lineFrom ? { line_from: p.lineFrom } : {}),
-        ...(p.turnInFlight ? { turn_in_flight: p.turnInFlight } : {}),
-        ...(p.screenFlush ? { screen_stt_flush: p.screenFlush } : {}),
+        ...(p.ended ?? sampleOf(p, outcome, cause)),
+        ...(p.wait ? { own_voice_wait_ms: Math.max(0, Math.round(p.wait.ms)) } : {}),
+        ...(p.wait?.behind ? { own_voice_wait_on: p.wait.behind } : {}),
       });
     } catch {
       /* telemetry never breaks a call */
@@ -321,7 +383,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       resolve('aborted', 'call_reset');
       turn = 0;
     },
-    utterance(seq, path, speechEndAt, speech) {
+    utterance(seq, path, speechEndAt, speech, room) {
       resolve('aborted', 'next_utterance');
       turn += 1;
       const wall0 = wallNow();
@@ -346,6 +408,7 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
         phases,
         counts: {},
         speech: split,
+        room,
       };
       pending = p;
       later(p, giveUpMs, () => (p.queued || p.failed ? 'error' : 'silent'));
@@ -403,13 +466,30 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
       if (!p || p.seq !== seq || p.phases[key] !== undefined) return;
       p.phases[key] = Math.max(0, Math.round(deps.now() - p.t0));
     },
-    screenFlush(seq, how, ms) {
+    screenFlush(seq, how, ms, leadMs) {
       const p = pending;
       if (!p || p.seq !== seq || p.screenFlush !== undefined) return;
       p.screenFlush = how;
       if (Number.isFinite(ms) && ms >= 0) p.phases.screen_stt_flush_ms = Math.round(ms);
+      const lead = offset(leadMs, 0);
+      if (lead !== undefined) p.phases.screen_stt_lead_ms = lead;
+    },
+    clip(first) {
+      const turn = pending;
+      return (wait) => {
+        heard = { turn, first, wait };
+      };
     },
     audible() {
+      const h = heard;
+      heard = null;
+      const p = pending;
+      if (!p) return;
+      if (h && h.turn !== p) {
+        p.ended ??= sampleOf(p, 'replied');
+        return;
+      }
+      if (h?.first) p.wait = h.wait;
       resolve('replied');
     },
     settled(seq) {
@@ -419,6 +499,9 @@ export function createVoiceReplyClock(deps: VoiceReplyClockDeps): VoiceReplyCloc
     },
     failed(seq) {
       if (pending && pending.seq === seq) pending.failed = true;
+    },
+    stopped() {
+      resolve('aborted', 'interrupt_button');
     },
     end() {
       resolve('aborted', 'call_end');

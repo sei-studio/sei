@@ -1,0 +1,14 @@
+[
+ {"id":"star","pre":"Okay, look at the bottom left.","her":"Is it a filled star, a hollow star, or a question mark?","answers":["a hollow star","the filled star","a question mark"],"other":["it's a circle actually"]},
+ {"id":"door","pre":"Ooh, two houses.","her":"Do you want the red one with the tower or the blue one with the door?","answers":["the blue one with the door","the red one with the tower","the blue one"],"other":["let's keep walking for now"]},
+ {"id":"wire","pre":"Alright, almost there.","her":"Should I cut the first wire or the last wire?","answers":["the last wire","cut the first wire","the first wire"],"other":["hold on let me count"]},
+ {"id":"cave","pre":"We have plenty of torches.","her":"Should we go down into the cave or back to the village?","answers":["down into the cave","back to the village","go back to the village"],"other":["I need some food first"]},
+ {"id":"iron","pre":"I checked the chest.","her":"We need more iron or we need more wood, which one first?","answers":["we need more wood","more iron first","we need more iron"],"other":["whatever you think is faster"]},
+ {"id":"boss","pre":"That thing is huge.","her":"Do you want to fight the boss now or wait until morning?","answers":["wait until morning","fight the boss now","let's fight the boss now"],"other":["my health is really low"]},
+ {"id":"song","pre":"I like this one.","her":"Is this the sad song or the happy song from the first game?","answers":["the sad song","from the first game","the happy song"],"other":["I never played that"]},
+ {"id":"left","pre":"I see him.","her":"Is he on the left side of the bridge or the right side of the bridge?","answers":["the left side of the bridge","on the right side","the right side"],"other":["he just ran away"]},
+ {"id":"opening","pre":"Your move.","her":"Are you going to take my knight or move your queen back?","answers":["take your knight","move my queen back","move the queen back"],"other":["give me a second to think"]},
+ {"id":"name","pre":"He is so cute.","her":"Can we name him Biscuit or do you like Captain Pickles better?","answers":["I like Captain Pickles better","name him Biscuit","Captain Pickles is better"],"other":["what about something shorter"]},
+ {"id":"day","pre":"No rush at all.","her":"Do you want to play again tomorrow night or on the weekend?","answers":["tomorrow night","on the weekend","play again on the weekend"],"other":["I have an exam on Friday"]},
+ {"id":"roof","pre":"The walls look great.","her":"I can make the roof out of dark oak or out of stone bricks.","answers":["out of dark oak","make the roof out of stone bricks","out of stone bricks"],"other":["maybe add a window here"]}
+]
