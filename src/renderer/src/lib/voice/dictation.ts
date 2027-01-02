@@ -152,6 +152,8 @@ const HER_TAIL_MS = 3_000;
 // tail would never find them; a guess on late speakers is taken back, because
 // its clip is judged her echo (echoCheck) or brings no words.
 const QUIET_TAIL_MS = 1_000;
+// Speakers known to be late: that delay, and the room after it.
+const LATE_ROOM_MS = 600;
 // Barge-in (260705): while companion audio plays (hold), speech must clear a
 // stiffer bar than normal — echo cancellation removes most of the companion's
 // own voice from the mic, and the margin keeps the residue from
@@ -878,6 +880,8 @@ export async function createDictation(opts: {
     read: (track: MediaStreamTrack | undefined) => number | null;
     write: (track: MediaStreamTrack | undefined, db: number) => void;
   };
+  /** How late her speakers play, ms, or null (speakerDelay.ts). */
+  speakerDelayMs?: () => number | null;
   /** 270101 (T912): a mic that is already open, for a call that started
    *  without one. Used instead of opening `micDeviceId`; closed here when the
    *  rest of the setup fails. */
@@ -1208,6 +1212,8 @@ export async function createDictation(opts: {
     for (const f of preRoll) for (let i = 0; i < f.length; i += 1) f[i] = clip(f[i] * by);
     console.log(`[sei/voice] mic_gain db=${Math.round(micGain.db())}`);
   }
+  const quietTailMs = (): number =>
+    micGain.quick() ? Math.max(QUIET_TAIL_MS, (opts.speakerDelayMs?.() ?? 0) + LATE_ROOM_MS) : HER_TAIL_MS;
   type SpokenLevel = { db: number; sure: boolean };
   const preRoll: Float32Array[] = [];
   let utterance: Float32Array[] = [];
@@ -1464,7 +1470,7 @@ export async function createDictation(opts: {
         return;
       }
       if (echo) {
-        if (level) micGain.wordless(); // not the player's words either
+        if (level) micGain.echo();
         console.log(`[sei/voice] echo-gate: dropped speaker echo — "${text.slice(0, 80)}"`);
         opts.onNoWords?.();
         return;
@@ -1966,7 +1972,7 @@ export async function createDictation(opts: {
     const keep = micGain.unknown() ? QUIET_PRE_ROLL_FRAMES : PRE_ROLL_FRAMES;
     if (!micGain.unknown() || hold || opts.shareActive?.() === true) quietVoice.cut();
     else {
-      const quiet = quietVoice.note(heard, performance.now(), performance.now() - holdEndedAt < QUIET_TAIL_MS);
+      const quiet = quietVoice.note(heard, performance.now(), performance.now() - holdEndedAt < quietTailMs());
       if (quiet && micGain.quietVoice(quiet) && !inSpeech) {
         applyGain();
         for (let i = 0; i < frame.length; i += 1) frame[i] = clip(frame[i] * gain);

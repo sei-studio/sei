@@ -3509,6 +3509,7 @@ export const useVoiceStore = create<VoiceState>((set, get) => {
             read: (track) => savedMicLevel(micKeyOf(track)),
             write: (track, db) => saveMicLevel(micKeyOf(track), db),
           },
+          speakerDelayMs: () => speakers.delayMs,
           onMicFallback: () => {
             if (session !== mySession) return;
             callMicFellBack();

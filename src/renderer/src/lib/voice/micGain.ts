@@ -15,6 +15,8 @@
  *   - on a microphone nobody has been heard on yet, a VOICE that stays under
  *     the level twice within a minute (createQuietVoice). That is a guess: it
  *     opens the gate once, and without words behind it it is taken back.
+ *     Soon after her line it may be her from the speakers, so one echo verdict
+ *     ends that, and it takes three answers to be remembered.
  *     Once a player was heard on a microphone this never runs on it again, so
  *     a television in the room is not turned up for somebody who is silent.
  *
@@ -43,6 +45,9 @@ const LOUDER_DB = 6;
 /** Guesses in a row with no words behind them before it stops guessing. */
 const GUESSES = 3;
 const GUESS_WORDLESS = 2;
+/** Answers right after her line that prove a guess. One can be a scrap of her
+ *  voice from late speakers that read as somebody else's words. */
+const QUICK_ENOUGH = 3;
 
 const RUN_MS = 400;
 const RUN_WINDOW_MS = 60_000;
@@ -130,6 +135,10 @@ export function createMicGain(opts: { saved: number | null; gateScale?: number; 
   let guess: number | null = null;
   let guesses = 0;
   let wordless = 0;
+  let quickLines = 0;
+  /** Her voice was taken for a quiet player here: no more guesses so soon
+   *  after her lines. */
+  let sheIsHeard = false;
   let gain = 0;
 
   const gainFor = (db: number): number =>
@@ -157,16 +166,22 @@ export function createMicGain(opts: { saved: number | null; gateScale?: number; 
       guess = median(dbs);
       guesses += 1;
       wordless = 0;
+      quickLines = 0;
       settle();
       return gain > 0;
     },
     /** A line of the player came back with words; its own level. `sure`: long
      *  enough after her last line that it can not be her from the speakers.
-     *  One that may be only ever turns the microphone down, or proves a
-     *  guess right as it stands. */
+     *  One that may be only ever turns the microphone down; QUICK_ENOUGH of
+     *  them prove a guess right as it stands. */
     words(line: number, sure = true): void {
       const db = !sure && guess !== null ? Math.max(line, guess) : line;
       if (!sure && gainFor(db) > gain) return;
+      if (!sure && guess !== null && !levels.length) {
+        wordless = 0;
+        quickLines += 1;
+        if (quickLines < QUICK_ENOUGH) return;
+      }
       if (guess !== null) guess = db; // it was the player
       const known = levels.length ? median(levels) : null;
       levels = known !== null && db > known + LOUDER_DB ? Array<number>(ENOUGH).fill(db) : [...levels, db].slice(-KEEP);
@@ -181,6 +196,15 @@ export function createMicGain(opts: { saved: number | null; gateScale?: number; 
       guess = null;
       settle();
     },
+    /** A line was her own voice from the speakers. */
+    echo(): void {
+      if (guess === null || levels.length) return;
+      guess = null;
+      sheIsHeard = true;
+      settle();
+    },
+    /** Whether a voice soon after her line may be guessed to be the player. */
+    quick: (): boolean => !sheIsHeard,
     /** The level learned, or null. */
     level: (): number | null => (levels.length ? median(levels) : null),
   };

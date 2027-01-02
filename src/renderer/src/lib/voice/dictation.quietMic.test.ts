@@ -92,7 +92,7 @@ function vowel(n: number, rms: number, f0 = 180, offset = 0): Float32Array {
 
 const amp = (db: number): number => 10 ** (db / 20);
 
-async function rig(o: { words?: (n: number) => string; saved?: number | null; echo?: boolean } = {}) {
+async function rig(o: { words?: (n: number) => string; saved?: number | null; echo?: boolean; late?: number } = {}) {
   const r = { clips: [] as Float32Array[], heard: [] as string[], opened: 0, saved: [] as number[], share: false };
   const d: Dictation = await createDictation({
     localModel: 'none',
@@ -105,6 +105,7 @@ async function rig(o: { words?: (n: number) => string; saved?: number | null; ec
     onSpeechActive: (on) => void (r.opened += on ? 1 : 0),
     shareActive: () => r.share,
     ...(o.echo ? { echoCheck: async () => true } : {}),
+    speakerDelayMs: () => o.late ?? null,
     micLevels: { read: () => o.saved ?? null, write: (_t, db) => void r.saved.push(Math.round(db)) },
   });
   const node = nodes[nodes.length - 1];
@@ -146,14 +147,14 @@ describe('a quiet microphone', () => {
   it('a player who always answers at once is heard too', async () => {
     const { r, d, room, line } = await rig();
     room(60);
-    for (let i = 0; i < 4; i += 1) {
+    for (let i = 0; i < 6; i += 1) {
       d.setHold(true);
       room(12);
       d.setHold(false);
       room(2);
       await line(-44, 10);
     }
-    expect(r.heard).toHaveLength(3);
+    expect(r.heard).toHaveLength(5);
     expect(d.micGain().gain).toBe(14);
     expect(r.saved.at(-1)).toBe(-44);
   });
@@ -245,10 +246,23 @@ describe('what must not turn it up', () => {
       await line(-44, 14);
     }
     expect(r.opened).toBeGreaterThan(0);
-    expect(r.opened).toBeLessThanOrEqual(6);
+    expect(r.opened).toBe(1);
     expect(r.heard).toEqual([]);
     expect(r.saved).toEqual([]);
     expect(d.micGain()).toEqual({ level: null, gain: 0 });
+  });
+
+  it('her voice from speakers known to be late: not even a guess', async () => {
+    const { r, d, room, line } = await rig({ late: 2_400 });
+    room(60);
+    for (let i = 0; i < 6; i += 1) {
+      d.setHold(true);
+      room(12);
+      d.setHold(false);
+      await line(-44, 20);
+    }
+    expect(r.opened).toBe(0);
+    expect(d.micGain().gain).toBe(0);
   });
 
   it('a line judged to be her echo', async () => {

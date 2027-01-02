@@ -64,15 +64,30 @@ describe('createMicGain', () => {
     expect(g.db()).toBe(0);
   });
 
-  it('an answer right after her line proves a guess, and never turns it up further', () => {
+  it('three answers right after her lines prove a guess, and never turn it up further', () => {
     const g = createMicGain({ saved: null });
     g.quietVoice([-42, -42]);
+    g.words(-47, false);
+    g.words(-47, false);
+    expect(g.level()).toBeNull();
+    expect(g.db()).toBe(12);
     g.words(-47, false);
     expect(g.level()).toBe(-42);
     expect(g.db()).toBe(12);
     g.wordless();
     g.wordless();
     expect(g.db()).toBe(12);
+  });
+
+  it('her own voice behind a guess: taken back at once, and no quick guess again', () => {
+    const g = createMicGain({ saved: null });
+    g.quietVoice([-42, -42]);
+    g.words(-42, false); // a scrap of her that read as other words
+    g.echo();
+    expect(g.db()).toBe(0);
+    expect(g.level()).toBeNull();
+    expect(g.quick()).toBe(false);
+    expect(g.unknown()).toBe(true);
   });
 
   it('leaves out what a raised slider already gives, and a lowered one adds nothing', () => {
