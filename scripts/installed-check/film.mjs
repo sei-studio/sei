@@ -288,7 +288,11 @@ async function record(name, f) {
   try { await f(); } catch (err) { mark(`FAULT ${String(err.message).slice(0, 200)}`); }
   await sleep(500);
   mark('end');
-  if (p) { WAYS[way].stop(p); await Promise.race([gone, sleep(25_000).then(() => { note('the recorder did not end'); p.kill('SIGKILL'); })]); } else await castStop(file);
+  if (p) { WAYS[way].stop(p); let done = false, last = -1, since = 0;
+    void gone.then(() => { done = true; });
+    // It writes the file and then does not always go: ended when the file has not grown for a while.
+    await until(() => { const b = fs.existsSync(file) ? fs.statSync(file).size : 0; if (b !== last) { last = b; since = Date.now(); } return done || (b > 0 && Date.now() - since > 4000); }, 40_000);
+    if (!done) p.kill('SIGKILL'); } else await castStop(file);
   now.bytes = fs.existsSync(file) ? fs.statSync(file).size : 0;
   if (p && now.bytes) {
     const s = ff(['-i', file, '-vf', 'mpdecimate=hi=64:lo=64:frac=0', '-an', '-fps_mode', 'passthrough', '-f', 'null', '-']);
@@ -302,6 +306,28 @@ async function record(name, f) {
 
 // ---- the window
 
+/**
+ * The page at 1280x720 with two pixels for each, like on a Mac's own screen, over the whole 1920x1080 screen. Mouse positions stay in
+ * page pixels; whether they do is looked at, and if not the plain picture is used.
+ */
+let sharpOn = false;
+async function sharp(on) {
+  if (on === sharpOn) return true;
+  if (!on) { await page.send('Emulation.clearDeviceMetricsOverride'); sharpOn = false; await sleep(1500); return true; }
+  const s = await page.eval(`({ w: innerWidth, h: innerHeight })`);
+  await page.send('Emulation.setDeviceMetricsOverride', { width: 1280, height: 720, deviceScaleFactor: 2, mobile: false, scale: s.w / 1280, screenWidth: 1280, screenHeight: 720 });
+  sharpOn = true; await sleep(2500);
+  await page.eval(`(window.__at = null, addEventListener('mousemove', (e) => { window.__at = [e.clientX, e.clientY]; }, { once: true, capture: true }))`);
+  await page.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: 600, y: 120 }); await sleep(400);
+  const at = await page.eval(`window.__at`), now = await size();
+  note(`sharp: ${JSON.stringify(now)}, a move to 600,120 arrives at ${JSON.stringify(at)}`);
+  desktop('sharp');
+  if (now.w !== 1280 || !at || Math.abs(at[0] - 600) > 3) { note('sharp does not work here'); await sharp(false); return false; }
+  return true;
+}
+const display = (...a) => { const o = run(path.join(process.cwd(), 'display'), a, 20_000) ?? 'no answer'; note(o.split('\n').slice(1).join(' ')); return o; };
+/** The machine's own pointer, out of the picture at the right edge. */
+const park = () => display('park');
 const ui = (script) => run('osascript', ['-e', `tell application "System Events" to tell process "Sei" to ${script}`], 15_000);
 const size = () => page.eval(`({ w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height, d: devicePixelRatio, x: screenX, y: screenY })`);
 async function full(on) {
@@ -318,15 +344,18 @@ async function place(x, y, w, h) {
 /** The picture: as large as the screen. */
 async function fill() {
   const s = await size();
-  if (s.h >= s.sh - 2) return;
+  if (s.h >= s.sh - 2) { if (process.env.SHARP) await sharp(true); park(); return; }
   await full(true);
   const a = await size();
   if (a.h < a.sh - 2) await place(0, 0, a.sw, a.sh);
+  if (process.env.SHARP) await sharp(true);
+  park();
 }
-const windowed = async () => { const s = await size(); if (s.h >= s.sh - 2) await full(false); };
+const windowed = async () => { await sharp(false); const s = await size(); if (s.h >= s.sh - 2) await full(false); };
 
 // ---- the town
 
+const SUI = 'bbf5b66f-2f0f-4918-a953-a2cf66d5a586', LYRA = 'e4511df2-fd20-470b-9131-f8f9968e1c01', MARV = '25770cd6-a50b-409d-a7e2-6cc2026dd673';
 const STAGE = `document.querySelector('[data-island-paused]')`;
 const buildings = () => page.eval(`(() => {
   const host = ${STAGE}, canvas = host.querySelector('canvas'), e = host.islandScene.stats.engine, r = canvas.getBoundingClientRect(), d = canvas.width / r.width;
@@ -369,6 +398,7 @@ async function walkSomewhere(from) {
   const e = await me();
   mark(`the figure stands at ${e.x?.toFixed(1)}, ${e.y?.toFixed(1)}`);
 }
+const rest = async () => { const s = await size(); await glide(s.w * 0.24, s.h * 0.9, 300); };
 const still = async () => { await until(() => page.eval(`(() => { const s = ${STAGE}?.islandScene, e = s?.stats.engine; return !!s && !s.glide && [...s.figures.values()].every(Boolean); })()`).catch(() => false), 20_000); };
 async function home() {
   for (let i = 0; i < 4; i++) {
@@ -393,14 +423,19 @@ async function visit(name, label, hold) {
   if (now) mark(`${label} closed: back in the town`);
   await sleep(hold > 1500 ? 900 : 300);
 }
-const season = async (s) => { await page.eval(`window.sei.islandDesktop.set({ season: '${s}' })`); };
+const season = (s) => page.eval(`(localStorage.setItem('sei.islandSeason', '${s}'), window.sei.islandDesktop.set({ season: '${s}' }))`);
+const snow = (on) => page.eval(`${STAGE}.islandScene.setWinter(${on})`);
 
 const SEGMENTS = {
   async 'm1-town'() {
-    await fill(); await home(); await still(); await pointer(true);
+    await fill(); await home(); await still(); await pointer(true); await rest();
     await record(nameOf('m1-town'), async () => {
       mark('the town at rest');
-      await sleep(8000);
+      await sleep(1200);
+      for (const [who, name, to] of [[SUI, 'Sui', 'bridge'], [MARV, 'Marv', 'campfire'], [LYRA, 'Lyra', 'jetty']]) {
+        await page.eval(`void ${STAGE}.islandScene.walk('${who}', '${to}')`).catch((e) => mark(`${name} did not go: ${e.message}`)); mark(`${name} walks to the ${to} (sent by the script)`); await sleep(1900);
+      }
+      await sleep(1800);
       await walkSomewhere(); await sleep(700);
       await walkSomewhere(); await sleep(900);
       await clickOn(q('[data-key="view"]')); mark('view angle: flat'); await sleep(3200);
@@ -420,21 +455,21 @@ const SEGMENTS = {
       const o = await openNow(); note(`${n}: ${o}`); await home(); await clear();
       if (/^page/.test(o ?? '')) { list.push([n, "a companion's house"]); break; }
     }
-    await sleep(1500);
+    await rest(); await sleep(1200);
     await record(nameOf('m2-places'), async () => { mark('the town'); await sleep(1500); for (const [n, l] of list) await visit(n, l, 2700); await sleep(1200); });
   },
   async 'm3-desktop'() {
     await windowed(); await home();
     const s = await size(); const w = Math.min(1180, s.sw - 120), h = Math.min(720, s.sh - 130);
     await place(Math.round((s.sw - w) / 2), Math.round((s.sh - h) / 2) - 10, w, h);
-    await still(); await pointer(true);
+    await still(); await pointer(true); await rest(); park();
     await record(nameOf('m3-desktop'), async () => {
       mark('the app window on the plain desktop'); await sleep(2500);
       await clickOn(q('[data-key="desktop"]')); mark('pressed: island on the desktop');
       await until(async () => (await desk()).state === 'on', 40_000, 100); mark(`state ${(await desk()).state}`);
       await sleep(3500);
       if (ui('set value of attribute "AXMinimized" of window 1 to true') === null) { ui('set visible to false'); mark('hidden (could not be minimized)'); } else mark('window minimized: the island lies behind the icons');
-      await sleep(13_000);
+      await sleep(19_000);
       if (ui('set value of attribute "AXMinimized" of window 1 to false') === null) run('open', ['-a', APP]); mark('the window is back'); await sleep(2500);
       await clickOn(q('[data-key="desktop"]')); mark('pressed: off');
       await until(async () => (await desk()).state === 'off', 20_000, 100); mark(`state ${(await desk()).state}`); await sleep(2000);
@@ -445,15 +480,16 @@ const SEGMENTS = {
   async 'm4-daynight'() {
     await fill(); await home(); await still(); await pointer(false);
     const time = (t) => page.eval(`${STAGE}.islandScene.setTime('${t}')`);
-    await season('green'); await sleep(6000); await time('day'); await sleep(1500);
+    await snow(false); await sleep(4000); await snow(true); await sleep(4000); await snow(false); await sleep(4000); await time('day'); await sleep(1500);
     await record(nameOf('m4-daynight'), async () => {
       mark('green season, day'); await sleep(5000);
       await time('night'); mark('evening falls: green, night'); await sleep(6000);
       await time('day'); mark('morning'); await sleep(3000);
-      await season('winter'); mark('winter asked for'); await sleep(7000);
+      await snow(true); mark('snow'); await sleep(5000);
       await time('night'); mark('winter night'); await sleep(6000);
-      await time('day'); mark('winter day'); await sleep(3000);
+      await time('day'); mark('winter day'); await sleep(2500);
     });
+    await snow(process.env.SEASON === 'winter');
   },
   async 'm5-idle'() {
     await fill(); await home(); await still(); await pointer(false);
@@ -465,8 +501,11 @@ const SEGMENTS = {
       mark('nobody has touched it for almost five minutes');
       const on = await until(() => page.eval(`/idle/i.test(document.querySelector('[data-island-paused]').className.replace(/stage/gi, '').replace(/_?Idle_stage/gi, '')) || !!${STAGE}.islandScene.idle`).catch(() => null), 15_000, 200);
       mark(`idle camera ${on ? 'on' : 'not seen by the script'}`);
-      await sleep(33_000);
+      await sleep(66_000);
     });
+    // The same camera with shorter moves, so that one short film shows several of them.
+    await page.eval(`${STAGE}.islandScene.setIdle({ seconds: 9, quiet: () => 0, ended: () => {} })`);
+    await record(nameOf('m5b-idle-short'), async () => { mark('moves of nine seconds instead of thirty'); await sleep(50_000); });
   },
   async 'm6-sizes'() {
     await windowed(); await home();
@@ -490,40 +529,33 @@ async function main() {
   await sleep(2500);
   check('first start', await onboard());
   await sleep(2000); await clear();
-  for (const id of ['e4511df2-fd20-470b-9131-f8f9968e1c01', '25770cd6-a50b-409d-a7e2-6cc2026dd673'])
+  for (const id of [LYRA, MARV])
     note(`a companion moves in: ${await page.eval(`window.sei.charsAddToLibrary('${id}').then(() => 'yes', (e) => 'no: ' + e.message)`)}`);
   check('island', await toIsland());
   check('town', await town(60_000));
   await sleep(2500);
   await press(q('[data-tour-skip]'), 6000);
   await sleep(1000);
+  await season(process.env.SEASON);
   await quit('set up');
+  // "Moved in" was seen: the signs over their houses would be in every picture.
+  const cfgFile = path.join(DATA, 'profiles/local/config.json'), cfg = JSON.parse(fs.readFileSync(cfgFile, 'utf8'));
+  cfg.island_seen = { ...cfg.island_seen, tour: 'done', homes: [...new Set([...(cfg.island_seen?.homes ?? []), SUI, LYRA, MARV])] };
+  fs.writeFileSync(cfgFile, JSON.stringify(cfg));
 
   page = null;
   await start('second start'); await sleep(1500);
   page.on = page.on ?? {};
   await press(byText(['Use my own API key']), 6000);
   check('town again', await town(60_000));
-  await season(process.env.SEASON);
   await sleep(6000); await clear();
   note(`people: ${JSON.stringify(await page.eval(`[...document.querySelectorAll('[data-key^="face:"]')].map((b) => b.innerText.trim())`))} ${JSON.stringify(await me())}`);
   note(`desktop: ${JSON.stringify(await size())}`);
   await fill(); await still(); await pointer(true);
   note(`pictures a second, not recording: ${JSON.stringify(await fpsOfPage())}`);
 
-  // The trial
-  const tried = {};
-  for (const w of ['screencapture', 'avfoundation', 'cast']) {
-    way = w;
-    try {
-      const r = await record(`trial-${w}-${PART}`, async () => { const f = fpsOfPage(); const s = await size(); for (let i = 0; i < 3; i++) { await glide(s.w * 0.3, s.h * 0.6, 900); await glide(s.w * 0.7, s.h * 0.4, 900); } note(`pictures a second while recording with ${w}: ${JSON.stringify(await f)}`); });
-      tried[w] = r.fps ?? 0;
-    } catch (err) { note(`${w}: ${err.message}`); tried[w] = 0; now = null; }
-  }
-  note(`trial: ${JSON.stringify(tried)}`);
-  way = (process.env.WAY || null) ?? (Math.max(tried.screencapture, tried.avfoundation) < 5 ? 'cast' : tried.avfoundation > tried.screencapture * 1.1 ? 'avfoundation' : 'screencapture');
-  note(`recording with ${way}`);
   for (const s of process.env.SEGMENTS.split(' ')) {
+    if (s.startsWith('mode:')) { await windowed(); display(s.slice(5)); await sleep(3000); continue; }
     try { await SEGMENTS[s](); } catch (err) { now = null; note(`${s}: ${String(err.stack ?? err).slice(0, 400)}`); desktop(`${s}-fault`); }
   }
   desktop('last');
