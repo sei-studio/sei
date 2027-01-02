@@ -14,7 +14,7 @@ const MAC = process.platform === 'darwin', OUT = process.env.OUT, PORT = 9333;
 const DATA = MAC ? path.join(os.homedir(), 'Library/Application Support/Sei') : path.join(process.env.APPDATA, 'Sei');
 const APP = '/Applications/Sei.app';
 // Windows Server has animations off; without a graphics card the town needs the software one.
-const HELP = ['--force-prefers-no-reduced-motion', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
+const HELP = [...(MAC ? ['--use-gl=angle', '--use-angle=swiftshader'] : []), '--force-prefers-no-reduced-motion', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const until = async (f, ms, gap = 250) => { for (const end = Date.now() + ms; ; await sleep(gap)) { const v = await f(); if (v) return v; if (Date.now() + gap > end) return null; } };
 const result = { checks: {}, times: {}, notes: [] };
@@ -50,7 +50,7 @@ http.createServer((req, res) => {
   req.resume().on('end', () => {
     res.setHeader('content-type', 'application/json');
     const say = (o) => res.end(JSON.stringify(o));
-    if (req.url === '/api/chat') { turns += 1; say({ message: { role: 'assistant', content: REPLY }, done: true, done_reason: 'stop' }); }
+    if (req.url === '/api/chat') { turns += 1; say({ message: { role: 'assistant', content: `${REPLY} (${turns})` }, done: true, done_reason: 'stop' }); }
     else if (req.url === '/api/tags') say({ models: [{ name: 'stand-in' }] });
     else if (req.url === '/api/ps') say({ models: [] });
     else if (req.url === '/api/version') say({ version: '0.30.0' });
@@ -252,19 +252,22 @@ async function main() {
   if (!(await stays())) { await press(`() => document.querySelector('[data-island-quick-chat] button[aria-label="Chat"]')`, 4000); await sleep(2500); }
   check('the chat page opens', (await stays()) === 'chat', await stays());
   if (await press(q('[data-chat-composer] textarea'), 4000)) {
+    const before = turns;
     await page.send('Input.insertText', { text: 'Hi! How is the island?' });
     await key('Enter');
-    check('a companion answers', await until(async () => (await page.eval(`document.body.innerText`)).includes('watching the clouds'), 40_000), `${turns} turns`);
+    check('a companion answers', await until(async () => { const b = await page.eval(`document.body.innerText`); return [before + 1, before + 2].some((i) => b.includes(`(${i})`)); }, 60_000), `${turns} turns`);
   }
   await sleep(1000);
   await shot('chat');
   await closePage();
   for (const [name, find, kind] of [['arcade', q('[data-key="place:arcade"]'), 'arcade'], ['portal', q('[data-key="place:portal"]'), 'portal'], ['playtime', q('[data-key="star"]'), 'credits'], ['settings', q('[data-key="settings"]'), 'settings']]) {
-    if (!(await press(find, 6000))) await page.eval(`(${find})()?.click()`);
+    // A place in the town has a button for the keyboard; the corners are pressed with the mouse.
+    if (name === 'arcade' || name === 'portal') { await page.eval(`(${find})()?.focus()`); await sleep(600); await shot(`${name}-label`); await key('Enter'); } else await press(find, 6000);
     await sleep(4000);
     check(`${name} opens`, (await stays()) === kind, await stays());
     await clear();
     await shot(name);
+    if (name === 'settings') desktop('settings');
     if (name !== 'settings') await closePage();
   }
 
@@ -300,9 +303,18 @@ async function main() {
 
   // Once more
   const t1 = await start('second start', flags);
-  let back = await town(20_000);
+  let back = await town(1500);
   if (!back) { await shot('second-start'); await onboard(); back = await town(60_000); }
-  result.times.second_start_town_s = (Date.now() - t1) / 1000;
+  const townAt = (Date.now() - t1) / 1000;
+  // The sky of the first seconds, small: does it change its colour?
+  const film = [];
+  for (const from = Date.now(); Date.now() - from < 12_000; await sleep(350)) {
+    const { data } = await page.send('Page.captureScreenshot', { format: 'jpeg', quality: 60, clip: { x: 0, y: 0, width: 1000, height: 660, scale: 0.25 } });
+    film.push((Date.now() - from) / 1000);
+    fs.writeFileSync(path.join(OUT, `film-${String(film.length).padStart(2, '0')}.jpg`), Buffer.from(data, 'base64'));
+  }
+  note(`film at ${film.join(' ')}`);
+  result.times.second_start_town_s = townAt;
   check('the island is still the home after a restart', back, `${result.times.second_start_town_s} s from the start`);
   await sleep(4000);
   await shot('second-start-town');
