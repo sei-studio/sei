@@ -1,0 +1,121 @@
+name: Island installed check
+
+# Installs the signed island test build (a draft release) the normal way on a
+# real Mac and a real Windows, and drives the installed app as a new player
+# without an account. Only downloads; nothing is built, signed or published.
+on:
+  push:
+    branches: ['ci/island-installed']
+
+permissions:
+  contents: write # a draft release cannot be read with less; the job only downloads
+
+concurrency:
+  group: island-installed-check
+  cancel-in-progress: true
+
+env:
+  TAG: v0.7.7-island.2
+
+jobs:
+  installed:
+    name: installed (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: mac-arm64, os: macos-15, asset: Sei-mac-arm64.dmg }
+          - { name: mac-x64, os: macos-15-intel, asset: Sei-mac-x64.dmg }
+          - { name: win-x64, os: windows-2022, asset: Sei-win-x64.exe }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    env:
+      OUT: ${{ github.workspace }}/out
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/installed-check
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+
+      - name: Download, and the same file as in the release
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p "$OUT" dl
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -p '${{ matrix.asset }}' -D dl
+          want=$(gh release view "$TAG" -R "$GITHUB_REPOSITORY" --json assets --jq '.assets[]|select(.name=="${{ matrix.asset }}")|.digest')
+          got="sha256:$(node -e 'const h=require("crypto").createHash("sha256");h.update(require("fs").readFileSync(process.argv[1]));console.log(h.digest("hex"))' "dl/${{ matrix.asset }}")"
+          [ "$want" = "$got" ] && echo "digest: same" || { echo "::error::digest differs"; exit 1; }
+
+      # Only yes or no: names and ids of the certificate stay out of the log.
+      - name: Check and install (macOS)
+        if: runner.os == 'macOS'
+        timeout-minutes: 6
+        run: |
+          yn() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "$what: yes"; else echo "$what: NO"; fi; }
+          dmg="dl/${{ matrix.asset }}"
+          # What a browser writes on a download, so that Gatekeeper looks at it.
+          mark="$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
+          xattr -w com.apple.quarantine "0083;$mark" "$dmg"
+          {
+            yn "dmg accepted (open)" spctl -a -t open --context context:primary-signature "$dmg"
+            yn "dmg accepted (install)" spctl -a -t install "$dmg"
+            yn "dmg ticket stapled" xcrun stapler validate "$dmg"
+            mkdir mnt && hdiutil attach "$dmg" -nobrowse -readonly -mountpoint mnt >/dev/null && echo "dmg opens: yes"
+            cp -R mnt/Sei.app /Applications/
+            hdiutil detach mnt >/dev/null
+            app=/Applications/Sei.app
+            xattr -w com.apple.quarantine "0083;$mark" "$app"
+            yn "app accepted (exec, quarantined)" spctl -a -t exec "$app"
+            spctl -a -vv -t exec "$app" 2>&1 | grep -q 'source=Notarized Developer ID' && echo "app notarized: yes" || echo "app notarized: NO"
+            yn "app signature valid (deep, strict)" codesign --verify --deep --strict "$app"
+            yn "app ticket stapled" xcrun stapler validate "$app"
+            echo "version: $(defaults read $app/Contents/Info CFBundleShortVersionString)"
+            echo "arch: $(lipo -archs $app/Contents/MacOS/Sei) on $(uname -m), macOS $(sw_vers -productVersion)"
+          } | tee "$OUT/install.txt"
+          # The question "downloaded from the Internet, open it?" cannot be answered here: marked as answered.
+          xattr -w com.apple.quarantine "00c3;$mark" "$app"
+
+      - name: Check and install (Windows)
+        if: runner.os == 'Windows'
+        timeout-minutes: 6
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'dl/${{ matrix.asset }}'
+          $dir = Join-Path $env:LOCALAPPDATA 'Programs\sei'
+          $out = @("installer signature: $((Get-AuthenticodeSignature $exe).Status)")
+          $t = Get-Date
+          $p = Start-Process $exe -ArgumentList '/S' -PassThru
+          if (-not $p.WaitForExit(240000)) { Write-Output '::error::the installer does not end'; exit 1 }
+          $out += "installer exit code: $($p.ExitCode), $([int]((Get-Date) - $t).TotalSeconds) s"
+          $app = Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter Sei.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $app) { Write-Output '::error::Sei.exe is not there'; exit 1 }
+          $out += "app signature: $((Get-AuthenticodeSignature $app.FullName).Status)"
+          $out += "version: $($app.VersionInfo.ProductVersion)"
+          $out += "start menu entry: $([bool](Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu" -Recurse -Filter 'Sei*.lnk'))"
+          $out | Tee-Object "$env:OUT/install.txt"
+          "SEI_EXE=$($app.FullName)" | Add-Content $env:GITHUB_ENV
+
+      - name: The analytics hosts lead to this machine
+        run: |
+          if [ "$RUNNER_OS" = Windows ]; then h=/c/Windows/System32/drivers/etc/hosts; w() { cat >> "$h"; }; else h=/etc/hosts; w() { sudo tee -a "$h" >/dev/null; }; fi
+          for n in us.i.posthog.com us-assets.i.posthog.com eu.i.posthog.com us.posthog.com eu.posthog.com app.posthog.com; do printf '127.0.0.1 %s\n::1 %s\n' $n $n; done | w
+          if [ "$RUNNER_OS" = Windows ]; then ipconfig //flushdns >/dev/null; else sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; fi
+
+      - name: Drive the installed app
+        timeout-minutes: 18
+        run: node scripts/installed-check/drive.mjs
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-${{ matrix.name }}
+          path: out
+          retention-days: 3
