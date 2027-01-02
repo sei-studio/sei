@@ -452,23 +452,23 @@ img.youFace {
   visibility: visible;
 }
 
-.town[data-labels] .small:not([aria-pressed]) {
+.town[data-labels] .small:not([data-key='help']) {
   width: auto;
   height: auto;
   min-width: 40px;
   flex-direction: column;
 }
 
-.town[data-labels] .small:not([aria-pressed]) svg {
+.town[data-labels] .small:not([data-key='help']) svg {
   margin: 5px 0;
 }
 
-.town[data-labels] .small:not([aria-pressed]) > .tip {
+.town[data-labels] .small:not([data-key='help']) > .tip {
   position: static;
   visibility: visible;
 }
 
-.town[data-labels] .small[aria-pressed] > .tip {
+.town[data-labels] .small[data-key='help'] > .tip {
   visibility: hidden;
 }
 
