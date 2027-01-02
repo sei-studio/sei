@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Crowd } from '../crowd';
 import type { Engine } from '../engine';
 import { IdleShow, type Stage } from './show';
+import { uvOf } from './timeline';
 import { IDLE_AFTER, IdleWatch } from './watch';
 
 /** A window that only passes events on, and the app behind it, which hears what the watch lets through. */
@@ -202,6 +203,18 @@ describe('the view of the player', () => {
     show.end();
     expect(paint).toHaveBeenCalledTimes(1); // the last picture, which fades away
     expect(e).toMatchObject({ yaw: -45, k: 2, pan: [1.234, -0.5] });
+    vi.unstubAllGlobals();
+  });
+  it('does not jump when a large window starts closer than the camera does', () => {
+    vi.stubGlobal('document', { createElement: () => ({ getContext: () => null }) });
+    // engine.ts: the whole town stands lower in the window, and while the camera glides it is seen whole a step further out.
+    const e = { yaw: -45, k: 2, pan: [0, 0] as [number, number], cw: 2400, ch: 1322, glides: false, get fit() { return this.glides ? 1 : 2; }, most: 3, get low() { return this.k > this.fit ? 0 : 40; }, dirty: false, cam: [1, 0, 1], origin: [7.75, 6.5, 500, 300], reach: () => [-500, 500, -350, 250], look: () => () => ({ id: 255, depth: 99 }), level(k: number) { this.k = k; } };
+    const middle = (): number => uvOf(e.pan, e.yaw)[1] - e.low, before = middle();
+    const show = new IdleShow({ canvas: {} as HTMLCanvasElement, engine: e as unknown as Engine, crowd: { all: new Map() } as unknown as Crowd, grown: () => [], paint: vi.fn() } satisfies Stage, { seed: 3 });
+    expect((show as unknown as { round: { at: number[] } }).round.at[1]).toBeCloseTo(before, 6);
+    show.step(1 / 30);
+    show.end();
+    expect([e.k, middle()]).toEqual([2, before]);
     vi.unstubAllGlobals();
   });
 });
