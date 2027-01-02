@@ -199,4 +199,8 @@ export const ZH_GAMES: Record<string, string> = {
   'Your companion can watch you play {game}': '你的伙伴可以看你玩 {game}',
   'Your companion can watch you play it': '你的伙伴可以看你玩这款游戏',
   'Share your screen': '共享屏幕',
+  'Your companion can already watch you play {game} and talk along.':
+    '你的伙伴现在就可以看你玩 {game}，边看边陪你聊。',
+  'Your companion can already watch you play it and talk along.':
+    '你的伙伴现在就可以看你玩这款游戏，边看边陪你聊。',
 };

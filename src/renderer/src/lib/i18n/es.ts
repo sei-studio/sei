@@ -2502,6 +2502,8 @@ export const ES: Record<string, string> = {
   "Your companion can watch you play {game}": "Tu compi puede verte jugar a {game}",
   "Your companion can watch you play it": "Tu compi puede verte jugar",
   "Share your screen": "Compartir tu pantalla",
+  "Your companion can already watch you play {game} and talk along.": "Tu compi ya puede verte jugar a {game} y charlar contigo.",
+  "Your companion can already watch you play it and talk along.": "Tu compi ya puede verte jugar y charlar contigo.",
   // ── profile Overview + one-page settings (product call 261110) ──
   "Companion profile": "Perfil del compi",
   "Custom image": "Imagen personalizada",

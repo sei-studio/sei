@@ -2025,6 +2025,8 @@ export const IT: Record<string, string> = {
   "Your companion can watch you play {game}": "Il personaggio può guardarti giocare a {game}",
   "Your companion can watch you play it": "Il personaggio può guardarti giocare",
   "Share your screen": "Condividi lo schermo",
+  "Your companion can already watch you play {game} and talk along.": "Il personaggio può già guardarti giocare a {game} e chiacchierare con te.",
+  "Your companion can already watch you play it and talk along.": "Il personaggio può già guardarti giocare e chiacchierare con te.",
   "Furniture": "Arredi",
   // 261119: WorldLink Misc (wallpaper widgets) and Lighting.
   "System": "Sistema",
