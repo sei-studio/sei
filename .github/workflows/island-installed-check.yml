@@ -16,6 +16,7 @@ concurrency:
 
 env:
   TAG: v0.7.7-island.2
+  SINK_NAMES: us.i.posthog.com us-assets.i.posthog.com eu.i.posthog.com us.posthog.com eu.posthog.com app.posthog.com
 
 jobs:
   installed:
@@ -60,7 +61,7 @@ jobs:
         timeout-minutes: 6
         run: |
           yn() { local what=$1; shift; if "$@" >/dev/null 2>&1; then echo "$what: yes"; else echo "$what: NO"; fi; }
-          dmg="dl/${{ matrix.asset }}"
+          dmg="dl/${{ matrix.asset }}"; app=/Applications/Sei.app
           # What a browser writes on a download, so that Gatekeeper looks at it.
           mark="$(printf '%x' "$(date +%s)");Safari;$(uuidgen)"
           xattr -w com.apple.quarantine "0083;$mark" "$dmg"
@@ -71,7 +72,6 @@ jobs:
             mkdir mnt && hdiutil attach "$dmg" -nobrowse -readonly -mountpoint mnt >/dev/null && echo "dmg opens: yes"
             cp -R mnt/Sei.app /Applications/
             hdiutil detach mnt >/dev/null
-            app=/Applications/Sei.app
             xattr -w com.apple.quarantine "0083;$mark" "$app"
             yn "app accepted (exec, quarantined)" spctl -a -t exec "$app"
             spctl -a -vv -t exec "$app" 2>&1 | grep -q 'source=Notarized Developer ID' && echo "app notarized: yes" || echo "app notarized: NO"
@@ -106,7 +106,7 @@ jobs:
       - name: The analytics hosts lead to this machine
         run: |
           if [ "$RUNNER_OS" = Windows ]; then h=/c/Windows/System32/drivers/etc/hosts; w() { cat >> "$h"; }; else h=/etc/hosts; w() { sudo tee -a "$h" >/dev/null; }; fi
-          for n in us.i.posthog.com us-assets.i.posthog.com eu.i.posthog.com us.posthog.com eu.posthog.com app.posthog.com; do printf '127.0.0.1 %s\n::1 %s\n' $n $n; done | w
+          for n in $SINK_NAMES; do printf '127.0.0.1 %s\n::1 %s\n' $n $n; done | w
           if [ "$RUNNER_OS" = Windows ]; then ipconfig //flushdns >/dev/null; else sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; fi
 
       - name: Drive the installed app

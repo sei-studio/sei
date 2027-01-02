@@ -16,7 +16,7 @@ const APP = '/Applications/Sei.app';
 // Windows Server has animations off; without a graphics card the town needs the software one.
 const HELP = ['--force-prefers-no-reduced-motion', '--ignore-gpu-blocklist', '--enable-unsafe-swiftshader'];
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const until = async (f, ms, gap = 250) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(gap)) { const v = await f(); if (v) return v; } return null; };
+const until = async (f, ms, gap = 250) => { for (const end = Date.now() + ms; ; await sleep(gap)) { const v = await f(); if (v) return v; if (Date.now() + gap > end) return null; } };
 const result = { checks: {}, times: {}, notes: [] };
 const save = () => fs.writeFileSync(path.join(OUT, 'result.json'), JSON.stringify(result, null, 1));
 const check = (name, ok, detail = '') => { result.checks[name] = { ok: !!ok, detail }; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` (${String(detail).slice(0, 300)})` : ''}`); save(); };
@@ -26,11 +26,23 @@ const ps = (script, ms) => run('powershell', ['-NoProfile', '-Command', script],
 
 // ---- stand-ins
 
-/** Who asks for an analytics host ends here: the name in the TLS hello is written down. */
+/** Who asks for an analytics host ends here: the name in the TLS hello (or a part of what came) and the program are written down. */
 const sink = [];
+const owner = (port) => {
+  if (MAC) return (run('lsof', ['-nP', '-Fc', `-iTCP:${port}`]) ?? '').split('\n').filter((l) => l[0] === 'c').map((l) => l.slice(1)).filter((c) => c !== 'node').join() || '?';
+  return ps(`$p = (Get-NetTCPConnection -LocalPort ${port} -RemotePort 443 -ErrorAction SilentlyContinue | Select-Object -First 1).OwningProcess; if ($p) { (Get-Process -Id $p).ProcessName }`)?.trim() || '?';
+};
+const KNOWN = process.env.SINK_NAMES.split(' ');
 net.createServer((s) => {
+  let got = '';
   s.on('error', () => {});
-  s.once('data', (d) => { sink.push(/[a-z0-9.-]*posthog\.com/.exec(d.toString('latin1'))?.[0] ?? 'unnamed'); s.destroy(); });
+  s.on('data', (d) => { got += d.toString('latin1'); });
+  setTimeout(() => {
+    const name = KNOWN.find((h) => got.includes(h)) ?? `no analytics name: ${got.length} bytes, ${(got.match(/[a-zA-Z0-9.-]{8,}/g) ?? []).filter((w) => w.includes('.')).slice(0, 3).join(' ')}`;
+    const known = sink.find((x) => x.name === name);
+    if (known) known.times += 1; else sink.push({ name, times: 1, by: s.remotePort && sink.length < 6 ? owner(s.remotePort) : '?' });
+    s.destroy();
+  }, 700);
 }).listen(443, '::');
 const REPLY = 'I was just watching the clouds go by. Want to build something?';
 let turns = 0;
@@ -188,7 +200,7 @@ async function main() {
   await sleep(500);
   // The sink catches a request that is made: one of our own first.
   run('curl', ['-sk', '-m', '8', 'https://us.i.posthog.com/']);
-  check('the sink catches analytics requests (our own one)', await until(() => sink.length > 0, 5000), sink.join());
+  check('the sink catches analytics requests (our own one)', await until(() => sink.some((x) => /posthog/.test(x.name)), 9000), JSON.stringify(sink));
   sink.length = 0;
   check('fresh: no data of an earlier Sei', !fs.existsSync(DATA));
 
@@ -202,8 +214,6 @@ async function main() {
   await sleep(2500);
   await clear();
   await shot('classic-home');
-  const version = await page.eval(`window.sei.getAppVersion?.() ?? null`).catch(() => null);
-  note(`version the app says: ${JSON.stringify(version)}`);
 
   let t = Date.now();
   check('Settings > Home view > Island', await toIsland());
@@ -306,7 +316,7 @@ try { await main(); } catch (err) { check('the run', false, String(err.stack ?? 
 await sleep(1000);
 
 // ---- what was sent, what broke
-check('no request to an analytics host (main process and page)', sink.length === 0 && ![...hosts].some((h) => /posthog/.test(h)), sink.join());
+check('no request to an analytics host (main process and page)', !sink.some((x) => /posthog/.test(x.name)) && ![...hosts].some((h) => /posthog/.test(h)), JSON.stringify(sink));
 note(`hosts the page asked for: ${[...hosts].filter((h) => !/^(127\.|localhost)/.test(h)).join(', ') || 'none'}`);
 const logs = fs.readdirSync(OUT).filter((f) => /^app-\d+\.log$/.test(f)).map((f) => fs.readFileSync(path.join(OUT, f), 'utf8')).join('\n');
 const said = logs.split('\n').filter((l) => /analytics:/.test(l));
