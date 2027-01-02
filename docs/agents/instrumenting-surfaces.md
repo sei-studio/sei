@@ -1267,7 +1267,8 @@ that stayed empty. `second_try` says the one extra try was `empty` or `failed`;
 absent = there was none (refused size, no time left, Ollama, Anthropic). One that
 the second try saved is only in the local log. `model_id` is there since 0.7.5;
 OpenRouter ids, which were all `custom`, are sent once OpenRouter's public
-catalogue knows them. `llm_provider: openai` with a `deepseek` `model_id` is a
+catalogue knows them. At an address the player set, a name that is not made of
+public parts is `custom`. `llm_provider: openai` with a `deepseek` `model_id` is a
 custom address. Same date: reply_latency `input_tokens` no longer includes
 cached tokens off Anthropic.
 

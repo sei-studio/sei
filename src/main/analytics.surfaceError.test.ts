@@ -35,6 +35,7 @@ vi.mock('./apiKeyStore', () => ({
   onAiBackendKindChanged: vi.fn(),
 }));
 
+import { callWithRoom } from '../bot/brain/llm/thinkingRoom.js';
 import {
   initAnalytics,
   captureSurfaceError,
@@ -131,6 +132,39 @@ describe('surface_error model_id (261221, T759)', () => {
     noteAnalyticsConfig({ provider: 'ollama', provider_config: { ollama: { model: 'my-girlfriend:latest' } } });
     capture('surface_error', { surface: 'chat', error_class: 'unknown' });
     expect(lastCall().properties.model_id).toBe('custom');
+  });
+
+  it.each([
+    ['deepseek-v4.1-flash', 'deepseek-v4.1-flash'],
+    ['gpt-5.4-mini', 'gpt-5.4-mini'],
+    ['qwen3.8-32b-instruct', 'qwen3.8-32b-instruct'],
+    ['my-girlfriend', 'custom'],
+    ['deepseek-sarah', 'custom'],
+    ['gpt-5-sarah', 'custom'],
+  ])('at an address the player set, %s is sent as %s (T815)', (model, sent) => {
+    noteAnalyticsConfig({ provider: 'openai', provider_config: { openai: { model, base_url: 'https://gateway.example/v1' } } });
+    captureSurfaceError('backseat', 'empty_at_limit', 'c1', { second_try: 'empty' });
+    expect(lastCall().properties).toMatchObject({ model_id: sent, llm_provider: 'openai', second_try: 'empty' });
+  });
+
+  it('an OpenRouter model is named once the public catalogue has it, never before (T815)', async () => {
+    const model = 'minimax/minimax-m2.7';
+    const sent = (m: string): unknown => {
+      noteAnalyticsConfig({ provider: 'openrouter', provider_config: { openrouter: { model: m } } });
+      captureSurfaceError('chat', 'empty_at_limit');
+      return lastCall().properties.model_id;
+    };
+    expect(sent(model)).toBe('custom');
+    const ask = (m: string) =>
+      callWithRoom(
+        { kind: 'openrouter', baseUrl: 'https://openrouter.ai/api/v1', model: m, maxTokens: 200, timeoutMs: 9000,
+          fetchImpl: (async () => (m === model ? Response.json({ data: { id: m, reasoning: { mandatory: true } } }) : new Response('', { status: 404 }))) as typeof fetch },
+        async () => ({ text: 'hi', toolUses: [], stopReason: 'stop', usage: {} }),
+      );
+    await ask(model);
+    await ask('sarah/my-model');
+    await vi.waitFor(() => expect(sent(model)).toBe(model));
+    expect(sent('sarah/my-model')).toBe('custom');
   });
 
   it('the default model when none is stored; other events do not carry it', () => {

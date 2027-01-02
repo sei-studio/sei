@@ -177,6 +177,10 @@ export interface SurfaceModelProps {
   model_remapped: boolean;
 }
 
+/** A vendor's model family followed by nothing but versions, sizes, dates and the usual variant words. */
+const PUBLIC_NAME_RE =
+  /^(gpt|o\d|deepseek|gemini|claude|grok|qwen|glm|minimax|kimi|mistral|llama|gemma|sonar)(\d+(\.\d+)*[a-z]?)?(-([vkmr]?\d+(\.\d+)*[a-z]?|oss|flash|lite|pro|mini|nano|max|plus|turbo|chat|reasoner|coder|instruct|preview|latest|fast|large|medium|small|luna|opus|sonnet|haiku|it))*$/;
+
 /**
  * 261221 (T759): the model id for `surface_error`. Before this only
  * mc_session_actions carried one, so "which model are the failing chat users
@@ -205,9 +209,15 @@ export function surfaceModelProps(
   const base = (entry as { base_url?: unknown } | null | undefined)?.base_url;
   const r = resolveRetiredModel(provider, stored, { baseURL: typeof base === 'string' ? base.trim() : null });
   const kind = provider === 'ollama' ? 'ollama' : provider === 'chatgpt' ? 'chatgpt' : 'byok';
+  // T815: OpenRouter paths can name a user, so only an id its public catalogue
+  // has. At an address the player set, the name can be their own too.
+  const ownAddress = kind === 'byok' && typeof base === 'string' && base.trim() !== '';
+  const id =
+    provider === 'openrouter' && isPublicOpenRouterModel(r.model) ? r.model
+    : ownAddress && !PUBLIC_NAME_RE.test(r.model) ? 'custom'
+    : reportableModelId(kind, provider, r.model.slice(0, 80));
   return {
-    // OpenRouter paths can name a user, so only an id its public catalogue has (T815).
-    model_id: provider === 'openrouter' && isPublicOpenRouterModel(r.model) ? r.model : reportableModelId(kind, provider, r.model.slice(0, 80)),
+    model_id: id,
     model_remapped: r.retiredFrom !== null,
   };
 }
