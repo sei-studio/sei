@@ -24,11 +24,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: mac-arm64, os: macos-15, asset: Sei-mac-arm64.dmg }
-          - { name: mac-x64, os: macos-15-intel, asset: Sei-mac-x64.dmg }
-          - { name: win-x64, os: windows-2022, asset: Sei-win-x64.exe }
-          # The first screen of a published version, to tell what is not new in the island build.
-          - { name: mac-x64-published, os: macos-15-intel, asset: Sei-mac-x64.dmg, tag: v0.7.6-beta.8 }
+          - { name: film-a, os: macos-15, asset: Sei-mac-arm64.dmg, modes: '1920x1080 1680x1050 1600x900 1440x900 1280x720 1280x800', season: winter, segments: 'm1-town m2-places m6-sizes' }
+          - { name: film-b, os: macos-15, asset: Sei-mac-arm64.dmg, modes: '1280x720@2x 1280x800@2x 1440x900@2x 1280x720 1280x800 1920x1080', season: green, segments: 'm1-town m2-places m3-desktop m4-daynight' }
+          - { name: film-c, os: macos-15, asset: Sei-mac-arm64.dmg, modes: '1920x1080 1680x1050 1600x900 1440x900 1280x720 1280x800', season: winter, segments: 'm3-desktop m4-daynight m5-idle' }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     defaults:
@@ -36,8 +34,10 @@ jobs:
         shell: bash
     env:
       OUT: ${{ github.workspace }}/out
-      TAG: ${{ matrix.tag || 'v0.7.7-island.2' }}
-      FIRST_SCREEN_ONLY: ${{ matrix.tag && '1' || '' }}
+      TAG: v0.7.7-island.2
+      SEGMENTS: ${{ matrix.segments }}
+      SEASON: ${{ matrix.season }}
+      PART: ${{ matrix.name }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -112,9 +112,22 @@ jobs:
           for n in $SINK_NAMES; do printf '127.0.0.1 %s\n::1 %s\n' $n $n; done | w
           if [ "$RUNNER_OS" = Windows ]; then ipconfig //flushdns >/dev/null; else sudo dscacheutil -flushcache; sudo killall -HUP mDNSResponder; fi
 
-      - name: Drive the installed app
-        timeout-minutes: 18
-        run: node scripts/installed-check/drive.mjs
+      - name: A large screen, the recorder, a few icons
+        timeout-minutes: 5
+        run: |
+          HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install -q ffmpeg >/dev/null 2>&1 || true
+          ffmpeg -version | head -1
+          swiftc -o display scripts/installed-check/display.swift
+          ./display ${{ matrix.modes }} | tee "$OUT/display.txt"
+          defaults write com.apple.dock autohide -bool ${{ contains(matrix.segments, 'm3') && 'false' || 'true' }}
+          killall Dock || true
+          mkdir -p ~/Desktop/Holiday ~/Desktop/Recipes; echo 'bread, apples, tea' > ~/Desktop/shopping.txt; echo '# Notes' > ~/Desktop/notes.md
+          system_profiler SPDisplaysDataType | grep -iE 'resolution|looks|chipset|metal' || true
+          ffmpeg -hide_banner -f avfoundation -list_devices true -i "" 2>&1 | grep -i AVFoundation | tail -8 || true
+
+      - name: Film the installed app
+        timeout-minutes: 22
+        run: node scripts/installed-check/film.mjs
 
       - uses: actions/upload-artifact@v4
         if: always()
