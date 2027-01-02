@@ -147,6 +147,11 @@ const QUIET_PRE_ROLL_FRAMES = 8;
 // How long after her line what the mic hears may still be her: late speakers
 // (speakerDelay.ts measures up to 2.6 s) and the room behind them.
 const HER_TAIL_MS = 3_000;
+// On a microphone nobody was heard on yet, a voice still there this long after
+// her line may be the player. Most answers come at once, so waiting the whole
+// tail would never find them; a guess on late speakers is taken back, because
+// its clip is judged her echo (echoCheck) or brings no words.
+const QUIET_TAIL_MS = 1_000;
 // Barge-in (260705): while companion audio plays (hold), speech must clear a
 // stiffer bar than normal — echo cancellation removes most of the companion's
 // own voice from the mic, and the margin keeps the residue from
@@ -1959,9 +1964,9 @@ export async function createDictation(opts: {
     // level: turn it up, and let what comes back decide whether it was them.
     raised = false;
     const keep = micGain.unknown() ? QUIET_PRE_ROLL_FRAMES : PRE_ROLL_FRAMES;
-    if (!micGain.unknown() || hold || opts.shareActive?.() === true || performance.now() - holdEndedAt < HER_TAIL_MS) quietVoice.cut();
+    if (!micGain.unknown() || hold || opts.shareActive?.() === true) quietVoice.cut();
     else {
-      const quiet = quietVoice.note(heard, performance.now());
+      const quiet = quietVoice.note(heard, performance.now(), performance.now() - holdEndedAt < QUIET_TAIL_MS);
       if (quiet && micGain.quietVoice(quiet) && !inSpeech) {
         applyGain();
         for (let i = 0; i < frame.length; i += 1) frame[i] = clip(frame[i] * gain);

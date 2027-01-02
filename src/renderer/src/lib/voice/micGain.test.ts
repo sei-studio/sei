@@ -64,6 +64,17 @@ describe('createMicGain', () => {
     expect(g.db()).toBe(0);
   });
 
+  it('an answer right after her line proves a guess, and never turns it up further', () => {
+    const g = createMicGain({ saved: null });
+    g.quietVoice([-42, -42]);
+    g.words(-47, false);
+    expect(g.level()).toBe(-42);
+    expect(g.db()).toBe(12);
+    g.wordless();
+    g.wordless();
+    expect(g.db()).toBe(12);
+  });
+
   it('leaves out what a raised slider already gives, and a lowered one adds nothing', () => {
     expect(createMicGain({ saved: -44, gateScale: 0.5 }).db()).toBe(8);
     expect(createMicGain({ saved: -38, gateScale: 0.5 }).db()).toBe(0);
@@ -109,6 +120,12 @@ describe('createQuietVoice', () => {
     expect(run(q, 6, -42, 100, 8_000)).toHaveLength(1);
     run(q, 3, -70, 0, 10_000);
     expect(run(q, 6, -42, 100, 80_000)).toHaveLength(1);
+  });
+  it('counts one that began in her tail only once the tail is over', () => {
+    const q = createQuietVoice();
+    const at = (ms: number, early: boolean) => q.note({ rms: amp(-42), ms: MS, noiseFloor: 0.0005, voicedMs: () => 100 }, ms, early);
+    for (let i = 0; i < 6; i += 1) expect(at(i * MS, true)).toBeNull();
+    expect(at(6 * MS, false)).toHaveLength(1);
   });
   it('not a voice at an ordinary level', () => {
     expect(run(createQuietVoice(), 10, -28, 100, 0)).toBeNull();

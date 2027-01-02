@@ -143,6 +143,21 @@ describe('a quiet microphone', () => {
     expect(r.saved.at(-1)).toBe(-44);
   });
 
+  it('a player who always answers at once is heard too', async () => {
+    const { r, d, room, line } = await rig();
+    room(60);
+    for (let i = 0; i < 4; i += 1) {
+      d.setHold(true);
+      room(12);
+      d.setHold(false);
+      room(2);
+      await line(-44, 10);
+    }
+    expect(r.heard).toHaveLength(3);
+    expect(d.micGain().gain).toBe(14);
+    expect(r.saved.at(-1)).toBe(-44);
+  });
+
   it('one that was learned before is heard from the first line', async () => {
     const { r, d, room, line } = await rig({ saved: -44 });
     expect(d.micGain().gain).toBe(14);
@@ -207,16 +222,33 @@ describe('what must not turn it up', () => {
     expect(r.saved).toEqual([]);
   });
 
-  it('her own line, and what comes in the three seconds after it', async () => {
+  it('her own line, and the room right after it', async () => {
     const { r, d, room, line } = await rig();
     room(60);
-    d.setHold(true);
-    await line(-44);
-    await line(-44);
-    d.setHold(false);
-    await line(-44);
+    for (let i = 0; i < 4; i += 1) {
+      d.setHold(true);
+      await line(-44);
+      d.setHold(false);
+      await line(-44, 6);
+    }
     expect(r.opened).toBe(0);
     expect(d.micGain().gain).toBe(0);
+  });
+
+  it('her voice from late speakers: the guess is taken back', async () => {
+    const { r, d, room, line } = await rig({ echo: true });
+    room(60);
+    for (let i = 0; i < 12; i += 1) {
+      d.setHold(true);
+      room(12);
+      d.setHold(false);
+      await line(-44, 14);
+    }
+    expect(r.opened).toBeGreaterThan(0);
+    expect(r.opened).toBeLessThanOrEqual(6);
+    expect(r.heard).toEqual([]);
+    expect(r.saved).toEqual([]);
+    expect(d.micGain()).toEqual({ level: null, gain: 0 });
   });
 
   it('a line judged to be her echo', async () => {

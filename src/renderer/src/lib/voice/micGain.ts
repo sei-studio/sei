@@ -94,8 +94,9 @@ export function createQuietVoice() {
   };
   return {
     /** The levels of the stretches of the last minute, when this frame
-     *  completed one. */
-    note(f: VoiceFrame, now: number): number[] | null {
+     *  completed one. `early`: her voice may still be in the room, so a
+     *  stretch is not complete before that is over. */
+    note(f: VoiceFrame, now: number, early = false): number[] | null {
       const bar = Math.max(BAR_MIN, f.noiseFloor * OVER_FLOOR);
       if (!(f.rms >= bar && f.voicedMs(bar) >= FRAME_VOICED_MS)) {
         if (gap) over();
@@ -105,7 +106,7 @@ export function createQuietVoice() {
       gap = false;
       run.push(f.rms);
       runMs += f.ms;
-      if (done || runMs < RUN_MS) return null;
+      if (done || early || runMs < RUN_MS) return null;
       done = true;
       const db = loudHalfDb(run);
       if (db >= QUIET_DB) return null;
@@ -161,8 +162,10 @@ export function createMicGain(opts: { saved: number | null; gateScale?: number; 
     },
     /** A line of the player came back with words; its own level. `sure`: long
      *  enough after her last line that it can not be her from the speakers.
-     *  One that may be only ever turns the microphone down. */
-    words(db: number, sure = true): void {
+     *  One that may be only ever turns the microphone down, or proves a
+     *  guess right as it stands. */
+    words(line: number, sure = true): void {
+      const db = !sure && guess !== null ? Math.max(line, guess) : line;
       if (!sure && gainFor(db) > gain) return;
       if (guess !== null) guess = db; // it was the player
       const known = levels.length ? median(levels) : null;

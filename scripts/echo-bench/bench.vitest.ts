@@ -38,6 +38,8 @@ const SET = process.env.BENCH_SET ?? 'smoke';
 /** A quiet microphone (T916): everything in it is this much lower, dB, and
  *  calls before this one learned the player's level on it. */
 const MIC_DOWN = Number(process.env.BENCH_MIC_DOWN ?? 0);
+/** Nobody was heard on this microphone before. */
+const MIC_NEW = process.env.BENCH_MIC_NEW === '1';
 /** Only the player is this much lower: far from it, her speaker near it. */
 const PLAYER_DOWN = Number(process.env.BENCH_PLAYER_DOWN ?? 0);
 
@@ -175,6 +177,21 @@ const SETS: Record<string, { conds: Cond[]; gaps: number[]; kinds: Trial['kind']
     gaps: [-600, 300, 1000],
     kinds: ['answer', 'none'],
     perCell: 12,
+  },
+  // For BENCH_MIC_NEW: some answer at once, some wait.
+  micNew: {
+    conds: [phones, spk(-34, 100, 0.35), spk(-26, 300, 0.6), spk(-34, 1500, 0.35)],
+    gaps: [300, 1000, 3500],
+    kinds: ['answer', 'none'],
+    perCell: 12,
+  },
+  // Nobody answers, on an ordinary microphone that hears her faintly: nothing
+  // may be learned from her.
+  faint: {
+    conds: [spk(-38, 100, 0.35), spk(-44, 300, 0.6), spk(-38, 800, 0.6), spk(-38, 1500, 0.35), spk(-44, 2400, 0.35)],
+    gaps: [1000],
+    kinds: ['none'],
+    perCell: 16,
   },
   // The player starts before she has finished.
   overlap: {
@@ -549,7 +566,7 @@ async function runCall(cond: Cond, trials: Array<Trial & { her: Clip; preClip: C
 
   const { micKeyOf } = await import('../../src/renderer/src/lib/voice/micGain');
   const known = JSON.stringify([[micKeyOf(MIC_TRACK as never), Math.round(cond.playerDb - PLAYER_DOWN - MIC_DOWN)]]);
-  const kept = new Map<string, string>([['sei.micLevel', known]]);
+  const kept = new Map<string, string>(MIC_NEW ? [] : [['sei.micLevel', known]]);
   vi.stubGlobal('localStorage', { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v), removeItem: (k: string) => void kept.delete(k) });
   const { useVoiceStore } = await import('../../src/renderer/src/lib/stores/useVoiceStore');
   const { useBackseatStore } = await import('../../src/renderer/src/lib/stores/useBackseatStore');
