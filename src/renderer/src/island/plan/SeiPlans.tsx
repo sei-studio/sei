@@ -1,5 +1,5 @@
 /** The three plans with their stars, and below them what is left, extra credits and billing (T904). Data and actions: useSeiPlan. */
-import React from 'react';
+import React, { useCallback } from 'react';
 import type { PlanTier } from '@shared/ipc';
 import { FeedbackRewardCard } from '../../components/FeedbackRewardCard';
 import { useT } from '../../lib/i18n';
@@ -30,8 +30,18 @@ export function creditCount(line: string, locale: string): string {
   return n === null ? topUpCreditsLine(line) : n.toLocaleString(locale);
 }
 
-export function SeiPlans({ locale, children }: { locale: string; children?: React.ReactNode }): React.ReactElement {
+/** `onAbove` is told how high what stands over the plans is. */
+export function SeiPlans({ locale, onAbove, children }: { locale: string; onAbove: (px: number) => void; children?: React.ReactNode }): React.ReactElement {
   const t = useT();
+  const above = useCallback(
+    (el: HTMLElement | null) => {
+      if (!el) return;
+      const ro = new ResizeObserver(() => onAbove(el.offsetHeight));
+      ro.observe(el);
+      return () => ro.disconnect();
+    },
+    [onAbove],
+  );
   const p = useSeiPlan();
   // What each plan says about new moving faces, only while they can be had (T905).
   const movingFaces = useNewFacesOn();
@@ -76,23 +86,25 @@ export function SeiPlans({ locale, children }: { locale: string; children?: Reac
 
   return (
     <>
-      {p.showReward ? (
-        <div className={styles.extra}>
-          <FeedbackRewardCard onDone={p.claimReward} />
-        </div>
-      ) : null}
-      {/* Only when nothing answers any more: with extra credits left the player goes on. */}
-      {p.showResetCallout ? (
-        <p className={styles.wall} role="status" data-plan-wall>
-          <b>{p.resetLine}</b>
-          <span>{t('To keep playing before then, top up or pick a plan below.')}</span>
-        </p>
-      ) : null}
-      {p.changeError ? (
-        <p className={styles.error} role="alert">
-          {p.changeError}
-        </p>
-      ) : null}
+      <div ref={above} data-plan-above>
+        {p.showReward ? (
+          <div className={styles.extra}>
+            <FeedbackRewardCard onDone={p.claimReward} />
+          </div>
+        ) : null}
+        {/* Only when nothing answers any more: with extra credits left the player goes on. */}
+        {p.showResetCallout ? (
+          <p className={styles.wall} role="status" data-plan-wall>
+            <b>{p.resetLine}</b>
+            <span>{t('To keep playing before then, top up or pick a plan below.')}</span>
+          </p>
+        ) : null}
+        {p.changeError ? (
+          <p className={styles.error} role="alert">
+            {p.changeError}
+          </p>
+        ) : null}
+      </div>
       {p.planCards.map((card) => (
         <section key={card.tier} className={styles.plan} data-plan={card.tier} data-on={card.tier === p.plan || undefined} data-faces={movingFaces || undefined}>
           <img className={styles.px} src={STAR[card.tier][card.tier === p.plan ? 1 : 0]} alt="" draggable={false} />

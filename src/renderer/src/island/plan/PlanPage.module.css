@@ -211,7 +211,7 @@
 }
 
 .error,
-.right > .error {
+.right .error {
   padding: 12px 24px;
   color: #ff9d9d;
 }
@@ -221,7 +221,7 @@
 }
 
 /* Used up, and when it comes back. */
-.right > .wall {
+.right .wall {
   display: flex;
   flex-wrap: wrap;
   gap: 0 12px;

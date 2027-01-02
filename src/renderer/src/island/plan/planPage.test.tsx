@@ -124,6 +124,13 @@ describe('sizes and numbers', () => {
     expect(fit(1000, 496)).toMatchObject({ star: 3, you: 0, tight: true });
     for (const [w, h] of [[1920, 1016], [2560, 1376], [1280, 700]]) { const f = fit(w, h); expect([Number.isInteger(f.star), Number.isInteger(f.dot), w - f.you >= 960]).toEqual([true, true, true]); }
   });
+  it('what stands over the plans makes them smaller, and what is left stays in sight', async () => {
+    await open({});
+    const { fit } = await import('./PlanPage');
+    // A plan is 66 dots of a star high, 242 is what is left and the line over it.
+    for (const [w, h] of [[1440, 836], [1920, 1016], [2400, 1258], [2560, 1376]]) for (const above of [0, 52, 250]) { const f = fit(w, h, above); expect(f.tight || above + 198 * f.star + 242 <= h, `${w} ${above}`).toBe(true); }
+    expect(fit(2400, 1258, 250)).toMatchObject({ star: 3, tight: false });
+  });
   it('credits with a bonus are one number', async () => {
     await open({});
     const { creditCount } = await import('./SeiPlans');

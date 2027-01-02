@@ -2,7 +2,7 @@
  * The plan page of the island (T904): what answers for the companions, in three tabs, with the player in an arch beside them. It is the
  * Playtime page with another face: everything it knows and does comes from usePlaytime and useSeiPlan (screens/).
  */
-import React, { useLayoutEffect, useRef } from 'react';
+import React, { useLayoutEffect, useRef, useState } from 'react';
 import { ChatgptPlanSettings, chatgptPlanDisclosure } from '../../components/ChatgptPlanSettings';
 import { InfoTip } from '../../components/InfoTip';
 import { ChatgptTab } from '../../components/playtime/ChatgptTab';
@@ -28,11 +28,11 @@ import { YouInArch } from './YouInArch';
 
 /**
  * How big things are: the stars and the figure grow in whole steps, so that their dots stay square. The figure goes when there is no room
- * for it, and a page too low for everything starts with what is left.
+ * for it, and a page too low for everything starts with what is left. `above`: how much of the height something over the plans takes.
  */
-export function fit(w: number, h: number): { star: number; dot: number; you: number; tight: boolean } {
+export function fit(w: number, h: number, above = 0): { star: number; dot: number; you: number; tight: boolean } {
   const dot = Math.max(3, Math.ceil((h - 2) / 279)), you = Math.min(160 * dot, w - 960);
-  return { star: Math.max(3, Math.min(6, Math.floor((h - 242) / 198))), dot, you: you < 352 ? 0 : you, tight: h < 796 };
+  return { star: Math.max(3, Math.min(6, Math.floor((h - above - 242) / 198))), dot, you: you < 352 ? 0 : you, tight: h - above < 796 };
 }
 
 /** One thing in its glass: what is in use, or could be. */
@@ -63,18 +63,19 @@ function InUse(): React.ReactElement {
 export function PlanPage(): React.ReactElement {
   const t = useT();
   const p = usePlaytime();
+  const own = p.activeHere;
   const { plan, cells, extra } = useUsageLeft();
   const { week, month } = useOwnKeySpend();
   const replies = useUsageStore((s) => s.summary?.chatgptRepliesWeek ?? 0);
   const [ref, size] = useSize();
-  const { star, dot, you, tight } = fit(size.w, size.h);
+  const [above, setAbove] = useState(0);
+  const { star, dot, you, tight } = fit(size.w, size.h, own && p.tab === 'sei' ? above : 0);
   const right = useRef<HTMLDivElement | null>(null);
   // Braces: scrollTo answers a promise in newer Chromium, which is no cleanup.
   useLayoutEffect(() => {
     right.current?.scrollTo?.(0, 0);
   }, [p.tab]);
 
-  const own = p.activeHere;
   const cfg = p.ready ? p.cfg : null;
   const spent = (s: typeof week, words: string): string => `${s.value}${s.sub ? ` ${s.sub}` : ''} ${words}`;
   return (
@@ -99,7 +100,7 @@ export function PlanPage(): React.ReactElement {
           ) : null}
           {!cfg ? null : p.tab === 'sei' ? (
             own ? (
-              <SeiPlans locale={uiLocale()}>
+              <SeiPlans locale={uiLocale()} onAbove={setAbove}>
                 <CloudVoiceAdvanced cfg={cfg} persist={p.persist} />
               </SeiPlans>
             ) : (
