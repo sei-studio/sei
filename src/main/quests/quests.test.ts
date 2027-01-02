@@ -11,6 +11,7 @@ import type { QuestsDone } from '../../shared/quests';
 import { watchDstDeeds } from '../../bot/adapter/dontstarve/deeds.js';
 import { IslandAccount, type AccountWorld } from '../islandAccount/account';
 import { rowsSince } from '../town/growRows';
+import { madeByPlayer } from './own';
 import { Quests, type QuestPerson } from './quests';
 import { questFacts } from './rows';
 
@@ -75,6 +76,14 @@ async function days(all: number[]): Promise<void> {
 }
 const range = (a: number, b: number): number[] => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
+describe('a companion of your own', () => {
+  it('is what the workshop shows under it: made by hand, not the one from the start', () => {
+    const c = { id: 'x', is_default: false, kind: 'custom', owner: 'me' } as const;
+    expect([madeByPlayer(c, 'me', []), madeByPlayer({ ...c, owner: undefined } as never, null, [])]).toEqual([true, true]);
+    expect([madeByPlayer({ ...c, kind: 'unique' } as never, 'me', []), madeByPlayer({ ...c, is_default: true }, 'me', []), madeByPlayer(c, 'you', []), madeByPlayer(c, null, ['x'])]).toEqual([false, false, false, false]);
+  });
+});
+
 describe('the past', () => {
   it('counts once what the transcripts prove, and says it as one', async () => {
     now = T0 - 40 * 24 * HOUR;
@@ -102,6 +111,19 @@ describe('the past', () => {
     later(HOUR);
     await q.look();
     expect(told).toHaveLength(1);
+  });
+  it('a new player is told of no past, and of everything after it', async () => {
+    people = [{ id: 'sui', name: 'Sui', own: false, created: 0, housed: true }, { id: 'pip', name: 'Pip', own: true, created: now - 5 * MIN, housed: true }];
+    await row('sui', { role: 'companion', text: 'hi' });
+    await row('sui', { role: 'user', text: 'hi' });
+    later(MIN);
+    expect((await q.look())!.quests.filter((x) => x.state === 'done').length).toBeGreaterThan(1);
+    expect(told).toEqual([]);
+    later(MIN);
+    await play('sui', 'minecraft', 30);
+    await q.look();
+    expect(told.flatMap((d) => [d.past, ...d.quests.map((x) => x.id)])).toContain('first.play');
+    expect(told.some((d) => d.past)).toBe(false);
   });
   it('is read again only from two days ago', async () => {
     await play('sui', 'minecraft', 30);

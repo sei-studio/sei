@@ -184,7 +184,7 @@ export class Quests {
     s.quests = r.local;
     return { done: r.done, titles: r.titles, past };
   }
-  private tell({ done, titles, past }: Outcome): void {
+  private tell({ done, titles, past }: Outcome, quiet = false): void {
     if (!done.length && !titles.length) return;
     if (past) this.w.report('quests_past_counted', { quests: done.length, titles: titles.length });
     else {
@@ -194,6 +194,7 @@ export class Quests {
       }
       for (const title of titles) this.w.report('title_earned', { title_id: codeOf(title) });
     }
+    if (quiet) return;
     this.w.done({ quests: done.map((d) => ({ id: d.quest, who: d.who })), titles, past });
   }
   /** Once in every run of the app: how often does not matter, that it happens does. */
@@ -257,6 +258,8 @@ export class Quests {
     // Somebody whose transcript is new here brings what was long ago (signing in takes it along).
     const fresh = new Set(people.filter((p) => !known.read[p.id]).map((p) => p.id));
     const old = facts.sits.some((x) => fresh.has(x.who) && x.at < from) || facts.typed.some((x) => fresh.has(x.who) && x.times[0] < from);
+    // A new player has no past: what the start itself brought is in the book, but nothing to talk about.
+    const quiet = !Object.keys(known.read).length && ![...facts.sits.map((x) => x.at), ...facts.typed.flatMap((x) => x.times)].some((at) => at < now - 24 * 3600e3);
     const r = await this.change((s) => {
       const said = answered(s.quests);
       if (said) s.quests = said.local;
@@ -268,7 +271,7 @@ export class Quests {
     }, t);
     if (!r) return;
     this.looked = this.w.now();
-    this.tell(r.out);
+    this.tell(r.out, quiet);
   }
   async beforeWipe(): Promise<void> {
     if (await this.w.begun().catch(() => false)) await this.count();

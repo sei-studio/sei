@@ -23,6 +23,7 @@ import { paths } from '../paths';
 import { isCallActive } from '../voice/callState';
 import { growSaved, initGrow, lookFor } from './grow';
 import { rowsSince } from './growRows';
+import { madeByPlayer } from '../quests/own';
 import type { QuestPerson } from '../quests/quests';
 import { partyCards, type PartyCard } from './partyCards';
 import { traitsOf } from './islandFacts';
@@ -106,7 +107,7 @@ export function wireTown(deps: { statusOf(characterId: string): BotStatus | unde
       const me = auth.kind === 'signed_in' ? auth.user.id : null, housed = new Set([...housesOf(all).values()].map((c) => c.id));
       return all.map((c) => ({
         id: c.id, name: c.name, housed: housed.has(c.id), created: Date.parse(c.created ?? '') || 0,
-        own: !c.is_default && !(cfg.added_world_ids ?? []).includes(c.id) && (!c.owner || !me || c.owner === me),
+        own: madeByPlayer(c, me, cfg.added_world_ids ?? []),
       }));
     },
   };

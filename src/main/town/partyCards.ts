@@ -14,7 +14,7 @@ import { readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import type { Character } from '../../shared/characterSchema';
 
-export type PartyCard = Pick<Character, 'id' | 'name' | 'created' | 'owner' | 'is_default'> & {
+export type PartyCard = Pick<Character, 'id' | 'name' | 'created' | 'owner' | 'is_default' | 'kind'> & {
   /** The first words of the description: a companion's taste on the island comes from it. */
   about: string;
 };
@@ -52,7 +52,7 @@ export function partyCards(o: { dir(): string; read(id: string): Promise<Charact
         if (c && 'failed' in c) return [id, c.failed ? later : { ...later, mark }] as const;
         // Deleted between the two looks.
         if (!c) return null;
-        return [id, { mark, card: { id: c.id, name: c.name, created: c.created, owner: c.owner, is_default: c.is_default, about: (c.persona?.source ?? '').slice(0, MOST_ABOUT) } }] as const;
+        return [id, { mark, card: { id: c.id, name: c.name, created: c.created, owner: c.owner, is_default: c.is_default, kind: c.kind, about: (c.persona?.source ?? '').slice(0, MOST_ABOUT) } }] as const;
       }),
     );
     const next = new Map(rows.filter((r) => r !== null));
