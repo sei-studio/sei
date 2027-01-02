@@ -43,7 +43,7 @@ import {
 import type { Character, CardImageOrigin } from '@shared/characterSchema';
 import { cardImageOrigin, effectiveMcUsername, portraitVersionIndex } from '@shared/characterSchema';
 import type { AvatarLibraryView } from '@shared/avatarLibrary';
-import type { VoiceInfo } from '@shared/ipc';
+import type { ShareBlockReason, ShareState, VoiceInfo } from '@shared/ipc';
 import { NO_VOICE_ID, libraryVoiceOf, ownVoiceOf, sharedVoiceIdOf } from '@shared/voiceIds';
 import { voicePitchRate } from '@shared/voicePitch';
 import { dstSurvivor } from '@shared/dstSurvivors';
@@ -88,6 +88,8 @@ export interface ProfileSettingsProps {
   openFloating: () => void;
   onToggleShared: () => void;
   shareToggleDisabled: boolean;
+  /** Your companion's picture keeps it out of World (being looked at, or not allowed). */
+  share?: ShareState | null;
   onResetMemory: () => void;
   onUnbind: () => void;
   /** Bumped when a popup that changes a row's value closes (re-read it). */
@@ -781,9 +783,27 @@ function DstRow(p: RowProps): React.ReactElement {
 
 // ── Sharing ───────────────────────────────────────────────────────────────
 
+/** Why others do not see the companion, in the reader's language. */
+export function shareLine(t: ReturnType<typeof useT>, share: ShareState, name: string): string {
+  if (share.state === 'waiting') return t('Checking the picture. Others will see {name} in a moment.', { name });
+  const why: Record<ShareBlockReason, string> = {
+    sexual: t('Others cannot see {name}: the picture is too sexual. Choose another picture to share again.', { name }),
+    violence: t('Others cannot see {name}: the picture is too violent. Choose another picture to share again.', { name }),
+    self_harm: t('Others cannot see {name}: the picture shows self-harm. Choose another picture to share again.', { name }),
+    childlike: t('Others cannot see {name}: the picture shows a young character in a suggestive way. Choose another picture to share again.', { name }),
+    unreadable: t('Others cannot see {name}: the picture could not be opened. Choose another picture to share again.', { name }),
+  };
+  return share.reason ? why[share.reason] : t('Others cannot see {name} with this picture. Choose another picture to share again.', { name });
+}
+
 function PublicRow(p: RowProps): React.ReactElement {
   const t = useT();
-  const { character } = p;
+  const { character, share } = p;
+  const state = share?.state;
+  const reason = share?.state === 'blocked' ? (share.reason ?? 'other') : 'none';
+  useEffect(() => {
+    if (state) sei.track('character_share_state_shown', { state, reason });
+  }, [character.id, state, reason]);
   return (
     <ProfileRow
       rowId="public"
@@ -791,7 +811,8 @@ function PublicRow(p: RowProps): React.ReactElement {
       tip={t('Others can invite {name}. Memory stays private.', { name: character.name })}
       tipKey="public"
       onTipOpen={p.onTipOpen}
-      value={<RowValue text={character.shared ? t('On') : t('Off')} />}
+      tall={!!share}
+      value={<RowValue full={!!share} text={share ? shareLine(t, share, character.name) : character.shared ? t('On') : t('Off')} />}
       actions={
         <Toggle
           on={character.shared}

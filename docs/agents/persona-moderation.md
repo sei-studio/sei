@@ -111,6 +111,7 @@ believe there's a mistake" (then "Appeal sent").
 - `character_moderation_popup_shown` {surface}
 - `character_moderation_switch_local_clicked` {surface}
 - `character_moderation_label_shown` {is_owner}
+- `character_share_state_shown` {state: waiting|blocked, reason}: the owner's Public row says the picture is being checked, or why others do not see the companion
 - `character_moderation_appeal_sent` {state: sent|already|not_flagged}
 - `character_moderation_appeal_failed` {code}
 

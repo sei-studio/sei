@@ -2159,7 +2159,14 @@ export interface CharacterOverviewInfo {
    * voicePreview with the character id).
    */
   sampleVoiceId: string | null;
+  /** Your own companion whose picture keeps it out of World; null = nothing to say. */
+  share: ShareState | null;
 }
+
+/** `waiting`: the picture is being looked at. `blocked`: it cannot be shown to others. */
+export type ShareState = { state: 'waiting' } | { state: 'blocked'; reason: ShareBlockReason | null };
+export const SHARE_BLOCK_REASONS = ['sexual', 'violence', 'self_harm', 'childlike', 'unreadable'] as const;
+export type ShareBlockReason = (typeof SHARE_BLOCK_REASONS)[number];
 
 /**
  * World tab sort (product call 261110). 'popular' (library adds desc) is the

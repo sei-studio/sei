@@ -110,16 +110,19 @@ export function RowValue({
   text,
   mono,
   wrap,
+  full,
 }: {
   lead?: React.ReactNode;
   text: React.ReactNode;
   mono?: boolean;
   wrap?: boolean;
+  /** All of the text, on as many lines as it needs. */
+  full?: boolean;
 }): React.ReactElement {
   return (
     <span className={styles.val}>
       {lead}
-      <span className={`${wrap ? styles.valWrap : styles.valText} ${mono ? styles.mono : ''}`}>{text}</span>
+      <span className={`${full ? styles.valFull : wrap ? styles.valWrap : styles.valText} ${mono ? styles.mono : ''}`}>{text}</span>
     </span>
   );
 }
