@@ -325,7 +325,7 @@ export function Letters(): React.ReactElement {
         </div>
       ) : null}
       {open ? <div className={styles.corner}>{close}</div> : null}
-      {signIn ? createPortal(<SignInModal framingLabel={t('Letters need a Sei account.')} onClose={() => setSignIn(false)} />, document.body) : null}
+      {signIn ? createPortal(<SignInModal framingLabel="get letters" onClose={() => setSignIn(false)} />, document.body) : null}
     </div>
   );
 }

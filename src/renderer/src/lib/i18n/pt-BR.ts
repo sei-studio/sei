@@ -3076,6 +3076,7 @@ export const PT_BR: Record<string, string> = {
   "Taken": "Já é seu",
   "Take it": "Pegar",
   "Letters need a Sei account.": "Para receber cartas é preciso uma conta Sei.",
+  "get letters": "receber cartas",
   "For you, {date}": "Para você, {date}",
   "For everyone, {date}": "Para todos, {date}",
   "Not sent": "Não enviado",

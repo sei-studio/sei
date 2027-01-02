@@ -3076,6 +3076,7 @@ export const RU: Record<string, string> = {
   "Taken": "Уже твоё",
   "Take it": "Забрать",
   "Letters need a Sei account.": "Для писем нужен аккаунт Sei.",
+  "get letters": "получать письма",
   "For you, {date}": "Тебе, {date}",
   "For everyone, {date}": "Всем, {date}",
   "Not sent": "Не отправлено",

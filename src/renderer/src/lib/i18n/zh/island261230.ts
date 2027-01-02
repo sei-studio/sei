@@ -306,6 +306,7 @@ export const ZH_ISLAND_261230: Record<string, string> = {
   "Taken": "已领取",
   "Take it": "领取",
   "Letters need a Sei account.": "接收信件需要 Sei 账号。",
+  "get letters": "接收信件",
   "For you, {date}": "给你，{date}",
   "For everyone, {date}": "给大家，{date}",
   "Not sent": "未发出",

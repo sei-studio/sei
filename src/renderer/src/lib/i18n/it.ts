@@ -2875,6 +2875,7 @@ export const IT: Record<string, string> = {
   "Taken": "Preso",
   "Take it": "Prendilo",
   "Letters need a Sei account.": "Per ricevere lettere serve un account Sei.",
+  "get letters": "ricevere lettere",
   "For you, {date}": "Per te, {date}",
   "For everyone, {date}": "Per tutti, {date}",
   "Not sent": "Non inviato",

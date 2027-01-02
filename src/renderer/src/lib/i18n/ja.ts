@@ -3076,6 +3076,7 @@ export const JA: Record<string, string> = {
   "Taken": "受け取り済み",
   "Take it": "受け取る",
   "Letters need a Sei account.": "手紙にはSeiアカウントが必要です。",
+  "get letters": "手紙を受け取る",
   "For you, {date}": "あなたへ、{date}",
   "For everyone, {date}": "みなさんへ、{date}",
   "Not sent": "未送信",
