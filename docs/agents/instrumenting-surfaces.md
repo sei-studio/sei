@@ -955,8 +955,9 @@ over 0 with a high `mic_muted_pct`.
 player's own confirmed speech and nothing else, and remembers the level per
 device on this computer (`lib/voice/micGain.ts`; the bench is
 `scripts/mic-bench/`). On the same event: `mic_level`
-(`unknown|loud|normal|quiet|very_quiet`: their speech before the gain, unknown
-= no line with words yet), `mic_gain_db` (what it was turned up by as the
+(`unknown|loud|normal|quiet|very_quiet`: their speech before the gain; unknown
+= not learned yet, which on a new quiet mic takes three answers when they come
+right after her lines, so `mic_gain_db` can be over 0 with it), `mic_gain_db` (what it was turned up by as the
 companion left, 0 for an ordinary one) and `mic_no_words` (clips that opened
 speech and came back with no word at all; lines dropped as her echo are not in
 it). `mic_peak` and `mic_quiet` stay the microphone's own levels. Success
