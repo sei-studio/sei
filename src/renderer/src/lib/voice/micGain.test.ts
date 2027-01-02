@@ -64,6 +64,17 @@ describe('createMicGain', () => {
     expect(g.db()).toBe(0);
   });
 
+  it('leaves out what a raised slider already gives, and a lowered one adds nothing', () => {
+    expect(createMicGain({ saved: -44, gateScale: 0.5 }).db()).toBe(8);
+    expect(createMicGain({ saved: -38, gateScale: 0.5 }).db()).toBe(0);
+    expect(createMicGain({ saved: -44, gateScale: 2 }).db()).toBe(14);
+    const g = createMicGain({ saved: -44 });
+    g.setGateScale(0.5);
+    expect(g.db()).toBe(8);
+    g.setGateScale(1);
+    expect(g.db()).toBe(14);
+  });
+
   it('words behind a guess keep it, and are what is saved', () => {
     const saved: number[] = [];
     const g = createMicGain({ saved: null, onLearned: (db) => saved.push(db) });

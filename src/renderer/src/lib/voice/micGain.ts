@@ -21,6 +21,10 @@
  * Somebody near the microphone is louder than anything else it learned from,
  * so a clearly louder line replaces what was learned at once.
  *
+ * The sensitivity slider counts first: what a player already gained by raising
+ * it, the gain leaves out. Both together would let a television in that was
+ * shut out before. Past the gain's limit the slider still helps.
+ *
  * Kept per device on this computer (localStorage): the level, nothing else.
  */
 
@@ -115,15 +119,20 @@ export function createQuietVoice() {
 
 export type MicGain = ReturnType<typeof createMicGain>;
 
-/** `saved`: the level learned on this device before, or null. */
-export function createMicGain(opts: { saved: number | null; onLearned?: (db: number) => void }) {
+/** `saved`: the level learned on this device before, or null. `gateScale`: the
+ *  slider's factor on the speech level (micPrefs.ts micGateScale). */
+export function createMicGain(opts: { saved: number | null; gateScale?: number; onLearned?: (db: number) => void }) {
+  /** What the slider already gives, dB (0 or less). */
+  const sliderDb = (scale: number): number => Math.min(0, dbfs(scale));
+  let slider = sliderDb(opts.gateScale ?? 1);
   let levels: number[] = opts.saved === null ? [] : Array<number>(ENOUGH).fill(opts.saved);
   let guess: number | null = null;
   let guesses = 0;
   let wordless = 0;
   let gain = 0;
 
-  const gainFor = (db: number): number => (db < QUIET_DB ? Math.min(GAIN_MAX_DB, Math.round(TARGET_DB - db)) : 0);
+  const gainFor = (db: number): number =>
+    db < QUIET_DB + slider ? Math.min(GAIN_MAX_DB, Math.round(TARGET_DB + slider - db)) : 0;
   const settle = (): void => {
     const next = levels.length >= ENOUGH ? gainFor(median(levels)) : guess !== null ? gainFor(guess) : 0;
     if (next === 0 || gain === 0 || Math.abs(next - gain) >= STEP_DB) gain = next;
@@ -133,6 +142,11 @@ export function createMicGain(opts: { saved: number | null; onLearned?: (db: num
   return {
     /** What to turn the microphone up by now, dB. */
     db: (): number => gain,
+    /** The slider moved. */
+    setGateScale(scale: number): void {
+      slider = sliderDb(scale);
+      settle();
+    },
     /** Nobody has been heard on this microphone: a quiet voice may be them. */
     unknown: (): boolean => levels.length === 0 && guess === null && guesses < GUESSES,
     /** createQuietVoice's stretches. True: turned up, to hear whether that is

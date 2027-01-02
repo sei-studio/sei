@@ -1177,6 +1177,7 @@ export async function createDictation(opts: {
     const track = micNow();
     return createMicGain({
       saved: opts.micLevels?.read(track) ?? null,
+      gateScale,
       onLearned: (db) => opts.micLevels?.write(track, db),
     });
   };
@@ -2248,6 +2249,7 @@ export async function createDictation(opts: {
     },
     speechActive: () => inSpeech,
     setGateScale(scale) {
+      micGain.setGateScale(gateScale);
       gateScale = clampGateScale(scale);
     },
     async switchMic(deviceId) {
